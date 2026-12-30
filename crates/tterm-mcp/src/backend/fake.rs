@@ -2,6 +2,7 @@
 
 mod handoff;
 mod jobs;
+mod session_logs;
 mod session_write;
 mod sftp;
 mod snippets;
@@ -19,6 +20,7 @@ use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
 
 use self::handoff::HandoffState;
 use self::jobs::FakeJobs;
+use self::session_logs::SessionLogFakeState;
 use self::session_write::SessionWriteState;
 use self::sftp::SftpFakeState;
 use self::snippets::SnippetState;
@@ -39,6 +41,7 @@ use crate::tools::hosts::{
     unavailable_host_message,
 };
 use crate::tools::metrics::{HostMetrics, HostMetricsRequest};
+use crate::tools::session_logs::{SearchSessionLogsRequest, SearchSessionLogsResult};
 use crate::tools::sessions::{
     ReadSessionRequest, SendToSessionPrepareResult, SendToSessionRequest, SendToSessionResult,
     SessionSummary, SessionText,
@@ -78,6 +81,7 @@ struct FakeState {
     hosts: Vec<HostDetail>,
     capabilities: CapabilityToggles,
     authorization: Authorization,
+    host_authorizations: std::collections::HashMap<String, Authorization>,
     hold_run_command: bool,
     exec_outcome: Option<ExecOutcome>,
     exec_error: Option<String>,
@@ -89,6 +93,7 @@ struct FakeState {
     sftp: SftpFakeState,
     handoff: HandoffState,
     session_write: SessionWriteState,
+    session_logs: SessionLogFakeState,
     jobs: FakeJobs,
     snippets: SnippetState,
     authorize_calls: Vec<ToolCallContext>,
@@ -103,6 +108,7 @@ impl Default for FakeState {
             hosts: Vec::new(),
             capabilities: CapabilityToggles::default(),
             authorization: Authorization::Allow { approved: false },
+            host_authorizations: std::collections::HashMap::new(),
             hold_run_command: false,
             exec_outcome: None,
             exec_error: None,
@@ -114,6 +120,7 @@ impl Default for FakeState {
             sftp: SftpFakeState::default(),
             handoff: HandoffState::default(),
             session_write: SessionWriteState::default(),
+            session_logs: SessionLogFakeState::default(),
             jobs: FakeJobs::default(),
             snippets: SnippetState::default(),
             authorize_calls: Vec::new(),
@@ -297,6 +304,11 @@ impl McpBackend for FakeBackend {
             return Ok(Authorization::Deny(
                 "This MCP capability is turned off in the AI access settings.".to_string(),
             ));
+        }
+        if let Some(host_id) = &call.host_id
+            && let Some(decision) = state.host_authorizations.get(host_id)
+        {
+            return Ok(decision.clone());
         }
         if jobs::fake_job_tool(&call.tool_name) {
             match &state.authorization {
@@ -571,6 +583,15 @@ impl McpBackend for FakeBackend {
             fell_back_to_screen: false,
             text: "session output".to_string(),
         })
+    }
+
+    async fn search_session_logs(
+        &self,
+        request: SearchSessionLogsRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SearchSessionLogsResult, String> {
+        self.handle_search_session_logs(request, cancel, connection)
     }
 
     async fn sftp_list(

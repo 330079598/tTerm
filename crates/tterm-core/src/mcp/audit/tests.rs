@@ -478,3 +478,57 @@ fn send_to_session_summary_hashes_text_without_storing_the_body() {
     );
     assert_eq!(sanitized.argument_summary, record.argument_summary);
 }
+
+#[test]
+fn run_command_many_stores_command_text_without_stdin() {
+    let command = "systemctl status nginx";
+    let record = build_record(
+        &input(
+            "run_command_many",
+            serde_json::json!({
+                "hosts": ["host-1", "host-2"],
+                "command": command,
+                "stdin": "secret-stdin-payload"
+            }),
+        ),
+        0,
+    );
+    assert_eq!(record.command_text.as_deref(), Some(command));
+    assert_eq!(record.argument_summary, command);
+    assert!(!record.argument_summary.contains("secret-stdin-payload"));
+
+    let long_command = "a".repeat(COMMAND_TEXT_MAX_BYTES + 900);
+    let truncated = build_record(
+        &input(
+            "run_command_many",
+            serde_json::json!({
+                "hosts": ["host-1", "host-2"],
+                "command": long_command,
+                "stdin": "secret-stdin-payload"
+            }),
+        ),
+        0,
+    );
+    assert_eq!(
+        truncated.command_text.as_ref().map(String::len),
+        Some(COMMAND_TEXT_MAX_BYTES)
+    );
+    assert_eq!(truncated.argument_summary.len(), ARGUMENT_SUMMARY_CHARS);
+
+    let without_command = build_record(
+        &input(
+            "run_command_many",
+            serde_json::json!({
+                "hosts": ["host-1"],
+                "stdin": "secret-stdin-payload"
+            }),
+        ),
+        0,
+    );
+    assert!(without_command.command_text.is_none());
+    assert!(
+        !without_command
+            .argument_summary
+            .contains("secret-stdin-payload")
+    );
+}

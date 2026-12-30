@@ -3,6 +3,7 @@
 pub mod library;
 pub mod replay;
 pub mod screen;
+pub mod search;
 pub mod text_name;
 use crate::events::session_log::TerminalLogStatus;
 use crate::events::session_log::{LogErrorPayload, LogErrorPhase, SessionLogEvent};

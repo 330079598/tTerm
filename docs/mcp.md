@@ -149,11 +149,13 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 | `list_hosts` | Lists granted hosts, hiding all others, with optional search, group filter and paging. |
 | `get_host` | Returns one granted host's safe summary, including the last recorded connection time when available; monitoring is reported as available. |
 | `run_command` | Runs one command over its own SSH exec channel and returns the exit status, stdout and stderr; it never types into your open tabs. |
+| `run_command_many` | Runs one command concurrently across up to 20 granted hosts (by explicit `hosts` list or `group` path), authorizing and auditing each host individually with bounded concurrency (default 4, max 8). |
 | `start_job` | Starts a long-running command in the background and returns a job id; the default timeout is 600 seconds and the maximum is 3600. |
 | `get_job` | Reads new decoded, redacted stdout and stderr from a background job using an opaque cursor. |
 | `cancel_job` | Cancels a background job and returns its final status; cancelling an already finished job succeeds. |
 | `list_sessions` | Lists terminal tabs visible to MCP: tabs on granted hosts, plus local and serial tabs only when local sessions are shown. |
 | `read_session` | Reads plain text from a visible tab as the screen, tail lines or the previous command's output. |
+| `search_session_logs` | Searches plain-text historical terminal logs (`.log` and `.log.gz`) across visible granted SSH hosts (plus local and serial logs only when local sessions are shown), always asking for confirmation and redacting saved secrets. |
 | `send_to_session` | Types text into one visible SSH tab on a granted saved host. Every call asks for approval, the dialog shows the tab's last lines, local and serial tabs are refused, and control characters other than newline are refused. |
 | `sftp_list` | Lists a remote directory over an isolated SFTP connection. |
 | `sftp_stat` | Returns metadata for one remote path. |

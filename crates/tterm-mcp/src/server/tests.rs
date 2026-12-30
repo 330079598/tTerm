@@ -688,3 +688,42 @@ async fn tools_list_hides_local_transfers_without_allowed_paths_or_write_access(
     }
     conn.finish().await.expect("server finishes cleanly");
 }
+
+#[tokio::test]
+async fn tools_list_hides_run_command_many_when_exec_is_off() {
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        exec: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    assert!(!names.iter().any(|name| name == "run_command_many"));
+    assert!(!names.iter().any(|name| name == "run_command"));
+    assert!(names.iter().any(|name| name == "sftp_list"));
+    conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn tools_list_hides_search_session_logs_when_sessions_are_off() {
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        sessions: false,
+        ..CapabilityToggles::default()
+    });
+    let mut conn = TestConnection::start(fake, McpLimits::default()).await;
+    initialize_legacy(&mut conn).await;
+    conn.send(json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }))
+        .await;
+    let list = conn.recv().await;
+    let names = tool_names(&list);
+    for hidden in ["search_session_logs", "list_sessions", "read_session"] {
+        assert!(!names.iter().any(|name| name == hidden), "{hidden} leaked");
+    }
+    assert!(names.iter().any(|name| name == "run_command"));
+    conn.finish().await.expect("server finishes cleanly");
+}

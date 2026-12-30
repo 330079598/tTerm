@@ -4,16 +4,16 @@ use tterm_core::mcp::{
     TOOL_CANCEL_JOB, TOOL_CURRENT_CONTEXT, TOOL_FOCUS_SESSION, TOOL_GET_HOST, TOOL_GET_JOB,
     TOOL_HOST_METRICS, TOOL_LIST_HOSTS, TOOL_LIST_SESSIONS, TOOL_LIST_SNIPPETS, TOOL_LIST_TUNNELS,
     TOOL_OPEN_MONITOR, TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH, TOOL_READ_SESSION, TOOL_RUN_COMMAND,
-    TOOL_RUN_SNIPPET, TOOL_SEND_TO_SESSION, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR,
-    TOOL_SFTP_READ, TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD,
-    TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL,
-    ToolClass,
+    TOOL_RUN_COMMAND_MANY, TOOL_RUN_SNIPPET, TOOL_SEARCH_SESSION_LOGS, TOOL_SEND_TO_SESSION,
+    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ, TOOL_SFTP_REMOVE,
+    TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD, TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND,
+    TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass,
 };
 
 use super::ToolSpec;
 use super::{
-    exec, handoff, hosts, jobs, metrics, sessions, sftp, sftp_transfer, sftp_write, snippets,
-    tunnels,
+    exec, exec_many, handoff, hosts, jobs, metrics, session_logs, sessions, sftp, sftp_transfer,
+    sftp_write, snippets, tunnels,
 };
 use crate::backend::ToolsContext;
 
@@ -50,6 +50,8 @@ pub fn static_tool_specs() -> Vec<ToolSpec> {
         sessions::send_to_session_spec(),
         snippets::list_snippets_spec(),
         snippets::run_snippet_spec(),
+        exec_many::run_command_many_spec(),
+        session_logs::search_session_logs_spec(),
     ]
 }
 
@@ -93,10 +95,13 @@ pub fn tool_class(tool_name: &str) -> Option<ToolClass> {
         | TOOL_SFTP_DOWNLOAD | TOOL_SFTP_UPLOAD | TOOL_START_TUNNEL | TOOL_STOP_TUNNEL => {
             Some(ToolClass::Write)
         }
-        TOOL_RUN_COMMAND | TOOL_RUN_SNIPPET | TOOL_START_JOB | TOOL_GET_JOB | TOOL_CANCEL_JOB => {
-            Some(ToolClass::Exec)
-        }
-        TOOL_READ_SESSION => Some(ToolClass::SessionRead),
+        TOOL_RUN_COMMAND
+        | TOOL_RUN_COMMAND_MANY
+        | TOOL_RUN_SNIPPET
+        | TOOL_START_JOB
+        | TOOL_GET_JOB
+        | TOOL_CANCEL_JOB => Some(ToolClass::Exec),
+        TOOL_READ_SESSION | TOOL_SEARCH_SESSION_LOGS => Some(ToolClass::SessionRead),
         TOOL_OPEN_SESSION | TOOL_STAGE_COMMAND | TOOL_OPEN_SFTP_PATH | TOOL_FOCUS_SESSION
         | TOOL_OPEN_MONITOR => Some(ToolClass::UiHandoff),
         TOOL_SEND_TO_SESSION => Some(ToolClass::SessionWrite),

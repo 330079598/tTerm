@@ -167,20 +167,57 @@ fn parse_plain_metadata(line: &str) -> LogMetadata {
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogSession {
-    id: String,
-    session_type: String,
-    profile: String,
-    host: String,
-    port: u16,
-    username: String,
-    tab_id: String,
-    started_at_ms: u64,
-    modified_at_ms: u64,
-    raw_bytes: u64,
-    plain_bytes: u64,
-    has_raw: bool,
-    has_plain: bool,
-    recording: bool,
+    pub(crate) id: String,
+    pub(crate) session_type: String,
+    pub(crate) profile: String,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: String,
+    pub(crate) tab_id: String,
+    pub(crate) started_at_ms: u64,
+    pub(crate) modified_at_ms: u64,
+    pub(crate) raw_bytes: u64,
+    pub(crate) plain_bytes: u64,
+    pub(crate) has_raw: bool,
+    pub(crate) has_plain: bool,
+    pub(crate) recording: bool,
+}
+
+impl LogSession {
+    /// The session identifier relative to the log root.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The session kind recorded in the log header (`ssh`, `local` or `serial`).
+    pub fn session_type(&self) -> &str {
+        &self.session_type
+    }
+
+    /// The display name of the profile recorded in the log header.
+    pub fn profile(&self) -> &str {
+        &self.profile
+    }
+
+    /// The host recorded in the log header.
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+
+    /// The port recorded in the log header (`0` when not applicable).
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The username recorded in the log header.
+    pub fn username(&self) -> &str {
+        &self.username
+    }
+
+    /// Whether this session has at least one plain-text log file.
+    pub fn has_plain(&self) -> bool {
+        self.has_plain
+    }
 }
 
 pub(super) struct LogFile {
@@ -363,6 +400,11 @@ pub fn list(directory: &Path, in_use: &HashSet<PathBuf>) -> Result<Vec<LogSessio
     Ok(sessions)
 }
 
+/// Lists the sessions under `directory`; a missing directory has none.
+pub fn list_sessions_in(directory: &Path) -> Result<Vec<LogSession>, String> {
+    list(directory, &HashSet::new())
+}
+
 /// The folder and base name an id names, if it could name a session: parts
 /// that stay inside the log directory and that tTerm could have written.
 fn parse_id(id: &str) -> Option<(&str, &str)> {
@@ -405,6 +447,12 @@ pub(super) fn files_of_kind(files: Vec<LogFile>, kind: Kind) -> Vec<LogFile> {
     let mut files: Vec<LogFile> = files.into_iter().filter(|file| file.kind == kind).collect();
     files.dedup_by_key(|file| file.part);
     files
+}
+
+/// The plain-text parts of a session, in the order they were written.
+pub(super) fn plain_paths_of(directory: &Path, id: &str) -> Result<Vec<PathBuf>, String> {
+    let files = files_of_kind(files_of(directory, id)?, Kind::Plain);
+    Ok(files.into_iter().map(|file| file.path).collect())
 }
 
 #[derive(Debug, PartialEq, Eq)]

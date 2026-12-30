@@ -133,7 +133,8 @@ fn visible_specs_keep_inventory_tools_when_all_hosts_are_hidden() {
             "list_sessions",
             "list_tunnels",
             "current_context",
-            "list_snippets"
+            "list_snippets",
+            "search_session_logs"
         ]
     );
     let disabled = ToolsContext {
@@ -3431,5 +3432,490 @@ async fn completed_jobs_cap_at_sixteen_and_drop_the_oldest() {
     assert_eq!(
         newest.structured_content.expect("structured")["status"],
         "exited"
+    );
+}
+
+#[tokio::test]
+async fn run_command_many_validates_arguments_and_limits() {
+    let fake = basic_fake();
+    assert_invalid_params(
+        call(&fake, "run_command_many", json!({ "command": "uptime" })).await,
+        "hosts",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "run_command_many",
+            json!({ "hosts": ["host-1"], "group": "prod/web", "command": "uptime" }),
+        )
+        .await,
+        "not both",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "run_command_many",
+            json!({ "hosts": [], "command": "uptime" }),
+        )
+        .await,
+        "empty",
+    );
+    assert_invalid_params(
+        call(
+            &fake,
+            "run_command_many",
+            json!({ "hosts": ["host-1"], "command": "   " }),
+        )
+        .await,
+        "command",
+    );
+    let large_stdin = "x".repeat(65_537);
+    assert_invalid_params(
+        call(
+            &fake,
+            "run_command_many",
+            json!({ "hosts": ["host-1"], "command": "cat", "stdin": large_stdin }),
+        )
+        .await,
+        "stdin",
+    );
+    for arguments in [
+        json!({ "hosts": ["host-1"], "command": "uptime", "timeout_secs": 0 }),
+        json!({ "hosts": ["host-1"], "command": "uptime", "timeout_secs": 601 }),
+        json!({ "hosts": ["host-1"], "command": "uptime", "max_output_bytes": 1023 }),
+        json!({ "hosts": ["host-1"], "command": "uptime", "max_output_bytes": 1_048_577 }),
+        json!({ "hosts": ["host-1"], "command": "uptime", "max_concurrency": 0 }),
+        json!({ "hosts": ["host-1"], "command": "uptime", "max_concurrency": 9 }),
+    ] {
+        assert!(
+            call(&fake, "run_command_many", arguments).await.is_err(),
+            "out-of-range argument should fail validation"
+        );
+    }
+    assert!(fake.authorize_calls().is_empty());
+    assert!(fake.run_command_requests().is_empty());
+
+    let too_many: Vec<String> = (0..=super::exec_many::MAX_BATCH_HOSTS)
+        .map(|index| format!("host-{index}"))
+        .collect();
+    let error = call(
+        &fake,
+        "run_command_many",
+        json!({ "hosts": too_many, "command": "uptime" }),
+    )
+    .await
+    .expect_err("too many hosts is a tool error");
+    match error {
+        ToolCallError::ToolError(message) => assert!(message.contains("at most 20"), "{message}"),
+        other => panic!("expected tool error, got {other:?}"),
+    }
+
+    let group_fake = FakeBackend::new();
+    for index in 0..=super::exec_many::MAX_BATCH_HOSTS {
+        let mut host = test_host(
+            &format!("group-{index}"),
+            &format!("group-host-{index}"),
+            McpAccessLevel::Confirm,
+        );
+        host.group_path = Some("prod/web".to_string());
+        group_fake.add_host(host);
+    }
+    let error = call(
+        &group_fake,
+        "run_command_many",
+        json!({ "group": "prod/web", "command": "uptime" }),
+    )
+    .await
+    .expect_err("oversized group is a tool error");
+    match error {
+        ToolCallError::ToolError(message) => {
+            assert!(message.contains("more than 20"), "{message}");
+            assert!(message.contains("narrow"), "{message}");
+        }
+        other => panic!("expected tool error, got {other:?}"),
+    }
+    assert!(group_fake.authorize_calls().is_empty());
+}
+
+#[tokio::test]
+async fn run_command_many_dedups_hosts_and_reports_mixed_results_and_audits() {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::Confirm));
+    fake.add_host(test_host(
+        "host-2",
+        "staging-web-2",
+        McpAccessLevel::Confirm,
+    ));
+    fake.add_host(test_host(
+        "host-hidden",
+        "secret-host",
+        McpAccessLevel::Hidden,
+    ));
+    fake.set_host_authorization(
+        "host-2",
+        Authorization::Deny("The user denied this host.".to_string()),
+    );
+    fake.set_exec_outcome(ExecOutcome {
+        exit_status: Some(0),
+        signal: None,
+        timed_out: false,
+        stdout: "ok\n".to_string(),
+        stderr: String::new(),
+        stdout_truncated: false,
+        stderr_truncated: false,
+        duration_ms: 42,
+    });
+    let result = call(
+        &fake,
+        "run_command_many",
+        json!({
+            "hosts": ["host-1", "host-1", "host-2", "missing", "secret-host"],
+            "command": "uptime",
+            "cwd": "/srv",
+            "timeout_secs": 30,
+            "stdin": "input"
+        }),
+    )
+    .await
+    .expect("batch returns per-host results");
+    let structured = result.structured_content.expect("structured");
+    let rows = structured["results"].as_array().expect("results array");
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows[0]["selector"], "host-1");
+    assert_eq!(rows[0]["status"], "ok");
+    assert_eq!(rows[0]["exit_status"], 0);
+    assert_eq!(rows[0]["stdout"], "ok\n");
+    assert_eq!(rows[0]["duration_ms"], 42);
+    assert_eq!(rows[0]["host"]["id"], "host-1");
+    assert_eq!(rows[1]["selector"], "host-2");
+    assert_eq!(rows[1]["status"], "denied");
+    assert_eq!(rows[1]["error"], "The user denied this host.");
+    assert_eq!(rows[1]["host"]["id"], "host-2");
+    assert_eq!(rows[2]["selector"], "missing");
+    assert_eq!(rows[2]["status"], "error");
+    assert!(rows[2]["host"].is_null());
+    assert!(
+        rows[2]["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("missing"))
+    );
+    assert_eq!(rows[3]["selector"], "secret-host");
+    assert_eq!(rows[3]["status"], "error");
+    assert!(rows[3]["host"].is_null());
+    assert!(
+        rows[3]["error"]
+            .as_str()
+            .is_some_and(|text| text.contains("secret-host"))
+    );
+    assert_eq!(structured["summary"]["total"], 4);
+    assert_eq!(structured["summary"]["succeeded"], 1);
+    assert_eq!(structured["summary"]["failed"], 2);
+    assert_eq!(structured["summary"]["denied"], 1);
+    assert_eq!(structured["summary"]["timed_out"], 0);
+    assert_eq!(structured["summary"]["cancelled"], 0);
+    let text = &result.content[0].text;
+    assert!(
+        text.contains("--- stdout (untrusted remote output) ---"),
+        "{text}"
+    );
+    assert!(text.contains("ok"), "{text}");
+
+    let auth_calls = fake.authorize_calls();
+    assert_eq!(auth_calls.len(), 2);
+    assert_eq!(auth_calls[0].tool_name, "run_command_many");
+    assert_eq!(auth_calls[0].tool_class, ToolClass::Exec);
+    assert_eq!(auth_calls[0].host_id.as_deref(), Some("host-1"));
+    assert_eq!(auth_calls[0].arguments["command"], "uptime");
+    assert_eq!(auth_calls[0].arguments["cwd"], "/srv");
+    assert_eq!(auth_calls[0].arguments["timeout_secs"], 30);
+    assert_eq!(auth_calls[0].arguments["stdin"], "input");
+    assert_eq!(auth_calls[1].host_id.as_deref(), Some("host-2"));
+
+    let requests = fake.run_command_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].host_id, "host-1");
+    assert_eq!(requests[0].timeout_secs, Some(30));
+    assert_eq!(requests[0].max_output_bytes, Some(16_384));
+    assert_eq!(requests[0].cwd.as_deref(), Some("/srv"));
+    assert_eq!(requests[0].stdin.as_deref(), Some("input"));
+
+    let records = fake.audit_records();
+    assert_eq!(records.len(), 2, "one per resolved host, no outer row");
+    let denied = records
+        .iter()
+        .find(|record| record.host_id.as_deref() == Some("host-2"))
+        .expect("denied audit row");
+    assert_eq!(denied.tool, "run_command_many");
+    assert_eq!(denied.host_name.as_deref(), Some("staging-web-2"));
+    assert_eq!(denied.authorization, AuditAuthorization::Denied);
+    assert_eq!(denied.result, AuditResult::Denied);
+    assert_eq!(
+        denied.deny_reason.as_deref(),
+        Some("The user denied this host.")
+    );
+    let executed = records
+        .iter()
+        .find(|record| record.host_id.as_deref() == Some("host-1"))
+        .expect("executed audit row");
+    assert_eq!(executed.tool, "run_command_many");
+    assert_eq!(executed.host_name.as_deref(), Some("prod-web-1"));
+    assert_eq!(executed.authorization, AuditAuthorization::Allowed);
+    assert_eq!(executed.result, AuditResult::Success);
+    assert_eq!(executed.exit_status, Some(0));
+    assert_eq!(executed.duration_ms, 42);
+    assert!(
+        executed
+            .output_text
+            .as_deref()
+            .is_some_and(|text| text.contains("ok"))
+    );
+}
+
+#[tokio::test]
+async fn run_command_many_by_group_keeps_hidden_hosts_out_of_results() {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::Confirm));
+    let mut second = test_host("host-2", "prod-web-2", McpAccessLevel::Confirm);
+    second.group_path = Some("prod/web".to_string());
+    fake.add_host(second);
+    let mut hidden = test_host("host-hidden", "secret-host", McpAccessLevel::Hidden);
+    hidden.group_path = Some("prod/web".to_string());
+    fake.add_host(hidden);
+    let mut other = test_host("host-db", "prod-db", McpAccessLevel::Confirm);
+    other.group_path = Some("prod/db".to_string());
+    fake.add_host(other);
+    let result = call(
+        &fake,
+        "run_command_many",
+        json!({ "group": "prod/web", "command": "uptime" }),
+    )
+    .await
+    .expect("group batch succeeds");
+    let structured = result.structured_content.expect("structured");
+    let rows = structured["results"].as_array().expect("results array");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(structured["summary"]["succeeded"], 2);
+    let serialized = structured.to_string();
+    assert!(!serialized.contains("secret-host"));
+    assert!(!serialized.contains("host-hidden"));
+    assert!(!serialized.contains("host-db"));
+    assert!(!result.content[0].text.contains("secret-host"));
+    let auth_hosts: Vec<Option<String>> = fake
+        .authorize_calls()
+        .into_iter()
+        .map(|call| call.host_id)
+        .collect();
+    assert_eq!(
+        auth_hosts,
+        vec![Some("host-1".to_string()), Some("host-2".to_string())]
+    );
+    assert_eq!(fake.audit_records().len(), 2);
+
+    let missing = call(
+        &fake,
+        "run_command_many",
+        json!({ "group": "no/such/group", "command": "uptime" }),
+    )
+    .await
+    .expect_err("empty group is a tool error");
+    match missing {
+        ToolCallError::ToolError(message) => assert!(message.contains("no/such/group")),
+        other => panic!("expected tool error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn run_command_many_executes_concurrently_up_to_max_concurrency() {
+    let fake = FakeBackend::new();
+    for index in 1..=3 {
+        fake.add_host(test_host(
+            &format!("host-{index}"),
+            &format!("prod-web-{index}"),
+            McpAccessLevel::Confirm,
+        ));
+    }
+    fake.set_hold_run_command(true);
+    let fake_for_task = fake.clone();
+    let task = tokio::spawn(async move {
+        call(
+            &fake_for_task,
+            "run_command_many",
+            json!({
+                "hosts": ["host-1", "host-2", "host-3"],
+                "command": "sleep 60",
+                "max_concurrency": 2
+            }),
+        )
+        .await
+    });
+    assert!(
+        crate::backend::fake::support::wait_until(
+            || fake.started_run_commands() == 2,
+            std::time::Duration::from_secs(2)
+        )
+        .await,
+        "two commands did not start concurrently"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+    assert_eq!(fake.started_run_commands(), 2);
+    assert_eq!(fake.max_active_run_commands(), 2);
+    fake.release_run_commands();
+    let result = task
+        .await
+        .expect("task joins")
+        .expect("concurrent batch succeeds");
+    let structured = result.structured_content.expect("structured");
+    assert_eq!(structured["summary"]["succeeded"], 3);
+    assert_eq!(fake.started_run_commands(), 3);
+    assert_eq!(fake.max_active_run_commands(), 2);
+}
+
+#[tokio::test]
+async fn search_session_logs_validates_arguments_and_returns_matches() {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::ReadOnly));
+    assert_invalid_params(call(&fake, "search_session_logs", json!({})).await, "query");
+    assert_invalid_params(
+        call(&fake, "search_session_logs", json!({ "query": "   " })).await,
+        "query",
+    );
+    for arguments in [
+        json!({ "query": "needle", "max_matches": 0 }),
+        json!({ "query": "needle", "max_matches": 201 }),
+        json!({ "query": "needle", "context_lines": 6 }),
+    ] {
+        assert!(
+            call(&fake, "search_session_logs", arguments).await.is_err(),
+            "out-of-range search argument should fail validation"
+        );
+    }
+    assert!(fake.authorize_calls().is_empty());
+
+    fake.set_session_log_search_outcome(tterm_core::session_log::search::SessionLogSearchOutcome {
+        matches: vec![tterm_core::session_log::search::SessionLogMatch {
+            session_id: "log-1".to_string(),
+            session_type: "ssh".to_string(),
+            profile: "prod".to_string(),
+            host: "prod-web-1".to_string(),
+            port: Some(22),
+            username: Some("deploy".to_string()),
+            started_at_ms: 1_700_000_000_000,
+            line_number: 3,
+            line: "error needle line".to_string(),
+            before: vec!["before".to_string()],
+            after: vec!["after".to_string()],
+        }],
+        searched_sessions: 2,
+        truncated: true,
+    });
+    let result = call(
+        &fake,
+        "search_session_logs",
+        json!({
+            "query": "needle",
+            "host": "host-1",
+            "session_id": "log-1",
+            "case_sensitive": true,
+            "max_matches": 10,
+            "context_lines": 2
+        }),
+    )
+    .await
+    .expect("search succeeds");
+    let structured = result.structured_content.expect("structured");
+    assert_eq!(structured["matches"][0]["session_id"], "log-1");
+    assert_eq!(structured["matches"][0]["line"], "error needle line");
+    assert_eq!(structured["matches"][0]["line_number"], 3);
+    assert_eq!(structured["searched_sessions"], 2);
+    assert_eq!(structured["truncated"], true);
+    let text = &result.content[0].text;
+    assert!(text.contains("(untrusted terminal log output)"), "{text}");
+    assert!(text.contains("error needle line"), "{text}");
+
+    let auth_calls = fake.authorize_calls();
+    assert_eq!(auth_calls.len(), 1);
+    assert_eq!(auth_calls[0].tool_name, "search_session_logs");
+    assert_eq!(auth_calls[0].tool_class, ToolClass::SessionRead);
+    assert_eq!(auth_calls[0].host_id.as_deref(), Some("host-1"));
+    assert_eq!(auth_calls[0].host_name.as_deref(), Some("prod-web-1"));
+    let requests = fake.session_log_search_requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].query, "needle");
+    assert_eq!(requests[0].host_id.as_deref(), Some("host-1"));
+    assert_eq!(requests[0].session_id.as_deref(), Some("log-1"));
+    assert!(requests[0].case_sensitive);
+    assert_eq!(requests[0].max_matches, 10);
+    assert_eq!(requests[0].context_lines, 2);
+}
+
+#[tokio::test]
+async fn search_session_logs_authorizes_session_read_and_rejects_hidden_hosts() {
+    let fake = FakeBackend::new();
+    fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::ReadOnly));
+    fake.add_host(test_host(
+        "host-hidden",
+        "secret-host",
+        McpAccessLevel::Hidden,
+    ));
+    let result = call(&fake, "search_session_logs", json!({ "query": "needle" }))
+        .await
+        .expect("headless search succeeds");
+    let structured = result.structured_content.expect("structured");
+    assert_eq!(structured["matches"], json!([]));
+    assert_eq!(structured["searched_sessions"], 0);
+    assert_eq!(structured["truncated"], false);
+    assert!(
+        result.content[0]
+            .text
+            .contains("(untrusted terminal log output)")
+    );
+    let auth_calls = fake.authorize_calls();
+    assert_eq!(auth_calls.len(), 1);
+    assert_eq!(auth_calls[0].tool_name, "search_session_logs");
+    assert_eq!(auth_calls[0].tool_class, ToolClass::SessionRead);
+    assert!(auth_calls[0].host_id.is_none());
+    let requests = fake.session_log_search_requests();
+    assert_eq!(requests.len(), 1);
+    assert!(requests[0].host_id.is_none());
+    assert_eq!(requests[0].max_matches, 50);
+    assert_eq!(requests[0].context_lines, 1);
+    assert!(!requests[0].case_sensitive);
+
+    let error = call(
+        &fake,
+        "search_session_logs",
+        json!({ "query": "needle", "host": "secret-host" }),
+    )
+    .await
+    .expect_err("hidden host is rejected");
+    match error {
+        ToolCallError::ToolError(message) => {
+            assert!(message.contains("secret-host"), "{message}");
+        }
+        other => panic!("expected tool error, got {other:?}"),
+    }
+    assert_eq!(fake.authorize_calls().len(), 1);
+    assert_eq!(fake.session_log_search_requests().len(), 1);
+
+    fake.set_authorization(Authorization::Deny(
+        "The user denied this search.".to_string(),
+    ));
+    let error = call(&fake, "search_session_logs", json!({ "query": "needle" }))
+        .await
+        .expect_err("denied search is a tool error");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("The user denied this search.".to_string())
+    );
+    assert_eq!(fake.session_log_search_requests().len(), 1);
+
+    fake.set_authorization(Authorization::Allow { approved: false });
+    fake.set_session_log_search_error(Some("backend failure".to_string()));
+    let error = call(&fake, "search_session_logs", json!({ "query": "needle" }))
+        .await
+        .expect_err("backend error is a tool error");
+    assert_eq!(
+        error,
+        ToolCallError::ToolError("backend failure".to_string())
     );
 }

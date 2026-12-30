@@ -3,15 +3,14 @@
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
-use tterm_core::mcp::host_view::{allowed_tools, group_path_matches};
-use tterm_core::mcp::{CapabilityToggles, McpAccessLevel};
-use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
-
-use super::{ConnectionInfo, FakeBackend, HostDetail};
+use super::{Authorization, ConnectionInfo, FakeBackend, HostDetail};
 use crate::backend::CancelToken;
 use crate::tools::HostRef;
 use crate::tools::exec::ExecToolResult;
 use tokio::sync::watch;
+use tterm_core::mcp::host_view::{allowed_tools, group_path_matches};
+use tterm_core::mcp::{CapabilityToggles, McpAccessLevel};
+use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
 
 pub(super) fn narrowing_allows(host: &HostDetail, connection: &ConnectionInfo) -> bool {
     let Some(narrowing) = &connection.narrowing else {
@@ -118,6 +117,15 @@ pub(super) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     match mutex.lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
+impl FakeBackend {
+    /// Overrides the authorization decision for one host id.
+    pub fn set_host_authorization(&self, host_id: &str, authorization: Authorization) {
+        lock(&self.inner.state)
+            .host_authorizations
+            .insert(host_id.to_string(), authorization);
     }
 }
 

@@ -3,9 +3,12 @@
 mod approval;
 mod handoff;
 mod jobs;
+mod read;
+pub(crate) mod session_logs;
 mod session_read;
 mod session_write;
 mod snippets;
+mod support;
 mod transfer;
 mod tunnels;
 mod write;
@@ -13,12 +16,10 @@ mod write;
 use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tterm_core::connection_context::connection;
-use tterm_core::core::blocking::run_blocking;
-use tterm_core::db;
 use tterm_core::events::AppEvent;
 use tterm_core::events::mcp::{McpEvent, SessionReadPreview};
 use tterm_core::mcp::redact::redact_text;
@@ -28,13 +29,10 @@ use tterm_core::mcp_sftp::McpSftpService;
 use tterm_core::prompts::{
     PromptId, PromptKind, PromptOptions, PromptOutcome, PromptReply, PromptRequest,
 };
+use tterm_core::remote_exec::RemoteExecService;
 use tterm_core::remote_exec::jobs::{JobPoll, JobPollRequest, JobSnapshot, JobStartRequest};
-use tterm_core::remote_exec::{ExecRequest, RemoteExecService};
 use tterm_core::services::AppServices;
-use tterm_core::ssh::secret_store::types::SecretStoreState;
 use tterm_core::tunnel::manager::TunnelManager;
-use tterm_core::tunnel::manager::list_tunnels_service;
-use tterm_core::tunnel::storage::list_tunnel_traffic;
 
 use tterm_mcp::backend::{
     Authorization, CancelToken, ConnectionInfo, McpBackend, ToolCallContext, ToolsContext,
@@ -47,10 +45,9 @@ use tterm_mcp::tools::handoff::{
     OpenSessionRequest, OpenSessionResult, OpenSftpPathRequest, OpenSftpPathResult,
     StageCommandRequest, StageCommandResult,
 };
-use tterm_mcp::tools::hosts::{
-    GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult, unavailable_host_message,
-};
+use tterm_mcp::tools::hosts::{GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult};
 use tterm_mcp::tools::metrics::{HostMetrics, HostMetricsRequest};
+use tterm_mcp::tools::session_logs::{SearchSessionLogsRequest, SearchSessionLogsResult};
 use tterm_mcp::tools::sessions::{
     ReadSessionRequest, SendToSessionPrepareResult, SendToSessionRequest, SendToSessionResult,
     SessionSummary, SessionText,
@@ -72,15 +69,10 @@ use tterm_mcp::tools::snippets::{SnippetExecRequest, SnippetRecord};
 use tterm_mcp::tools::tunnels::{CurrentContext, TunnelRequest, TunnelSummary, TunnelTarget};
 
 use super::activity::{ApprovalSlot, ApprovalState, lock_approvals};
-use super::audit;
 use super::auth::{CallAuthorization, authorize_call};
-use super::catalog::{
-    Catalog, get_host_result, list_hosts_result, load_catalog_blocking, tools_context,
-    visible_host_ids, visible_hosts,
-};
-use super::mapping::{map_metrics, map_sftp_list, map_sftp_read, map_sftp_stat, map_tunnels};
+use super::catalog::Catalog;
 use super::pump::PumpHandle;
-use super::sessions::{filter_visible_sessions, session_summaries};
+use support::unix_now_secs;
 
 const WINDOW_GONE_MESSAGE: &str = "The tTerm window is not open, so the user cannot approve this operation. Ask the user to open the application and try again.";
 const DENIED_MESSAGE: &str = "The user denied this operation in tTerm.";
@@ -266,45 +258,6 @@ impl GpuiMcpBackend {
             }
         }
     }
-
-    async fn load_catalog(&self) -> Result<Catalog, String> {
-        let config_dir = self.services.shared.paths.config_dir.clone();
-        run_blocking(move || load_catalog_blocking(&config_dir)).await
-    }
-
-    async fn secret_values(&self) -> Vec<String> {
-        let state = self.services.shared.secrets.clone();
-        run_blocking(move || collect_secret_values(&state))
-            .await
-            .unwrap_or_default()
-    }
-
-    async fn redact_text(&self, text: &str) -> String {
-        let secrets = self.secret_values().await;
-        redact_text(text, &secrets)
-    }
-}
-
-fn collect_secret_values(state: &SecretStoreState) -> Result<Vec<String>, String> {
-    let keys = state.saved_keys()?;
-    let mut values = Vec::new();
-    for key in keys {
-        // A locked vault returns no password for every key, so redaction is
-        // skipped while the text still reaches the agent.
-        if let Ok(Some(value)) = state.get_password(&key)
-            && !value.is_empty()
-        {
-            values.push(value);
-        }
-    }
-    Ok(values)
-}
-
-fn unix_now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or(0)
 }
 
 #[async_trait]
@@ -313,8 +266,7 @@ impl McpBackend for GpuiMcpBackend {
         &self,
         connection: &ConnectionInfo,
     ) -> Result<ToolsContext, String> {
-        let catalog = self.load_catalog().await?;
-        Ok(tools_context(&catalog, connection))
+        self.list_tools_context_call(connection).await
     }
 
     async fn authorize(
@@ -360,25 +312,11 @@ impl McpBackend for GpuiMcpBackend {
     }
 
     fn connection_closed(&self, connection_id: &str) {
-        self.connection_jobs_closed(connection_id);
-        self.activity.clear_grants_for_connection(connection_id);
-        let owners = {
-            let mut state = lock_approvals(&self.approvals);
-            state.pending.take_connection(connection_id)
-        };
-        let prompts = &self.services.shared.prompts;
-        for owner in owners {
-            prompts.cancel_owner(&owner);
-        }
+        self.connection_closed_call(connection_id);
     }
 
     async fn record_audit(&self, record: tterm_core::mcp::audit::AuditRecordInput) {
-        let config_dir = self.services.shared.paths.config_dir.clone();
-        let _ = run_blocking(move || {
-            audit::store_record(&config_dir, record);
-            Ok::<(), String>(())
-        })
-        .await;
+        self.record_audit_call(record).await;
     }
 
     async fn read_session_host(
@@ -456,8 +394,7 @@ impl McpBackend for GpuiMcpBackend {
         request: ListHostsRequest,
         connection: &ConnectionInfo,
     ) -> Result<ListHostsResult, String> {
-        let catalog = self.load_catalog().await?;
-        list_hosts_result(&catalog, connection, &request)
+        self.list_hosts_call(request, connection).await
     }
 
     async fn get_host(
@@ -465,37 +402,16 @@ impl McpBackend for GpuiMcpBackend {
         request: GetHostRequest,
         connection: &ConnectionInfo,
     ) -> Result<HostDetail, String> {
-        let catalog = self.load_catalog().await?;
-        let selector = if request.host == "current" {
-            let snapshots = self.pump.snapshot().await?;
-            super::context::resolve_current_host(&catalog, &snapshots, connection)?
-        } else {
-            request.host
-        };
-        get_host_result(&catalog, connection, &selector)
+        self.get_host_call(request, connection).await
     }
 
     async fn run_command(
         &self,
-        request: ExecRequest,
+        request: tterm_core::remote_exec::ExecRequest,
         cancel: CancelToken,
         connection: &ConnectionInfo,
     ) -> Result<ExecToolResult, String> {
-        let catalog = self.load_catalog().await?;
-        let host = visible_hosts(&catalog, connection)
-            .into_iter()
-            .find(|host| host.id == request.host_id)
-            .ok_or_else(|| unavailable_host_message(&request.host_id))?;
-        let host_ref = HostRef {
-            id: host.id,
-            name: host.name,
-        };
-        let outcome = self.exec.run(request, cancel.watch_receiver()).await?;
-        let mut result = ExecToolResult::from_outcome(host_ref, outcome);
-        let secrets = self.secret_values().await;
-        result.stdout = redact_text(&result.stdout, &secrets);
-        result.stderr = redact_text(&result.stderr, &secrets);
-        Ok(result)
+        self.run_command_call(request, cancel, connection).await
     }
 
     async fn list_snippets(
@@ -547,10 +463,7 @@ impl McpBackend for GpuiMcpBackend {
         &self,
         connection: &ConnectionInfo,
     ) -> Result<Vec<SessionSummary>, String> {
-        let catalog = self.load_catalog().await?;
-        let snapshots = self.pump.snapshot().await?;
-        let visible = filter_visible_sessions(snapshots, &catalog, connection);
-        Ok(session_summaries(&visible))
+        self.list_sessions_call(connection).await
     }
 
     async fn read_session(
@@ -561,24 +474,23 @@ impl McpBackend for GpuiMcpBackend {
         self.read_session_call(request, connection).await
     }
 
+    async fn search_session_logs(
+        &self,
+        request: SearchSessionLogsRequest,
+        cancel: CancelToken,
+        connection: &ConnectionInfo,
+    ) -> Result<SearchSessionLogsResult, String> {
+        self.search_session_logs_call(request, cancel, connection)
+            .await
+    }
+
     async fn sftp_list(
         &self,
         request: SftpListRequest,
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<SftpListResult, String> {
-        let _ = self.load_catalog().await?;
-        let outcome = self
-            .sftp
-            .list(
-                &request.host_id,
-                &request.path,
-                request.limit as usize,
-                request.show_hidden,
-                cancel.watch_receiver(),
-            )
-            .await?;
-        Ok(map_sftp_list(outcome))
+        self.sftp_list_call(request, cancel).await
     }
 
     async fn sftp_stat(
@@ -587,12 +499,7 @@ impl McpBackend for GpuiMcpBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<SftpStatResult, String> {
-        let _ = self.load_catalog().await?;
-        let outcome = self
-            .sftp
-            .stat(&request.host_id, &request.path, cancel.watch_receiver())
-            .await?;
-        Ok(map_sftp_stat(outcome))
+        self.sftp_stat_call(request, cancel).await
     }
 
     async fn sftp_read(
@@ -601,20 +508,7 @@ impl McpBackend for GpuiMcpBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<SftpReadResult, String> {
-        let _ = self.load_catalog().await?;
-        let outcome = self
-            .sftp
-            .read(
-                &request.host_id,
-                &request.path,
-                request.offset,
-                request.max_bytes as usize,
-                cancel.watch_receiver(),
-            )
-            .await?;
-        let mut result = map_sftp_read(outcome);
-        result.text = self.redact_text(&result.text).await;
-        Ok(result)
+        self.sftp_read_call(request, cancel).await
     }
 
     async fn sftp_prepare_write(
@@ -705,24 +599,14 @@ impl McpBackend for GpuiMcpBackend {
         cancel: CancelToken,
         _connection: &ConnectionInfo,
     ) -> Result<HostMetrics, String> {
-        let _ = self.load_catalog().await?;
-        let snapshot = self
-            .metrics
-            .snapshot(&request.host_id, cancel.watch_receiver())
-            .await?;
-        Ok(map_metrics(snapshot))
+        self.host_metrics_call(request, cancel).await
     }
 
     async fn list_tunnels(
         &self,
         connection: &ConnectionInfo,
     ) -> Result<Vec<TunnelSummary>, String> {
-        let catalog = self.load_catalog().await?;
-        let visible = visible_host_ids(&catalog, connection);
-        let rules = list_tunnels_service().await?;
-        let traffic = run_blocking(|| db::read(list_tunnel_traffic)).await?;
-        let statuses = self.tunnels.statuses_for(&rules, &traffic);
-        Ok(map_tunnels(&rules, &statuses, &visible))
+        self.list_tunnels_call(connection).await
     }
 
     async fn resolve_tunnel(
@@ -752,13 +636,6 @@ impl McpBackend for GpuiMcpBackend {
     }
 
     async fn current_context(&self, connection: &ConnectionInfo) -> Result<CurrentContext, String> {
-        if connection.tab_context.is_none() {
-            return Ok(CurrentContext::default());
-        }
-        let catalog = self.load_catalog().await?;
-        let snapshots = self.pump.snapshot().await?;
-        Ok(super::context::current_context(
-            &catalog, &snapshots, connection,
-        ))
+        self.current_context_call(connection).await
     }
 }

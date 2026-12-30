@@ -7,9 +7,10 @@ use super::policy::{PRODUCTION_CAP, decide, effective_level};
 use super::redact::{StreamRedactor, redact_text};
 use super::{
     CapabilityToggles, ClientNarrowing, HostGrant, McpAccessLevel, PolicyDecision, PolicyInput,
-    SFTP_WRITE_TOOL_NAMES, TOOL_HOST_METRICS, TOOL_RUN_COMMAND, TOOL_SEND_TO_SESSION,
-    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_READ, TOOL_SFTP_UPLOAD, TOOL_START_TUNNEL,
-    TUNNEL_WRITE_TOOL_NAMES, TemporaryGrant, ToolClass, UI_HANDOFF_TOOL_NAMES,
+    SFTP_WRITE_TOOL_NAMES, TOOL_HOST_METRICS, TOOL_RUN_COMMAND, TOOL_RUN_COMMAND_MANY,
+    TOOL_SEARCH_SESSION_LOGS, TOOL_SEND_TO_SESSION, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_READ,
+    TOOL_SFTP_UPLOAD, TOOL_START_TUNNEL, TUNNEL_WRITE_TOOL_NAMES, TemporaryGrant, ToolClass,
+    UI_HANDOFF_TOOL_NAMES,
 };
 use crate::config::mcp_file::McpGrants;
 use crate::profiles::launch::SavedSshProfileSummary;
@@ -950,5 +951,110 @@ fn session_write_tool_requires_a_write_grant_and_the_sessions_toggle() {
     assert!(
         !tools.iter().any(|tool| tool == TOOL_SEND_TO_SESSION),
         "sessions off must hide send_to_session"
+    );
+}
+
+#[test]
+fn phase3_tools_follow_the_exec_and_sessions_capability_toggles() {
+    let capabilities = CapabilityToggles::default();
+    assert!(capabilities.allows_tool(TOOL_RUN_COMMAND_MANY));
+    assert!(capabilities.allows_tool(TOOL_SEARCH_SESSION_LOGS));
+
+    let exec_off = CapabilityToggles {
+        exec: false,
+        ..CapabilityToggles::default()
+    };
+    assert!(!exec_off.allows_tool(TOOL_RUN_COMMAND_MANY));
+    assert!(exec_off.allows_tool(TOOL_SEARCH_SESSION_LOGS));
+
+    let sessions_off = CapabilityToggles {
+        sessions: false,
+        ..CapabilityToggles::default()
+    };
+    assert!(sessions_off.allows_tool(TOOL_RUN_COMMAND_MANY));
+    assert!(!sessions_off.allows_tool(TOOL_SEARCH_SESSION_LOGS));
+
+    let many_disabled = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::Exec,
+        tool_name: Some(TOOL_RUN_COMMAND_MANY.to_string()),
+        capabilities: exec_off,
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&many_disabled), PolicyDecision::Deny(_)));
+
+    let search_disabled = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::SessionRead,
+        tool_name: Some(TOOL_SEARCH_SESSION_LOGS.to_string()),
+        capabilities: sessions_off,
+        ..PolicyInput::default()
+    };
+    assert!(matches!(decide(&search_disabled), PolicyDecision::Deny(_)));
+
+    let search_allowed = PolicyInput {
+        enabled: true,
+        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+        tool_class: ToolClass::SessionRead,
+        tool_name: Some(TOOL_SEARCH_SESSION_LOGS.to_string()),
+        ..PolicyInput::default()
+    };
+    assert!(matches!(
+        decide(&search_allowed),
+        PolicyDecision::Confirm(_)
+    ));
+}
+
+#[test]
+fn phase3_tools_are_classified_in_the_host_view() {
+    let capabilities = CapabilityToggles::default();
+    let trusted = allowed_tools(McpAccessLevel::Trusted, &capabilities);
+    assert!(trusted.iter().any(|tool| tool == TOOL_RUN_COMMAND_MANY));
+    assert!(trusted.iter().any(|tool| tool == TOOL_SEARCH_SESSION_LOGS));
+
+    let read_only = allowed_tools(McpAccessLevel::ReadOnly, &capabilities);
+    assert!(
+        !read_only.iter().any(|tool| tool == TOOL_RUN_COMMAND_MANY),
+        "read-only hosts must not allow run_command_many"
+    );
+    assert!(
+        read_only
+            .iter()
+            .any(|tool| tool == TOOL_SEARCH_SESSION_LOGS),
+        "read-only hosts should allow search_session_logs after confirmation"
+    );
+
+    let exec_off = CapabilityToggles {
+        exec: false,
+        ..CapabilityToggles::default()
+    };
+    let without_exec = allowed_tools(McpAccessLevel::FullyTrusted, &exec_off);
+    assert!(
+        !without_exec
+            .iter()
+            .any(|tool| tool == TOOL_RUN_COMMAND_MANY)
+    );
+    assert!(
+        without_exec
+            .iter()
+            .any(|tool| tool == TOOL_SEARCH_SESSION_LOGS)
+    );
+
+    let sessions_off = CapabilityToggles {
+        sessions: false,
+        ..CapabilityToggles::default()
+    };
+    let without_sessions = allowed_tools(McpAccessLevel::FullyTrusted, &sessions_off);
+    assert!(
+        without_sessions
+            .iter()
+            .any(|tool| tool == TOOL_RUN_COMMAND_MANY)
+    );
+    assert!(
+        !without_sessions
+            .iter()
+            .any(|tool| tool == TOOL_SEARCH_SESSION_LOGS)
     );
 }

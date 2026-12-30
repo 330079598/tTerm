@@ -10,7 +10,8 @@ use tterm_core::events::recording::RecordingEventSink;
 use tterm_core::i18n::language::Language;
 use tterm_core::mcp::{
     McpAccessLevel, SessionWritePreview, SftpTransferDirection, SftpTransferPreview,
-    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_UPLOAD, TemporaryGrant, ToolClass, WritePreview,
+    TOOL_RUN_COMMAND_MANY, TOOL_SEARCH_SESSION_LOGS, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_UPLOAD,
+    TemporaryGrant, ToolClass, WritePreview,
 };
 use tterm_core::profiles::launch::{McpHostRecord, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
@@ -694,4 +695,83 @@ fn read_session_argument_rows_show_tab_mode_lines_and_escape_controls() {
     assert_eq!(rows[0].1, "tab-2");
     assert_eq!(rows[1].1, "Current screen");
     assert_eq!(rows[2].1, "Up to 1");
+}
+
+#[test]
+fn search_session_logs_approval_names_the_host_or_local_target() {
+    let locale = Locale::new(Language::En);
+    let mut prompt = tunnel_approval_prompt(TOOL_SEARCH_SESSION_LOGS);
+    prompt.tool_class = ToolClass::SessionRead;
+    prompt.arguments = serde_json::json!({ "query": "needle" });
+    assert_eq!(
+        action_summary(&locale, &prompt),
+        "Search session logs on prod-web"
+    );
+
+    prompt.host_id = None;
+    prompt.host_name = None;
+    assert_eq!(
+        action_summary(&locale, &prompt),
+        "Search session logs on this computer"
+    );
+}
+
+#[test]
+fn search_session_logs_approval_shows_query_and_max_matches_with_escaping() {
+    let locale = Locale::new(Language::En);
+    let mut prompt = tunnel_approval_prompt(TOOL_SEARCH_SESSION_LOGS);
+    prompt.tool_class = ToolClass::SessionRead;
+    prompt.arguments = serde_json::json!({
+        "query": "bad\r\u{001b}[31mneedle",
+        "max_matches": 25
+    });
+    let rows = read_argument_rows(&locale, &prompt);
+    let joined = rows
+        .iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(joined.contains("Query: bad\\r\\x1b[31mneedle"), "{joined}");
+    assert!(joined.contains("Max matches: 25"), "{joined}");
+    assert!(!joined.contains('\u{001b}'), "{joined}");
+
+    prompt.arguments = serde_json::json!({ "query": "only-query" });
+    let rows = read_argument_rows(&locale, &prompt);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, "Query");
+    assert_eq!(rows[0].1, "only-query");
+}
+
+#[test]
+fn run_command_many_approval_uses_exec_action_and_keeps_command_and_protected_banner() {
+    let mut catalog = confirm_catalog();
+    catalog.grants.protected_hosts.push("host-1".to_string());
+    let mut call = call(TOOL_RUN_COMMAND_MANY, ToolClass::Exec, Some("host-1"));
+    call.arguments = serde_json::json!({
+        "command": "uptime",
+        "stdin": "input\n",
+        "cwd": "/srv",
+        "timeout_secs": 30
+    });
+    let spec = match authorize_call(&catalog, &call, &[], 1) {
+        CallAuthorization::Confirm(spec) => spec,
+        other => panic!("expected confirm, got {other:?}"),
+    };
+    assert_eq!(spec.tool_class, ToolClass::Exec);
+    assert!(spec.protected);
+
+    let locale = Locale::new(Language::En);
+    let mut prompt = tunnel_approval_prompt(TOOL_RUN_COMMAND_MANY);
+    prompt.tool_class = ToolClass::Exec;
+    prompt.protected = spec.protected;
+    prompt.arguments = call.arguments;
+    assert_eq!(
+        action_summary(&locale, &prompt),
+        "Run a command on prod-web"
+    );
+    assert!(prompt.protected);
+    assert_eq!(prompt.arguments["command"], "uptime");
+    assert_eq!(prompt.arguments["stdin"], "input\n");
+    assert_eq!(prompt.arguments["cwd"], "/srv");
+    assert_eq!(prompt.arguments["timeout_secs"], 30);
 }

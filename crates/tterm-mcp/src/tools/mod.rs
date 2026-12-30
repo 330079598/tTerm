@@ -6,11 +6,13 @@
 //! authorization and backend failures are tool errors with `isError: true`.
 
 pub mod exec;
+pub mod exec_many;
 pub mod handoff;
 pub mod hosts;
 pub mod jobs;
 pub mod metrics;
 pub mod registry;
+pub mod session_logs;
 pub mod sessions;
 pub mod sftp;
 pub mod sftp_transfer;
@@ -30,11 +32,11 @@ use tterm_core::mcp::{
     SessionWritePreview, SftpTransferPreview, TOOL_CANCEL_JOB, TOOL_CURRENT_CONTEXT,
     TOOL_FOCUS_SESSION, TOOL_GET_HOST, TOOL_GET_JOB, TOOL_HOST_METRICS, TOOL_LIST_HOSTS,
     TOOL_LIST_SESSIONS, TOOL_LIST_SNIPPETS, TOOL_LIST_TUNNELS, TOOL_OPEN_MONITOR,
-    TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH, TOOL_READ_SESSION, TOOL_RUN_COMMAND, TOOL_RUN_SNIPPET,
-    TOOL_SEND_TO_SESSION, TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ,
-    TOOL_SFTP_REMOVE, TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD, TOOL_SFTP_WRITE,
-    TOOL_STAGE_COMMAND, TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass,
-    WritePreview,
+    TOOL_OPEN_SESSION, TOOL_OPEN_SFTP_PATH, TOOL_READ_SESSION, TOOL_RUN_COMMAND,
+    TOOL_RUN_COMMAND_MANY, TOOL_RUN_SNIPPET, TOOL_SEARCH_SESSION_LOGS, TOOL_SEND_TO_SESSION,
+    TOOL_SFTP_DOWNLOAD, TOOL_SFTP_LIST, TOOL_SFTP_MKDIR, TOOL_SFTP_READ, TOOL_SFTP_REMOVE,
+    TOOL_SFTP_RENAME, TOOL_SFTP_STAT, TOOL_SFTP_UPLOAD, TOOL_SFTP_WRITE, TOOL_STAGE_COMMAND,
+    TOOL_START_JOB, TOOL_START_TUNNEL, TOOL_STOP_TUNNEL, ToolClass, WritePreview,
 };
 
 use crate::backend::{
@@ -207,16 +209,18 @@ pub async fn dispatch_tool(
         &mut capture,
     )
     .await;
-    let elapsed_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
-    let record = audit_input(
-        connection,
-        name,
-        raw_arguments,
-        &capture,
-        &result,
-        elapsed_ms,
-    );
-    backend.record_audit(record).await;
+    if !capture.skip_outer_audit {
+        let elapsed_ms = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+        let record = audit_input(
+            connection,
+            name,
+            raw_arguments,
+            &capture,
+            &result,
+            elapsed_ms,
+        );
+        backend.record_audit(record).await;
+    }
     result
 }
 
@@ -239,6 +243,13 @@ async fn call_tool(
         }
         TOOL_RUN_COMMAND => {
             exec::call_run_command(backend, connection, &arguments, cancel, progress, capture).await
+        }
+        TOOL_RUN_COMMAND_MANY => {
+            exec_many::call_run_command_many(backend, connection, &arguments, cancel, capture).await
+        }
+        TOOL_SEARCH_SESSION_LOGS => {
+            session_logs::call_search_session_logs(backend, connection, &arguments, cancel, capture)
+                .await
         }
         TOOL_START_JOB | TOOL_GET_JOB | TOOL_CANCEL_JOB => {
             jobs::call_job_tool(backend, connection, name, &arguments, cancel, capture).await
@@ -331,6 +342,7 @@ pub(crate) struct AuditCapture {
     host_name: Option<String>,
     arguments: Option<Value>,
     call_id: Option<CallId>,
+    pub(super) skip_outer_audit: bool,
 }
 
 impl AuditCapture {
@@ -348,6 +360,10 @@ impl AuditCapture {
 
     pub(crate) fn set_arguments(&mut self, arguments: Value) {
         self.arguments = Some(arguments);
+    }
+
+    pub(crate) fn call_id(&self) -> Option<CallId> {
+        self.call_id
     }
 }
 

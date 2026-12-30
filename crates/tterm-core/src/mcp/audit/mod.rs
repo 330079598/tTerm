@@ -166,8 +166,8 @@ pub struct AuditRecord {
     pub host_name: Option<String>,
     /// The summarized arguments.
     pub argument_summary: String,
-    /// The full command for `run_command`, `start_job` or `run_snippet`,
-    /// truncated to 4 KiB.
+    /// The full command for `run_command`, `run_command_many`, `start_job` or
+    /// `run_snippet`, truncated to 4 KiB.
     pub command_text: Option<String>,
     /// The authorization decision.
     pub authorization: AuditAuthorization,
@@ -263,7 +263,26 @@ pub fn summarize_tool_arguments(tool: &str, arguments: &Value) -> String {
     if tool == super::TOOL_SEND_TO_SESSION {
         return summarize_send_to_session_arguments(arguments);
     }
+    if tool == super::TOOL_RUN_COMMAND || tool == super::TOOL_RUN_COMMAND_MANY {
+        return summarize_command_arguments(arguments);
+    }
     summarize_arguments(arguments)
+}
+
+/// Summarizes a command tool without ever keeping its standard input.
+fn summarize_command_arguments(arguments: &Value) -> String {
+    if let Some(command) = arguments
+        .get("command")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        return truncate_chars(command, ARGUMENT_SUMMARY_CHARS);
+    }
+    let mut without_stdin = arguments.clone();
+    if let Some(map) = without_stdin.as_object_mut() {
+        map.remove("stdin");
+    }
+    summarize_arguments(&without_stdin)
 }
 
 fn summarize_write_arguments(arguments: &Value) -> String {
@@ -322,6 +341,7 @@ fn summarize_send_to_session_arguments(arguments: &Value) -> String {
 
 fn command_text(tool: &str, arguments: &Value) -> Option<String> {
     if tool != super::TOOL_RUN_COMMAND
+        && tool != super::TOOL_RUN_COMMAND_MANY
         && tool != super::TOOL_START_JOB
         && tool != super::TOOL_RUN_SNIPPET
     {

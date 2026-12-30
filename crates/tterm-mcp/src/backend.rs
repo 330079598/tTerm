@@ -28,6 +28,7 @@ use crate::tools::handoff::{
 };
 use crate::tools::hosts::{GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult};
 use crate::tools::metrics::{HostMetrics, HostMetricsRequest};
+use crate::tools::session_logs::{SearchSessionLogsRequest, SearchSessionLogsResult};
 use crate::tools::sessions::{
     ReadSessionRequest, SendToSessionPrepareResult, SendToSessionRequest, SendToSessionResult,
     SessionSummary, SessionText,
@@ -435,6 +436,16 @@ pub trait McpBackend: Send + Sync {
         request: ReadSessionRequest,
         connection: &ConnectionInfo,
     ) -> Result<SessionText, String>;
+
+    /// Searches historical session logs for a query.
+    async fn search_session_logs(
+        &self,
+        _request: SearchSessionLogsRequest,
+        _cancel: CancelToken,
+        _connection: &ConnectionInfo,
+    ) -> Result<SearchSessionLogsResult, String> {
+        Err("Session log search is not available.".to_string())
+    }
 
     /// Lists a directory through an isolated SFTP connection.
     async fn sftp_list(

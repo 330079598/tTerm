@@ -28,6 +28,8 @@ pub const TOOL_LIST_HOSTS: &str = "list_hosts";
 pub const TOOL_GET_HOST: &str = "get_host";
 /// The `run_command` tool name.
 pub const TOOL_RUN_COMMAND: &str = "run_command";
+/// The `run_command_many` tool name.
+pub const TOOL_RUN_COMMAND_MANY: &str = "run_command_many";
 /// The `start_job` tool name.
 pub const TOOL_START_JOB: &str = "start_job";
 /// The `get_job` tool name.
@@ -38,6 +40,8 @@ pub const TOOL_CANCEL_JOB: &str = "cancel_job";
 pub const TOOL_LIST_SESSIONS: &str = "list_sessions";
 /// The `read_session` tool name.
 pub const TOOL_READ_SESSION: &str = "read_session";
+/// The `search_session_logs` tool name.
+pub const TOOL_SEARCH_SESSION_LOGS: &str = "search_session_logs";
 /// The `sftp_list` tool name.
 pub const TOOL_SFTP_LIST: &str = "sftp_list";
 /// The `sftp_stat` tool name.
@@ -124,7 +128,7 @@ pub const UI_HANDOFF_TOOL_NAMES: [&str; 5] = [
 ];
 
 /// Every currently available tool name, in the order `tools/list` advertises.
-pub const ALL_TOOL_NAMES: [&str; 30] = [
+pub const ALL_TOOL_NAMES: [&str; 32] = [
     TOOL_LIST_HOSTS,
     TOOL_GET_HOST,
     TOOL_RUN_COMMAND,
@@ -155,6 +159,8 @@ pub const ALL_TOOL_NAMES: [&str; 30] = [
     TOOL_SEND_TO_SESSION,
     TOOL_LIST_SNIPPETS,
     TOOL_RUN_SNIPPET,
+    TOOL_RUN_COMMAND_MANY,
+    TOOL_SEARCH_SESSION_LOGS,
 ];
 
 /// The MCP access level of a host or group.
@@ -326,11 +332,13 @@ impl CapabilityToggles {
     /// the capability check in the policy decision.
     pub fn allows_tool(&self, tool_name: &str) -> bool {
         match tool_name {
-            "run_command" | "start_job" | "get_job" | "cancel_job" | "list_snippets"
-            | "run_snippet" => self.exec,
+            "run_command" | "run_command_many" | "start_job" | "get_job" | "cancel_job"
+            | "list_snippets" | "run_snippet" => self.exec,
             "sftp_list" | "sftp_stat" | "sftp_read" | "sftp_write" | "sftp_mkdir"
             | "sftp_remove" | "sftp_rename" | "sftp_download" | "sftp_upload" => self.sftp,
-            "list_sessions" | "read_session" | "send_to_session" => self.sessions,
+            "list_sessions" | "read_session" | "search_session_logs" | "send_to_session" => {
+                self.sessions
+            }
             "list_tunnels" | "start_tunnel" | "stop_tunnel" => self.tunnels,
             "stage_command" | "open_sftp_path" | "focus_session" | "open_monitor"
             | "open_session" => self.ui_handoff,

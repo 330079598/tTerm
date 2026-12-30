@@ -4,6 +4,8 @@ use tterm_core::events::mcp::{McpApprovalRequest, SessionReadPreview};
 use tterm_core::mcp::ConfirmSpec;
 use tterm_mcp::backend::ToolCallContext;
 
+use super::GpuiMcpBackend;
+use crate::mcp::activity::lock_approvals;
 use crate::mcp::catalog::Catalog;
 
 /// The host display name shown in grants and the approval dialog.
@@ -17,6 +19,22 @@ pub(super) fn host_display_name(catalog: &Catalog, call: &ToolCallContext) -> Op
     record
         .map(|record| record.summary.name.clone())
         .or_else(|| call.host_name.clone())
+}
+
+impl GpuiMcpBackend {
+    /// Releases a closed connection's temporary grants and pending approvals.
+    pub(super) fn connection_closed_call(&self, connection_id: &str) {
+        self.connection_jobs_closed(connection_id);
+        self.activity.clear_grants_for_connection(connection_id);
+        let owners = {
+            let mut state = lock_approvals(&self.approvals);
+            state.pending.take_connection(connection_id)
+        };
+        let prompts = &self.services.shared.prompts;
+        for owner in owners {
+            prompts.cancel_owner(&owner);
+        }
+    }
 }
 
 /// Builds the approval prompt payload for one confirmed tool call.

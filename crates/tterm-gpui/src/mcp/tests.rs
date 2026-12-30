@@ -18,6 +18,8 @@ use tterm_core::monitor::types::{
 };
 use tterm_core::profiles::launch::{McpHostRecord, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
+use tterm_core::session_log::library::LogSession;
+use tterm_core::session_log::search::{SessionLogMatch, SessionLogSearchOutcome};
 use tterm_core::tunnel::types::{TunnelKind, TunnelRule};
 use tterm_terminal::grid::{CellSize, GridSize};
 use tterm_terminal::terminal::{Config, Terminal};
@@ -31,6 +33,7 @@ use tterm_mcp::tools::sessions::{
 use tterm_mcp::tools::tunnels::CurrentContext;
 
 use super::auth::{CallAuthorization, authorize_call};
+use super::backend::session_logs::{log_session_is_visible, redact_search_outcome};
 use super::catalog::{
     Catalog, get_host_result, list_hosts_result, recent_connected_at_by_profile, tools_context,
     visible_hosts,
@@ -1133,6 +1136,198 @@ fn recent_connection_time_ignores_non_positive_and_uses_seconds() {
     assert_eq!(mapped.get("negative"), None);
     assert_eq!(mapped.get("alpha"), Some(&1_700_000_000));
     assert_eq!(mapped.len(), 1);
+}
+
+fn log_session_in(
+    directory: &std::path::Path,
+    file_stem: &str,
+    session_type: &str,
+    profile: &str,
+    host: &str,
+    port: u16,
+    username: &str,
+) -> LogSession {
+    let path = directory.join(format!("{file_stem}.log"));
+    let contents = format!(
+        "# tTerm session log\n# type={session_type} profile={profile} host={host} port={port} username={username} startedAt=1 tab=tab-{file_stem}\nneedle\n"
+    );
+    std::fs::write(&path, contents).expect("write a plain log");
+    tterm_core::session_log::library::list_sessions_in(directory)
+        .expect("list log sessions")
+        .into_iter()
+        .find(|session| session.id() == file_stem)
+        .expect("the written log session")
+}
+
+#[test]
+fn local_and_serial_logs_follow_local_sessions_visible_and_reject_host_targets() {
+    let directory = tempfile::tempdir().expect("a temporary log directory");
+    let local = log_session_in(directory.path(), "local-1", "local", "Local", "", 0, "");
+    let serial = log_session_in(directory.path(), "serial-1", "serial", "Serial", "", 0, "");
+    let hidden = catalog_with_local_sessions(false);
+    let shown = catalog_with_local_sessions(true);
+    let connection = ConnectionInfo::default();
+
+    for session in [&local, &serial] {
+        assert!(!log_session_is_visible(session, &hidden, &connection, None));
+        assert!(log_session_is_visible(session, &shown, &connection, None));
+        assert!(!log_session_is_visible(
+            session,
+            &shown,
+            &connection,
+            Some("host-1")
+        ));
+    }
+}
+
+#[test]
+fn visible_ssh_logs_are_allowed_by_profile_or_endpoint() {
+    let directory = tempfile::tempdir().expect("a temporary log directory");
+    let by_name = log_session_in(
+        directory.path(),
+        "ssh-name",
+        "ssh",
+        "prod-web",
+        "10.0.0.1",
+        2222,
+        "other",
+    );
+    let by_endpoint = log_session_in(
+        directory.path(),
+        "ssh-endpoint",
+        "ssh",
+        "renamed-profile",
+        "host-1.example.com",
+        22,
+        "deploy",
+    );
+    let catalog = catalog_with_local_sessions(false);
+    let connection = ConnectionInfo::default();
+
+    for session in [&by_name, &by_endpoint] {
+        assert!(log_session_is_visible(session, &catalog, &connection, None));
+        assert!(log_session_is_visible(
+            session,
+            &catalog,
+            &connection,
+            Some("host-1")
+        ));
+        assert!(!log_session_is_visible(
+            session,
+            &catalog,
+            &connection,
+            Some("host-2")
+        ));
+    }
+}
+
+#[test]
+fn hidden_ssh_logs_and_same_name_collisions_are_rejected() {
+    let directory = tempfile::tempdir().expect("a temporary log directory");
+    let hidden_name = log_session_in(
+        directory.path(),
+        "ssh-hidden-name",
+        "ssh",
+        "secret",
+        "10.0.0.9",
+        22,
+        "deploy",
+    );
+    let hidden_endpoint = log_session_in(
+        directory.path(),
+        "ssh-hidden-endpoint",
+        "ssh",
+        "renamed-hidden",
+        "host-hidden.example.com",
+        22,
+        "deploy",
+    );
+    let mut catalog = catalog_with_local_sessions(false);
+    catalog
+        .hosts
+        .push(record("host-collision", "prod-web", None, None));
+    let collision = log_session_in(
+        directory.path(),
+        "ssh-collision",
+        "ssh",
+        "prod-web",
+        "10.0.0.7",
+        22,
+        "deploy",
+    );
+    let connection = ConnectionInfo::default();
+
+    for session in [&hidden_name, &hidden_endpoint, &collision] {
+        assert!(!log_session_is_visible(
+            session,
+            &catalog,
+            &connection,
+            None
+        ));
+        assert!(!log_session_is_visible(
+            session,
+            &catalog,
+            &connection,
+            Some("host-1")
+        ));
+    }
+}
+
+#[test]
+fn unknown_ssh_logs_without_a_saved_host_are_rejected() {
+    let directory = tempfile::tempdir().expect("a temporary log directory");
+    let orphan = log_session_in(
+        directory.path(),
+        "ssh-orphan",
+        "ssh",
+        "temporary",
+        "203.0.113.8",
+        22,
+        "root",
+    );
+    let catalog = catalog_with_local_sessions(false);
+    let connection = ConnectionInfo::default();
+    assert!(!log_session_is_visible(
+        &orphan,
+        &catalog,
+        &connection,
+        None
+    ));
+    assert!(!log_session_is_visible(
+        &orphan,
+        &catalog,
+        &connection,
+        Some("host-1")
+    ));
+}
+
+#[test]
+fn search_outcome_redacts_lines_and_context_with_saved_secrets() {
+    let mut outcome = SessionLogSearchOutcome {
+        matches: vec![SessionLogMatch {
+            session_id: "session-1".to_string(),
+            session_type: "ssh".to_string(),
+            profile: "prod-web".to_string(),
+            host: "host-1.example.com".to_string(),
+            port: Some(22),
+            username: Some("deploy".to_string()),
+            started_at_ms: 1,
+            line_number: 7,
+            line: "token=supersecret".to_string(),
+            before: vec!["before supersecret".to_string()],
+            after: vec!["after supersecret".to_string(), "safe line".to_string()],
+        }],
+        searched_sessions: 1,
+        truncated: false,
+    };
+    redact_search_outcome(&mut outcome, &["supersecret".to_string()]);
+    let item = &outcome.matches[0];
+    assert_eq!(item.line, "token=[redacted]");
+    assert_eq!(item.before, vec!["before [redacted]".to_string()]);
+    assert_eq!(
+        item.after,
+        vec!["after [redacted]".to_string(), "safe line".to_string()]
+    );
 }
 
 #[test]

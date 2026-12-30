@@ -9,7 +9,7 @@ use gpui_kit::{AnyElement, div, px};
 use tterm_core::events::mcp::{McpApprovalRequest, SessionReadMode};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
-use tterm_core::mcp::SessionWritePreview;
+use tterm_core::mcp::{SessionWritePreview, TOOL_SEARCH_SESSION_LOGS};
 use tterm_ui::tokens::theme::Theme;
 
 use crate::locale::Locale;
@@ -57,8 +57,32 @@ fn label(locale: &Locale, key: tterm_core::i18n::translate::TranslationKey) -> S
     translate(locale, TranslationRequest::new(key))
 }
 
-/// Builds the read-session rows rendered in the approval dialog's argument card.
+/// Builds the session-log search or read-session rows for the approval dialog.
 pub(crate) fn argument_rows(locale: &Locale, prompt: &McpApprovalRequest) -> Vec<(String, String)> {
+    if prompt.tool_name == TOOL_SEARCH_SESSION_LOGS {
+        let mut rows = Vec::new();
+        if let Some(query) = prompt
+            .arguments
+            .get("query")
+            .and_then(serde_json::Value::as_str)
+        {
+            rows.push((
+                label(locale, keys::mcp::APPROVAL_QUERY),
+                visible_text(query),
+            ));
+        }
+        if let Some(max_matches) = prompt
+            .arguments
+            .get("max_matches")
+            .and_then(serde_json::Value::as_u64)
+        {
+            rows.push((
+                label(locale, keys::mcp::APPROVAL_MAX_MATCHES),
+                visible_text(&max_matches.to_string()),
+            ));
+        }
+        return rows;
+    }
     let Some(preview) = &prompt.session_read_preview else {
         return Vec::new();
     };
