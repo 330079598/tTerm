@@ -1,8 +1,8 @@
 // Draws tTerm's logo and mascot as 1024 x 1024 SVG. The logo, a solid black
 // crab whose body is a terminal window with its `>_` prompt cut out, on a pale
-// tile, is the app icon. It comes in three drawings, picked by the size it is
-// rendered at, because the details of the full one turn to noise in a tray or
-// a taskbar. The tray icon is not drawn here: the app rasterises the logo crab
+// tile, is the app icon. Smaller icons use simpler drawings because the
+// details of the full one turn to noise on a taskbar. The tray icon is
+// not drawn here: the app rasterises the logo crab
 // in tterm-ui at runtime, frame by frame, so it can animate. The mascot, a
 // hermit crab whose shell is a terminal window, is
 // the large picture in the README, where its detail has room. The mascot is
@@ -170,15 +170,44 @@ function tinyLogo(ink, hole) {
     </g>`
 }
 
+// The Windows taskbar has little vertical room. A taller terminal and
+// thicker strokes keep the prompt legible at small sizes.
+function taskbarLogo(ink, hole) {
+  return `
+    <g fill="${ink}" stroke="${ink}" stroke-linecap="round">
+      <path d="M416 448 V256 M608 448 V256" stroke-width="56"/>
+      <circle cx="416" cy="232" r="72"/><circle cx="608" cy="232" r="72"/>
+      <path d="M324 644 L184 420 M700 644 L840 420" stroke-width="80"/>
+      <path d="${sector(184, 420, 120, -69, 219)}" stroke="none"/>
+      <path d="${sector(840, 420, 120, -39, 249)}" stroke="none"/>
+      <rect x="272" y="416" width="480" height="448" rx="112" stroke="none"/>
+      <path d="M380 552 L476 636 L380 720 M544 720 H652" fill="none" stroke="${hole}" stroke-width="72" stroke-linejoin="round"/>
+    </g>`
+}
+
+// At 16 px the terminal spans eight whole pixels and the claws leave one
+// pixel of the pale tile on either side.
+function tinyTaskbarLogo(ink, hole) {
+  return `
+    <g fill="${ink}">
+      <circle cx="384" cy="288" r="112"/><circle cx="640" cy="288" r="112"/>
+      <path d="${sector(192, 448, 128, -72, 212)}"/><path d="${sector(832, 448, 128, -32, 252)}"/>
+      <rect x="256" y="384" width="512" height="512" rx="128"/>
+      <path d="M320 512 L512 640 L320 768 Z M544 704 H704 V768 H544 Z" fill="${hole}"/>
+    </g>`
+}
+
 /**
  * Every drawing with the box its ink covers, `[left, top, right, bottom]` in
- * drawing units, which `crab` scales to fill the tile. The tiny drawing has no
- * box: scaling would knock its edges off the 16 px grid it is drawn on.
+ * drawing units, which `crab` scales to fill the tile. The tiny and taskbar
+ * drawings already fit their tiles, so they need no scaling box.
  */
 const DRAWINGS = {
   full: { draw: fullLogo, box: [182, 274, 842, 803] },
   small: { draw: smallLogo, box: [132, 240, 892, 760] },
   tiny: { draw: tinyLogo, box: null },
+  taskbar: { draw: taskbarLogo, box: null },
+  tinyTaskbar: { draw: tinyTaskbarLogo, box: null },
 }
 
 /** How wide, in units of the 1024-unit tile, the crab spans on it. */
@@ -222,21 +251,28 @@ export function logoDrawing(size) {
  * The logo `drawing` on its tile, `inset` px in from each edge of the 1024 px
  * canvas. A faint rim keeps the pale tile apart from a white background.
  */
-function tiled(drawing, inset) {
+function tiled(drawing, inset, fill = TILE_FILL) {
   const size = 1024 - 2 * inset
   const scale = (size / 1024).toFixed(4)
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
   <g transform="translate(512 512) scale(${scale}) translate(-512 -512)">
     <rect width="1024" height="1024" rx="228" fill="${LOGO_TILE}"/>
-    <rect x="3" y="3" width="1018" height="1018" rx="225" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="6"/>${crab(drawing, LOGO_INK, fitTile(drawing, TILE_FILL))}
+    <rect x="3" y="3" width="1018" height="1018" rx="225" fill="none" stroke="#000000" stroke-opacity="0.08" stroke-width="6"/>${crab(drawing, LOGO_INK, fitTile(drawing, fill))}
   </g>
 </svg>
 `
 }
 
-/** The app icon for Windows and Linux, its tile reaching the canvas edges the way Windows icons do. */
+/** The shared PNG and SVG artwork, with an edge-to-edge tile. */
 export function appIcon(drawing = "full") {
   return tiled(drawing, 0)
+}
+
+/** The Windows executable's ICO frames keep the same side margins at every size. */
+export function windowsIcon(drawing = "full") {
+  if (drawing === "tiny") return tiled("tinyTaskbar", 0)
+  if (drawing === "small") return tiled("taskbar", 0)
+  return tiled(drawing, 0, 896)
 }
 
 /** The app icon for macOS, whose template leaves a 100 px margin around the tile. */

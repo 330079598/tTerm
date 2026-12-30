@@ -25,7 +25,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { appIcon, logoDrawing, macIcon, mascotIcon } from "./art.mjs"
+import { appIcon, logoDrawing, macIcon, mascotIcon, windowsIcon } from "./art.mjs"
 import { packIcns } from "./icns.mjs"
 import { packIco } from "./ico.mjs"
 import { cropTopLeft } from "./png.mjs"
@@ -54,7 +54,8 @@ const APP_PNG_SIZES = {
   "Square310x310Logo.png": 310,
 }
 
-const ICO_SIZES = [16, 24, 32, 48, 64, 128, 256]
+// Cover 16, 24 and 32 px icons at 100–200% scaling in 25% steps.
+const ICO_SIZES = [16, 20, 24, 28, 30, 32, 36, 40, 42, 48, 56, 64, 128, 256]
 
 // macOS image blocks, with the type codes the .icns format uses for each size.
 const MAC_ICNS_BLOCKS = [
@@ -171,9 +172,10 @@ function build(workDir) {
   const browser = findBrowser()
   const mascot = mascotIcon()
 
-  const appSizes = [...Object.values(APP_PNG_SIZES), ...ICO_SIZES, ROOT_ICON_SIZE]
+  const appSizes = [...Object.values(APP_PNG_SIZES), ROOT_ICON_SIZE]
   const macSizes = MAC_ICNS_BLOCKS.map((block) => block.size)
   const appRendered = renderSizes(browser, appIcon, appSizes, workDir, "app")
+  const icoRendered = renderSizes(browser, windowsIcon, ICO_SIZES, workDir, "ico")
   const macRendered = renderSizes(browser, macIcon, macSizes, workDir, "mac")
   const mascotPng = renderPng(
     browser,
@@ -188,7 +190,7 @@ function build(workDir) {
   }
   writeFileSync(
     join(ICONS_DIR, "icon.ico"),
-    packIco(ICO_SIZES.map((size) => ({ size, png: appRendered.get(size) })))
+    packIco(ICO_SIZES.map((size) => ({ size, png: icoRendered.get(size) })))
   )
   writeFileSync(
     join(ICONS_DIR, MAC_FILE),

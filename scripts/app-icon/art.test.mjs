@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { appIcon, logoDrawing, macIcon } from "./art.mjs"
+import { appIcon, logoDrawing, macIcon, windowsIcon } from "./art.mjs"
 
 test("logoDrawing picks the full logo from 48 px, the small one from 20 px and the tiny one below", () => {
   assert.equal(logoDrawing(1024), "full")
@@ -14,13 +14,13 @@ test("logoDrawing picks the full logo from 48 px, the small one from 20 px and t
 test("every logo drawing is a 1024 px canvas the build can fit to any size", () => {
   const drawings = new Set()
   for (const drawing of ["full", "small", "tiny"]) {
-    for (const draw of [appIcon, macIcon]) {
+    for (const draw of [appIcon, macIcon, windowsIcon]) {
       const svg = draw(drawing)
       assert.match(svg, /viewBox="0 0 1024 1024" width="1024" height="1024"/)
       drawings.add(svg)
     }
   }
-  assert.equal(drawings.size, 6, "each drawing and platform renders differently")
+  assert.equal(drawings.size, 9, "each drawing and platform renders differently")
 })
 
 test("the logo uses only its tile and ink colours", () => {

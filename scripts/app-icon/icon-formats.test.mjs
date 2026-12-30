@@ -14,6 +14,24 @@ function fakePng(payload) {
   return Buffer.concat([PNG_SIGNATURE, Buffer.from(payload)])
 }
 
+test("the bundled ICO has native taskbar frames at 100% through 200% scaling", () => {
+  const ico = readFileSync(new URL("../../crates/tterm-gpui/resources/icons/icon.ico", import.meta.url))
+  const sizes = new Set()
+  for (let i = 0; i < ico.readUInt16LE(4); i++) {
+    const entry = 6 + i * 16
+    const size = ico[entry] || 256
+    const offset = ico.readUInt32LE(entry + 12)
+    assert.equal(ico.readUInt32BE(offset + 16), size, "PNG width matches ICO entry")
+    assert.equal(ico.readUInt32BE(offset + 20), size, "PNG height matches ICO entry")
+    sizes.add(size)
+  }
+  for (const base of [16, 24, 32]) {
+    for (const scale of [1, 1.25, 1.5, 1.75, 2]) {
+      assert.ok(sizes.has(base * scale), `missing ${base * scale} px frame`)
+    }
+  }
+})
+
 test("packIco writes a valid directory and concatenates the PNG frames", () => {
   const small = fakePng("small")
   const large = fakePng("large")
