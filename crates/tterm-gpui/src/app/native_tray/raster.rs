@@ -5,7 +5,7 @@
 //! drawn by GPUI.
 
 use tiny_skia::{FillRule, Paint, Path, PathBuilder, Pixmap, Stroke, Transform};
-use tterm_ui::components::logo_crab::{LOGO_CRAB_RATIO, LogoCrabStill};
+use tterm_ui::components::logo_crab::LogoCrabStill;
 
 /// The clear margin, in pixels, kept around the crab for its antialiased edge.
 const MARGIN: f32 = 1.0;
@@ -35,13 +35,13 @@ pub(super) fn rasterize(
         .ok_or_else(|| format!("A {width}×{height} tray icon has no pixels to draw in"))?;
     let margin = MARGIN + if ink.outline.is_some() { OUTLINE } else { 0.0 };
     let (width, height) = (width as f32, height as f32);
-    let scale = ((width - 2.0 * margin) / LOGO_CRAB_RATIO).min(height - 2.0 * margin);
+    let scale = ((width - 2.0 * margin) / still.ratio).min(height - 2.0 * margin);
     let transform = Transform::from_row(
         scale,
         0.0,
         0.0,
         scale,
-        (width - LOGO_CRAB_RATIO * scale) / 2.0,
+        (width - still.ratio * scale) / 2.0,
         (height - scale) / 2.0,
     );
     let paths: Vec<Path> = still.parts.iter().filter_map(|part| path(part)).collect();

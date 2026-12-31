@@ -10,8 +10,14 @@ use std::time::{Duration, Instant};
 
 use tterm_core::workspace::tab_attention::AgentActivity;
 use tterm_ui::components::logo_crab::{
-    LogoCrabMotion, LogoCrabStill, logo_crab_duration, logo_crab_rest, logo_crab_still,
+    LogoCrabLayout, LogoCrabMotion, LogoCrabStill, logo_crab_duration,
 };
+
+/// The Windows notification area fits the entire bitmap into a small square.
+#[cfg(windows)]
+pub(super) const LAYOUT: LogoCrabLayout = LogoCrabLayout::SQUARE;
+#[cfg(not(windows))]
+pub(super) const LAYOUT: LogoCrabLayout = LogoCrabLayout::WIDE;
 
 /// How often a playing animation redraws the tray icon. Every frame hands the
 /// system a new bitmap, so the rate is kept low; at the tray's size it still
@@ -61,8 +67,8 @@ impl TrayAnimation {
     /// The frame to draw at `now`.
     pub(super) fn still(&self, now: Instant) -> LogoCrabStill {
         match self.motion() {
-            Some(motion) => logo_crab_still(motion, self.elapsed(now), PUPILS),
-            None => logo_crab_rest(PUPILS),
+            Some(motion) => LAYOUT.still(motion, self.elapsed(now), PUPILS),
+            None => LAYOUT.rest(PUPILS),
         }
     }
 
@@ -112,7 +118,7 @@ mod tests {
         let start = Instant::now();
         let animation = TrayAnimation::new(start);
         assert_eq!(animation.next_frame(start), None);
-        assert_eq!(animation.still(start), logo_crab_rest(PUPILS));
+        assert_eq!(animation.still(start), LAYOUT.rest(PUPILS));
     }
 
     #[test]
@@ -121,7 +127,7 @@ mod tests {
         let mut animation = TrayAnimation::new(start);
         assert!(animation.set_activity(Some(AgentActivity::Processing), start));
         assert_eq!(animation.next_frame(at(start, 600.0)), Some(FRAME));
-        assert_ne!(animation.still(at(start, 0.12)), logo_crab_rest(PUPILS));
+        assert_ne!(animation.still(at(start, 0.12)), LAYOUT.rest(PUPILS));
         // The same activity again keeps the loop where it is.
         assert!(!animation.set_activity(Some(AgentActivity::Processing), at(start, 1.0)));
     }
@@ -134,7 +140,7 @@ mod tests {
         assert_eq!(animation.next_frame(at(start, 1.0)), Some(FRAME));
         let end = logo_crab_duration(LogoCrabMotion::Wave).unwrap_or_default();
         assert_eq!(animation.next_frame(at(start, end)), None);
-        assert_eq!(animation.still(at(start, end)), logo_crab_rest(PUPILS));
+        assert_eq!(animation.still(at(start, end)), LAYOUT.rest(PUPILS));
     }
 
     #[test]
@@ -146,7 +152,7 @@ mod tests {
         assert!(animation.set_activity(Some(AgentActivity::Waiting), switched));
         assert_eq!(
             animation.still(at(switched, 0.5)),
-            logo_crab_still(LogoCrabMotion::Wave, 0.5, PUPILS)
+            LAYOUT.still(LogoCrabMotion::Wave, 0.5, PUPILS)
         );
     }
 
@@ -157,7 +163,7 @@ mod tests {
         animation.set_activity(Some(AgentActivity::Processing), start);
         assert!(animation.set_enabled(false, start));
         assert_eq!(animation.next_frame(start), None);
-        assert_eq!(animation.still(at(start, 0.12)), logo_crab_rest(PUPILS));
+        assert_eq!(animation.still(at(start, 0.12)), LAYOUT.rest(PUPILS));
         assert!(!animation.set_activity(Some(AgentActivity::Waiting), start));
         assert!(animation.set_enabled(true, start));
         assert_eq!(animation.next_frame(start), Some(FRAME));

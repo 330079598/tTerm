@@ -45,13 +45,27 @@ pub enum LogoCrabMotion {
 /// The logo crab's width over its height.
 pub const LOGO_CRAB_RATIO: f32 = figure::RATIO;
 
+/// The drawing box and arm proportions for a particular icon shape.
+#[derive(Clone, Copy)]
+pub struct LogoCrabLayout {
+    width: f32,
+    height: f32,
+    top: f32,
+    shoulder: (f32, f32),
+    arm_half: f32,
+    claw: (f32, f32),
+    claw_radius: f32,
+}
+
 /// One frame of the logo crab, for drawing it outside GPUI, such as in a tray
 /// icon that has to be rasterised by hand.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogoCrabStill {
+    /// The width over the height of the fixed box shared by all frames.
+    pub ratio: f32,
     /// Every part in paint order, each a list of contours filled even-odd,
     /// so a contour inside another is a hole. Points are in units of the
-    /// crab's height: x runs from 0 to [`LOGO_CRAB_RATIO`] and y from 0 at the
+    /// crab's height: x runs from 0 to [`Self::ratio`] and y from 0 at the
     /// top to 1 at the bottom.
     pub parts: Vec<Vec<Vec<[f32; 2]>>>,
 }
@@ -68,32 +82,31 @@ pub fn logo_crab_duration(motion: LogoCrabMotion) -> Option<f32> {
     motion::duration(motion)
 }
 
-/// The logo crab `seconds` into `motion`, with pupils when `pupils`.
-pub fn logo_crab_still(motion: LogoCrabMotion, seconds: f32, pupils: bool) -> LogoCrabStill {
-    still(
-        &motion::pose(motion, motion::phases_at(motion, seconds)),
-        pupils,
-    )
-}
+impl LogoCrabLayout {
+    /// The logo crab `seconds` into `motion`, with pupils when `pupils`.
+    pub fn still(self, motion: LogoCrabMotion, seconds: f32, pupils: bool) -> LogoCrabStill {
+        let pose = motion::pose(motion, motion::phases_at(motion, seconds));
+        let parts = figure::parts(&pose, pupils, self)
+            .into_iter()
+            .map(|part| {
+                part.into_iter()
+                    .map(|contour| contour.into_iter().map(|at| self.normalized(at)).collect())
+                    .collect()
+            })
+            .collect();
+        LogoCrabStill {
+            ratio: self.width / self.height,
+            parts,
+        }
+    }
 
-/// The logo crab standing still with its cursor lit, as the logo draws it.
-pub fn logo_crab_rest(pupils: bool) -> LogoCrabStill {
-    // A finished wave settles exactly on the logo's pose.
-    let motion = LogoCrabMotion::Wave;
-    let settled = motion::duration(motion).unwrap_or_default();
-    logo_crab_still(motion, settled, pupils)
-}
-
-fn still(pose: &motion::Pose, pupils: bool) -> LogoCrabStill {
-    let parts = figure::parts(pose, pupils)
-        .into_iter()
-        .map(|part| {
-            part.into_iter()
-                .map(|contour| contour.into_iter().map(figure::normalized).collect())
-                .collect()
-        })
-        .collect();
-    LogoCrabStill { parts }
+    /// The logo crab standing still with its cursor lit, as the logo draws it.
+    pub fn rest(self, pupils: bool) -> LogoCrabStill {
+        // A finished wave settles exactly on the logo's pose.
+        let motion = LogoCrabMotion::Wave;
+        let settled = motion::duration(motion).unwrap_or_default();
+        self.still(motion, settled, pupils)
+    }
 }
 
 /// The logo crab at `height` points, typing or waving, in `color`.

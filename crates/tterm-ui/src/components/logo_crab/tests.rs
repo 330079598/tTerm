@@ -9,8 +9,8 @@ use super::motion::{
     phases_at, pose,
 };
 use super::{
-    LOGO_CRAB_RATIO, LogoCrabMotion, LogoCrabStill, PUPILS_FROM, figure, logo_crab,
-    logo_crab_duration, logo_crab_rest, logo_crab_still, logo_crab_width,
+    LOGO_CRAB_RATIO, LogoCrabLayout, LogoCrabMotion, LogoCrabStill, PUPILS_FROM, figure, logo_crab,
+    logo_crab_duration, logo_crab_width,
 };
 use crate::components::paint::Shape;
 
@@ -191,7 +191,8 @@ fn a_still_samples_looping_and_one_shot_clocks() {
 
 #[test]
 fn a_still_fills_a_box_one_high_and_ratio_wide() {
-    let rest = logo_crab_rest(false);
+    let rest = LogoCrabLayout::WIDE.rest(false);
+    assert_eq!(rest.ratio, LOGO_CRAB_RATIO);
     let points: Vec<[f32; 2]> = rest.parts.iter().flatten().flatten().copied().collect();
     assert!(!points.is_empty());
     for [x, y] in &points {
@@ -208,10 +209,6 @@ fn a_still_fills_a_box_one_high_and_ratio_wide() {
 #[test]
 fn a_finished_wave_and_the_rest_pose_are_the_same_still() {
     let wave = logo_crab_duration(LogoCrabMotion::Wave).unwrap_or_default();
-    assert_eq!(
-        logo_crab_still(LogoCrabMotion::Wave, wave + 10.0, true),
-        logo_crab_rest(true)
-    );
     // Mid-wave the crab has hopped above its resting place.
     let top = |still: &LogoCrabStill| {
         still
@@ -221,13 +218,17 @@ fn a_finished_wave_and_the_rest_pose_are_the_same_still() {
             .flatten()
             .fold(f32::MAX, |top, [_, y]| top.min(*y))
     };
-    let hop = logo_crab_still(LogoCrabMotion::Wave, 0.08 * WAVE_SECONDS, true);
-    assert!(top(&hop) < top(&logo_crab_rest(true)));
+    for layout in [LogoCrabLayout::WIDE, LogoCrabLayout::SQUARE] {
+        let rest = layout.rest(true);
+        assert_eq!(layout.still(LogoCrabMotion::Wave, wave + 10.0, true), rest);
+        let hop = layout.still(LogoCrabMotion::Wave, 0.08 * WAVE_SECONDS, true);
+        assert!(top(&hop) < top(&rest));
+    }
 }
 
 #[test]
 fn a_still_has_the_same_parts_the_window_paints() {
-    let rest = logo_crab_rest(true);
+    let rest = LogoCrabLayout::WIDE.rest(true);
     assert_eq!(
         rest.parts.len(),
         shapes_at(40.0, LogoCrabMotion::Wave, phases(1.0, 1.0)).len()

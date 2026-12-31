@@ -9,6 +9,7 @@
 
 use gpui_kit::{Bounds, Hsla, PathBuilder, Pixels, Point, point, px};
 
+use super::LogoCrabLayout;
 use super::motion::Pose;
 use crate::components::crab::geometry::Affine;
 use crate::components::paint::{Shape, shape_of};
@@ -39,13 +40,7 @@ const EYE_PIVOT: Pt = (440.0, 360.0);
 /// both look the same way.
 const PUPIL_OFFSET: Pt = (10.0, 4.0);
 const PUPIL_RADIUS: f32 = 22.0;
-/// The left arm: from the shoulder inside the body to the claw.
-const SHOULDER: Pt = (360.0, 600.0);
-const ARM_HALF: f32 = 35.0;
-/// The left claw: its middle, radius, the way its mouth points and half the
-/// mouth's opening, in degrees clockwise from three o'clock.
-const CLAW: Pt = (236.0, 446.0);
-const CLAW_RADIUS: f32 = 104.0;
+/// The direction and half-opening of the left claw, clockwise from three o'clock.
 const CLAW_MOUTH: f32 = -105.0;
 const CLAW_OPENING: f32 = 36.0;
 /// The body, a rounded terminal window.
@@ -59,6 +54,38 @@ const CURSOR: [Pt; 2] = [(524.0, 650.0), (624.0, 650.0)];
 const PROMPT_HALF: f32 = 32.0;
 /// How many degrees one straight segment of an arc spans.
 const ARC_STEP: f32 = 10.0;
+
+impl LogoCrabLayout {
+    /// The original proportions used on tabs and wide menu bars.
+    pub const WIDE: Self = Self {
+        width: WIDTH,
+        height: HEIGHT,
+        top: TOP,
+        shoulder: (360.0, 600.0),
+        arm_half: 35.0,
+        claw: (236.0, 446.0),
+        claw_radius: 104.0,
+    };
+
+    /// Tuck the claws beside the body so it can fill a square without stretching
+    /// the eyes or prompt. The eyes hop up from 240 to 200 and the body dips
+    /// from 760 to 776, so every pose fits the same 576-unit box.
+    pub const SQUARE: Self = Self {
+        width: 576.0,
+        height: 576.0,
+        top: 200.0,
+        shoulder: (384.0, 476.0),
+        arm_half: 26.0,
+        claw: (308.0, 425.0),
+        claw_radius: 72.0,
+    };
+
+    /// A point relative to the fixed box, in units of its height.
+    pub(super) fn normalized(self, at: Pt) -> [f32; 2] {
+        let left = MIDLINE - self.width / 2.0;
+        [(at.0 - left) / self.height, (at.1 - self.top) / self.height]
+    }
+}
 
 /// Which half of the drawing a part belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -132,7 +159,7 @@ impl Frame {
 /// Every shape of the crab in `pose`, in paint order, filling `bounds`.
 pub(super) fn shapes(bounds: Bounds<Pixels>, pose: &Pose, pupils: bool, color: Hsla) -> Vec<Shape> {
     let frame = Frame::new(bounds);
-    parts(pose, pupils)
+    parts(pose, pupils, LogoCrabLayout::WIDE)
         .iter()
         .map(|part| frame.fill(part, color))
         .collect()
@@ -140,13 +167,13 @@ pub(super) fn shapes(bounds: Bounds<Pixels>, pose: &Pose, pupils: bool, color: H
 
 /// Every part of the crab in `pose`, in paint order, in drawing units with the
 /// whole figure's bob applied.
-pub(super) fn parts(pose: &Pose, pupils: bool) -> Vec<Part> {
+pub(super) fn parts(pose: &Pose, pupils: bool, layout: LogoCrabLayout) -> Vec<Part> {
     let mut parts = Vec::new();
     for side in Side::BOTH {
         parts.extend(eye(pose, side, pupils));
     }
     for side in Side::BOTH {
-        parts.extend(arm(pose, side));
+        parts.extend(arm(pose, side, layout));
     }
     parts.push(body(pose.cursor));
     for contour in parts.iter_mut().flatten() {
@@ -155,12 +182,6 @@ pub(super) fn parts(pose: &Pose, pupils: bool) -> Vec<Part> {
         }
     }
     parts
-}
-
-/// A drawing point in units of the drawing box's height, measured from its
-/// top-left corner, so x runs from 0 to [`RATIO`] and y from 0 to 1.
-pub(super) fn normalized(at: Pt) -> [f32; 2] {
-    [(at.0 - LEFT) / HEIGHT, (at.1 - TOP) / HEIGHT]
 }
 
 /// One eye stalk and the eye on it, with its pupil cut out when `pupils`.
@@ -186,20 +207,24 @@ fn eye(pose: &Pose, side: Side, pupils: bool) -> [Part; 2] {
 ///
 /// The outer jaw overlaps the inner one at the back of the claw, so no gap
 /// opens there while it swings shut.
-fn arm(pose: &Pose, side: Side) -> [Part; 3] {
+fn arm(pose: &Pose, side: Side, layout: LogoCrabLayout) -> [Part; 3] {
     let index = side.index();
-    let swing = Affine::rotate(SHOULDER, pose.arm[index]);
-    let hinge = Affine::rotate(CLAW, pose.jaw[index]).then(swing);
-    let limb = placed(capsule(SHOULDER, CLAW, ARM_HALF), swing, side);
+    let swing = Affine::rotate(layout.shoulder, pose.arm[index]);
+    let hinge = Affine::rotate(layout.claw, pose.jaw[index]).then(swing);
+    let limb = placed(
+        capsule(layout.shoulder, layout.claw, layout.arm_half),
+        swing,
+        side,
+    );
     let inner = sector(
-        CLAW,
-        CLAW_RADIUS,
+        layout.claw,
+        layout.claw_radius,
         CLAW_MOUTH + CLAW_OPENING,
         CLAW_MOUTH + 250.0,
     );
     let outer = sector(
-        CLAW,
-        CLAW_RADIUS,
+        layout.claw,
+        layout.claw_radius,
         CLAW_MOUTH + 110.0,
         CLAW_MOUTH + 360.0 - CLAW_OPENING,
     );
@@ -375,11 +400,13 @@ mod tests {
 
     #[test]
     fn the_right_half_mirrors_the_left() {
-        let left = placed(vec![CLAW], Affine::IDENTITY, Side::Left);
-        let right = placed(vec![CLAW], Affine::IDENTITY, Side::Right);
-        assert_eq!(left[0], CLAW);
-        assert!(close(right[0].0, 2.0 * MIDLINE - CLAW.0));
-        assert_eq!(right[0].1, CLAW.1);
+        for claw in [LogoCrabLayout::WIDE.claw, LogoCrabLayout::SQUARE.claw] {
+            let left = placed(vec![claw], Affine::IDENTITY, Side::Left);
+            let right = placed(vec![claw], Affine::IDENTITY, Side::Right);
+            assert_eq!(left[0], claw);
+            assert!(close(right[0].0, 2.0 * MIDLINE - claw.0));
+            assert_eq!(right[0].1, claw.1);
+        }
     }
 
     #[test]

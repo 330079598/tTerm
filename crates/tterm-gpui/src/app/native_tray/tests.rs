@@ -326,23 +326,27 @@ fn the_native_menu_builds_every_row_and_keeps_tunnel_checks() {
 #[test]
 fn the_attention_dot_sits_in_the_top_right_corner_apart_from_the_icon() {
     let blue = [0, 0, 255, 255];
-    let dotted = icon::dotted_rgba(&blue.repeat(32 * 32), 32, 32);
+    let dotted = icon::dotted_rgba(&blue.repeat(64 * 64), 64, 64);
     let pixel = |x: usize, y: usize| {
-        let start = (y * 32 + x) * 4;
+        let start = (y * 64 + x) * 4;
         dotted[start..start + 4].to_vec()
     };
-    assert_eq!(pixel(25, 6), [0xE8, 0x11, 0x23, 255]);
-    // The ring between the dot and the icon is clear.
-    assert_eq!(pixel(21, 10)[3], 0);
-    assert_eq!(pixel(18, 6), blue);
-    assert_eq!(pixel(4, 28), blue);
+    let (centre, ring) = if cfg!(windows) {
+        // The Windows crab's right eye reaches the last quarter on a wave.
+        assert_eq!(pixel(47, 7), blue);
+        ((56, 7), (51, 12))
+    } else {
+        ((51, 12), (43, 20))
+    };
+    assert_eq!(pixel(centre.0, centre.1), [0xE8, 0x11, 0x23, 255]);
+    assert_eq!(pixel(ring.0, ring.1)[3], 0);
+    assert_eq!(pixel(36, 12), blue);
+    assert_eq!(pixel(8, 56), blue);
 }
 
 #[test]
 fn the_tray_artwork_is_the_crab_on_a_clear_background() {
-    use tterm_ui::components::logo_crab::logo_crab_rest;
-
-    let still = logo_crab_rest(animation::PUPILS);
+    let still = animation::LAYOUT.rest(animation::PUPILS);
     let pixels = icon::rgba(&still, false).expect("the crab rasterises");
     let (width, height, _) = icon::SIZE;
     // The menu bar template is 18 pt tall at 2x and as wide as the crab; the
@@ -396,15 +400,43 @@ fn the_tray_artwork_is_the_crab_on_a_clear_background() {
 
 #[cfg(windows)]
 #[test]
+fn the_windows_tray_crab_fills_the_square_at_rest() {
+    let now = Instant::now();
+    let still = animation::TrayAnimation::new(now).still(now);
+    let pixels = icon::rgba(&still, false).expect("the crab rasterises");
+    let (width, height, _) = icon::SIZE;
+    let (mut left, mut top, mut right, mut bottom) = (width, height, 0, 0);
+    for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
+        if pixel[3] >= 128 {
+            let x = i as u32 % width;
+            let y = i as u32 / width;
+            left = left.min(x);
+            top = top.min(y);
+            right = right.max(x + 1);
+            bottom = bottom.max(y + 1);
+        }
+    }
+    // At 100% scaling the shell turns four source pixels into one. Keep at
+    // least 14 of the 16 pixels in both directions, excluding faint fringes.
+    assert!(right >= left + 56, "horizontal extent {left}..{right}");
+    assert!(bottom >= top + 56, "vertical extent {top}..{bottom}");
+}
+
+#[cfg(windows)]
+#[test]
 fn the_windows_tray_keeps_the_moving_crab_inside_the_bitmap() {
-    use tterm_ui::components::logo_crab::{LogoCrabMotion, logo_crab_still};
+    use tterm_ui::components::logo_crab::LogoCrabMotion;
 
     let (width, height, _) = icon::SIZE;
     let ink = icon::ink();
+    // The animation samples elapsed time, so a delayed redraw may land
+    // between ticks, including the peak of the hop and the deepest tap.
+    let samples_per_frame = 5;
+    let step = animation::FRAME / samples_per_frame;
     for motion in [LogoCrabMotion::Type, LogoCrabMotion::Wave] {
-        for frame in 0..=60 {
-            let seconds = frame as f32 * animation::FRAME.as_secs_f32();
-            let still = logo_crab_still(motion, seconds, animation::PUPILS);
+        for frame in 0..=60 * samples_per_frame {
+            let seconds = (step * frame).as_secs_f32();
+            let still = animation::LAYOUT.still(motion, seconds, animation::PUPILS);
             let pixels = raster::rasterize(&still, width, height, ink).expect("frame rasterises");
             for (i, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
                 let x = i as u32 % width;

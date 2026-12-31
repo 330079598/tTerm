@@ -93,8 +93,14 @@ pub(super) fn dotted_rgba(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
         return pixels;
     }
     let size = width.min(height) as f32;
-    let radius = size * 0.15;
-    let ring = (size * 0.05).max(1.0);
+    // Keep the Windows dot just under three pixels across at 16 px so the
+    // raised claw and right eye remain visible during a wave.
+    let (radius, ring) = if cfg!(windows) {
+        (size * 0.09, size * 0.03)
+    } else {
+        (size * 0.15, size * 0.05)
+    };
+    let ring = ring.max(1.0);
     let (center_x, center_y) = (width as f32 - radius - ring, radius + ring);
     for (index, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (index % width as usize) as f32 + 0.5;
