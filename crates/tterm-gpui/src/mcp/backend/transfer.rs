@@ -4,28 +4,25 @@
 use tterm_core::mcp_sftp::transfer::SftpTransferRequest;
 use tterm_mcp::backend::{CancelToken, ConnectionInfo};
 use tterm_mcp::tools::HostRef;
-use tterm_mcp::tools::hosts::unavailable_host_message;
 use tterm_mcp::tools::sftp_transfer::{
     SftpDownloadPrepareResult, SftpDownloadRequest, SftpDownloadResult, SftpUploadPrepareResult,
     SftpUploadRequest, SftpUploadResult,
 };
 
-use super::super::catalog::{Catalog, visible_hosts};
+use super::super::catalog::{Catalog, require_host_tool};
 use super::GpuiMcpBackend;
 
 fn resolve_transfer_host(
     catalog: &Catalog,
     connection: &ConnectionInfo,
     host_id: &str,
+    tool: &str,
 ) -> Result<HostRef, String> {
-    visible_hosts(catalog, connection)
-        .into_iter()
-        .find(|host| host.id == host_id)
-        .map(|host| HostRef {
-            id: host.id,
-            name: host.name,
-        })
-        .ok_or_else(|| unavailable_host_message(host_id))
+    let host = require_host_tool(catalog, connection, host_id, tool)?;
+    Ok(HostRef {
+        id: host.id,
+        name: host.name,
+    })
 }
 
 impl GpuiMcpBackend {
@@ -36,7 +33,12 @@ impl GpuiMcpBackend {
         connection: &ConnectionInfo,
     ) -> Result<SftpDownloadPrepareResult, String> {
         let catalog = self.load_catalog().await?;
-        let host = resolve_transfer_host(&catalog, connection, &request.host)?;
+        let host = resolve_transfer_host(
+            &catalog,
+            connection,
+            &request.host,
+            tterm_core::mcp::TOOL_SFTP_DOWNLOAD,
+        )?;
         let transfer = SftpTransferRequest {
             host_id: host.id.clone(),
             remote_path: request.remote_path,
@@ -65,7 +67,12 @@ impl GpuiMcpBackend {
         connection: &ConnectionInfo,
     ) -> Result<SftpDownloadResult, String> {
         let catalog = self.load_catalog().await?;
-        let host = resolve_transfer_host(&catalog, connection, &request.host)?;
+        let host = resolve_transfer_host(
+            &catalog,
+            connection,
+            &request.host,
+            tterm_core::mcp::TOOL_SFTP_DOWNLOAD,
+        )?;
         let transfer = SftpTransferRequest {
             host_id: host.id.clone(),
             remote_path: request.remote_path,
@@ -94,7 +101,12 @@ impl GpuiMcpBackend {
         connection: &ConnectionInfo,
     ) -> Result<SftpUploadPrepareResult, String> {
         let catalog = self.load_catalog().await?;
-        let host = resolve_transfer_host(&catalog, connection, &request.host)?;
+        let host = resolve_transfer_host(
+            &catalog,
+            connection,
+            &request.host,
+            tterm_core::mcp::TOOL_SFTP_UPLOAD,
+        )?;
         let transfer = SftpTransferRequest {
             host_id: host.id.clone(),
             remote_path: request.remote_path,
@@ -123,7 +135,12 @@ impl GpuiMcpBackend {
         connection: &ConnectionInfo,
     ) -> Result<SftpUploadResult, String> {
         let catalog = self.load_catalog().await?;
-        let host = resolve_transfer_host(&catalog, connection, &request.host)?;
+        let host = resolve_transfer_host(
+            &catalog,
+            connection,
+            &request.host,
+            tterm_core::mcp::TOOL_SFTP_UPLOAD,
+        )?;
         let transfer = SftpTransferRequest {
             host_id: host.id.clone(),
             remote_path: request.remote_path,

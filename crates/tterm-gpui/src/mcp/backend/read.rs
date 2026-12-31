@@ -15,9 +15,7 @@ use tterm_core::tunnel::storage::list_tunnel_traffic;
 use tterm_mcp::backend::{CancelToken, ConnectionInfo, ProgressReporter};
 use tterm_mcp::tools::HostRef;
 use tterm_mcp::tools::exec::ExecToolResult;
-use tterm_mcp::tools::hosts::{
-    GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult, unavailable_host_message,
-};
+use tterm_mcp::tools::hosts::{GetHostRequest, HostDetail, ListHostsRequest, ListHostsResult};
 use tterm_mcp::tools::metrics::{HostMetrics, HostMetricsRequest};
 use tterm_mcp::tools::sessions::SessionSummary;
 use tterm_mcp::tools::sftp::{
@@ -27,9 +25,7 @@ use tterm_mcp::tools::sftp::{
 use tterm_mcp::tools::tunnels::{CurrentContext, TunnelSummary};
 
 use super::GpuiMcpBackend;
-use crate::mcp::catalog::{
-    Catalog, get_host_result, list_hosts_result, visible_host_ids, visible_hosts,
-};
+use crate::mcp::catalog::{Catalog, get_host_result, list_hosts_result, visible_host_ids};
 use crate::mcp::mapping::{map_metrics, map_sftp_list, map_sftp_read, map_sftp_stat, map_tunnels};
 use crate::mcp::sessions::{filter_visible_sessions, session_summaries};
 
@@ -121,10 +117,12 @@ impl GpuiMcpBackend {
         let catalog = self.load_catalog().await?;
         request.policy_max_output_bytes = Some(catalog.settings.limits.max_output_bytes);
         request.max_concurrent_per_host = Some(catalog.settings.limits.max_concurrent_per_host);
-        let host = visible_hosts(&catalog, connection)
-            .into_iter()
-            .find(|host| host.id == request.host_id)
-            .ok_or_else(|| unavailable_host_message(&request.host_id))?;
+        let host = crate::mcp::catalog::require_host_tool(
+            &catalog,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_RUN_COMMAND,
+        )?;
         if request.sudo {
             check_sudo_request(&catalog, connection, &request.host_id)?;
         }
@@ -156,8 +154,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpListRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpListResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_LIST,
+        )?;
         let outcome = self
             .sftp
             .list(
@@ -176,8 +180,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpStatRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpStatResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_STAT,
+        )?;
         let outcome = self
             .sftp
             .stat(&request.host_id, &request.path, cancel.watch_receiver())
@@ -190,8 +200,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpReadRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpReadResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_READ,
+        )?;
         let outcome = self
             .sftp
             .read(
@@ -212,8 +228,14 @@ impl GpuiMcpBackend {
         &self,
         request: HostMetricsRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<HostMetrics, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_HOST_METRICS,
+        )?;
         let snapshot = self
             .metrics
             .snapshot(&request.host_id, cancel.watch_receiver())

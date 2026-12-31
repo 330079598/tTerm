@@ -110,6 +110,9 @@ impl GpuiMcpBackend {
         connection: &ConnectionInfo,
     ) -> Result<SearchSessionLogsResult, String> {
         let catalog = self.load_catalog().await?;
+        if !catalog.settings.enabled || !catalog.settings.capabilities.sessions {
+            return Err("MCP session access is disabled.".into());
+        }
         if let Some(host_id) = request.host_id.as_deref() {
             let visible = visible_host_ids(&catalog, connection);
             if !visible.contains(host_id) {

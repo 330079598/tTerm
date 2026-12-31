@@ -274,6 +274,13 @@ fn tools_context_enables_local_transfers_only_with_allowed_local_paths() {
         .hosts
         .insert("host-1".to_string(), McpAccessLevel::Confirm);
     catalog.settings.allowed_local_paths.clear();
+    let summary = visible_hosts(&catalog, &ConnectionInfo::default());
+    assert!(
+        !summary[0]
+            .allowed_tools
+            .iter()
+            .any(|tool| matches!(tool.as_str(), "sftp_download" | "sftp_upload"))
+    );
     assert!(
         !tools_context(&catalog, &ConnectionInfo::default()).local_transfers_enabled,
         "empty allowlist must block local transfers"

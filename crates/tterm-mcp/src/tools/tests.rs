@@ -3919,3 +3919,62 @@ async fn search_session_logs_authorizes_session_read_and_rejects_hidden_hosts() 
         ToolCallError::ToolError("backend failure".to_string())
     );
 }
+
+#[tokio::test]
+async fn disabled_sftp_never_prepares_a_preview() {
+    let fake = basic_fake();
+    fake.set_capabilities(CapabilityToggles {
+        sftp: false,
+        ..Default::default()
+    });
+    for name in ["sftp_write", "sftp_upload", "sftp_download"] {
+        let args = json!({"host":"host-1","path":"/path","content":"text","local_path":"/local","remote_path":"/remote"});
+        assert!(call(&fake, name, args).await.is_err());
+    }
+    assert!(fake.sftp_prepare_write_requests().is_empty());
+    assert!(fake.sftp_prepare_download_requests().is_empty());
+    assert!(fake.sftp_prepare_upload_requests().is_empty());
+    assert!(fake.authorize_calls().is_empty());
+    assert!(
+        fake.audit_records()
+            .iter()
+            .all(|r| r.authorization == AuditAuthorization::Denied)
+    );
+}
+
+#[tokio::test]
+async fn batch_rechecks_policy_after_waiting_for_a_slot() {
+    let fake = basic_fake();
+    fake.add_host(test_host("host-2", "dev", McpAccessLevel::Confirm));
+    fake.set_hold_run_command(true);
+    let worker = fake.clone();
+    let task = tokio::spawn(async move {
+        call(
+            &worker,
+            "run_command_many",
+            json!({"hosts":["host-1","host-2"],"command":"uptime","max_concurrency":1}),
+        )
+        .await
+    });
+    assert!(
+        crate::backend::fake::support::wait_until(
+            || fake.started_run_commands() == 1,
+            std::time::Duration::from_secs(2)
+        )
+        .await
+    );
+    assert_eq!(fake.authorize_calls().len(), 2);
+    fake.set_capabilities(CapabilityToggles {
+        exec: false,
+        ..Default::default()
+    });
+    fake.release_run_commands();
+    let result = task.await.unwrap().unwrap().structured_content.unwrap();
+    assert_eq!(result["summary"]["denied"], 1);
+    assert_eq!(fake.started_run_commands(), 1);
+    assert!(
+        fake.audit_records()
+            .iter()
+            .any(|record| record.result == AuditResult::Denied)
+    );
+}

@@ -14,6 +14,7 @@ use tterm_core::mcp::audit::{AuditAuthorization, AuditRecordInput, AuditResult};
 use tterm_core::mcp::{TOOL_RUN_COMMAND_MANY, ToolClass};
 use tterm_core::remote_exec::ExecRequest;
 
+use super::super::access::CheckedCall;
 use super::super::exec::ExecToolResult;
 use super::{AuditCapture, BatchArgs, HostRef, TargetEntry};
 use crate::backend::{Authorization, CancelToken, ConnectionInfo, McpBackend, ToolCallContext};
@@ -100,6 +101,7 @@ pub(super) struct BatchResult {
 }
 
 struct ApprovedTarget {
+    checked: CheckedCall,
     index: usize,
     selector: String,
     host: HostRef,
@@ -123,6 +125,17 @@ struct DenyInfo {
     authorization: AuditAuthorization,
     audit_result: AuditResult,
     reason: String,
+}
+
+impl DenyInfo {
+    fn denied(reason: String) -> Self {
+        Self {
+            status: BatchStatus::Denied,
+            authorization: AuditAuthorization::Denied,
+            audit_result: AuditResult::Denied,
+            reason,
+        }
+    }
 }
 
 pub(super) async fn run_batch(
@@ -176,78 +189,46 @@ pub(super) async fn run_batch(
             sudo_requested: false,
             call_id: capture.call_id(),
         };
-        match backend.authorize(&call, &cancel).await {
-            Ok(Authorization::Allow {
-                approved: approved_now,
-            }) => {
-                approved.push(ApprovedTarget {
-                    index,
-                    selector: target.selector,
-                    host: target.host,
+        let info = match CheckedCall::new(backend, call).await {
+            Err(reason) => DenyInfo::denied(reason),
+            Ok(checked) => match backend.authorize(&checked.call, &cancel).await {
+                Ok(Authorization::Allow {
                     approved: approved_now,
-                });
-            }
-            Ok(Authorization::Deny(reason)) => {
-                let info = DenyInfo {
-                    status: BatchStatus::Denied,
-                    authorization: AuditAuthorization::Denied,
-                    audit_result: AuditResult::Denied,
-                    reason,
-                };
-                deny_target(
-                    backend,
-                    connection,
-                    &mut results[index],
-                    target,
-                    &auth_arguments,
-                    info,
-                )
-                .await;
-                capture.skip_outer_audit = true;
-            }
-            Ok(Authorization::TimedOut(reason)) => {
-                let info = DenyInfo {
+                }) => {
+                    approved.push(ApprovedTarget {
+                        checked,
+                        index,
+                        selector: target.selector,
+                        host: target.host,
+                        approved: approved_now,
+                    });
+                    continue;
+                }
+                Ok(Authorization::TimedOut(reason)) => DenyInfo {
                     status: BatchStatus::TimedOut,
                     authorization: AuditAuthorization::TimedOut,
                     audit_result: AuditResult::TimedOut,
                     reason,
-                };
-                deny_target(
-                    backend,
-                    connection,
-                    &mut results[index],
-                    target,
-                    &auth_arguments,
-                    info,
-                )
-                .await;
-                capture.skip_outer_audit = true;
-            }
-            Ok(Authorization::NeedsConfirm(reason)) => {
-                let reason = if reason.trim().is_empty() {
-                    NEEDS_CONFIRM_MESSAGE.to_string()
-                } else {
-                    reason
-                };
-                let info = DenyInfo {
-                    status: BatchStatus::Denied,
-                    authorization: AuditAuthorization::Denied,
-                    audit_result: AuditResult::Denied,
-                    reason,
-                };
-                deny_target(
-                    backend,
-                    connection,
-                    &mut results[index],
-                    target,
-                    &auth_arguments,
-                    info,
-                )
-                .await;
-                capture.skip_outer_audit = true;
-            }
-            Err(message) => return Err(crate::tools::ToolCallError::tool(message)),
-        }
+                },
+                Ok(Authorization::NeedsConfirm(reason)) if reason.trim().is_empty() => {
+                    DenyInfo::denied(NEEDS_CONFIRM_MESSAGE.into())
+                }
+                Ok(Authorization::Deny(reason) | Authorization::NeedsConfirm(reason)) => {
+                    DenyInfo::denied(reason)
+                }
+                Err(message) => return Err(crate::tools::ToolCallError::tool(message)),
+            },
+        };
+        deny_target(
+            backend,
+            connection,
+            &mut results[index],
+            target,
+            &auth_arguments,
+            info,
+        )
+        .await;
+        capture.skip_outer_audit = true;
     }
     let executed_count = approved.len();
     execute_targets(
@@ -301,6 +282,7 @@ async fn deny_target(
 }
 
 struct ExecutedTarget {
+    denied: bool,
     target: ApprovedTarget,
     outcome: Result<ExecToolResult, String>,
     cancelled: bool,
@@ -333,6 +315,7 @@ async fn execute_targets(
         async move {
             let Ok(_permit) = semaphore.acquire().await else {
                 return ExecutedTarget {
+                    denied: false,
                     target,
                     outcome: Err("The batch was closed.".to_string()),
                     cancelled: false,
@@ -341,9 +324,19 @@ async fn execute_targets(
             };
             if cancel.is_cancelled() {
                 return ExecutedTarget {
+                    denied: false,
                     target,
                     outcome: Err(CANCELLED_MESSAGE.to_string()),
                     cancelled: true,
+                    elapsed_ms: 0,
+                };
+            }
+            if let Err(reason) = target.checked.verify(backend, target.approved).await {
+                return ExecutedTarget {
+                    denied: true,
+                    target,
+                    outcome: Err(reason),
+                    cancelled: false,
                     elapsed_ms: 0,
                 };
             }
@@ -354,6 +347,7 @@ async fn execute_targets(
             let elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             let cancelled = cancel.is_cancelled();
             ExecutedTarget {
+                denied: false,
                 target,
                 outcome,
                 cancelled,
@@ -363,7 +357,9 @@ async fn execute_targets(
     });
     for item in JoinAll::new(futures).await {
         let result = build_executed_result(&item);
-        let authorization = if item.target.approved {
+        let authorization = if item.denied {
+            AuditAuthorization::Denied
+        } else if item.target.approved {
             AuditAuthorization::AllowedAfterApproval
         } else {
             AuditAuthorization::Allowed
@@ -378,6 +374,7 @@ async fn execute_targets(
         };
         let audit_result = match result.status {
             BatchStatus::Ok => AuditResult::Success,
+            BatchStatus::Denied => AuditResult::Denied,
             BatchStatus::TimedOut => AuditResult::TimedOut,
             _ => AuditResult::Failure,
         };
@@ -388,7 +385,11 @@ async fn execute_targets(
                 host: item.target.host.clone(),
                 arguments: auth_arguments.clone(),
                 authorization,
-                deny_reason: None,
+                deny_reason: if item.denied {
+                    result.error.clone()
+                } else {
+                    None
+                },
                 result: audit_result,
                 error_text: result.error.clone(),
                 exit_status: result.exit_status.map(i64::from),
@@ -424,7 +425,9 @@ fn build_executed_result(item: &ExecutedTarget) -> BatchHostResult {
             error: None,
         },
         Err(message) => {
-            let status = if item.cancelled {
+            let status = if item.denied {
+                BatchStatus::Denied
+            } else if item.cancelled {
                 BatchStatus::Cancelled
             } else {
                 BatchStatus::Error

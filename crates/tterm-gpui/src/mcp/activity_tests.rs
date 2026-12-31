@@ -37,7 +37,7 @@ use tterm_platform::window::MainWindow;
 use tterm_mcp::backend::{CancelToken, ConnectionInfo, ToolCallContext};
 use tterm_mcp::endpoint::activity::McpActivity;
 
-use super::auth::{CallAuthorization, authorize_call};
+use super::auth::{CallAuthorization, access_scope, authorize_call};
 use super::catalog::Catalog;
 use super::endpoint_host::McpEndpointHost;
 use super::pump::PumpHandle;
@@ -215,10 +215,15 @@ fn revoking_a_grant_removes_it_and_the_next_call_needs_confirmation() {
         Some("claude".to_string()),
         Some("prod-web".to_string()),
         TemporaryGrant::new("host-1", ToolClass::Exec, now, 600).expect("grant"),
+        access_scope(&confirm_catalog(), "host-1").unwrap(),
     );
     let catalog = confirm_catalog();
     let call = exec_call();
-    let grants = activity.grants_for_connection("conn-1", now + 1);
+    let grants = activity.grants_for_connection(
+        "conn-1",
+        now + 1,
+        &access_scope(&catalog, "host-1").unwrap(),
+    );
     assert_eq!(
         authorize_call(&catalog, &call, &grants, now + 1),
         CallAuthorization::Allow
@@ -226,7 +231,11 @@ fn revoking_a_grant_removes_it_and_the_next_call_needs_confirmation() {
 
     assert!(activity.revoke_grant("conn-1", "host-1", ToolClass::Exec));
     assert!(!activity.revoke_grant("conn-1", "host-1", ToolClass::Exec));
-    let grants = activity.grants_for_connection("conn-1", now + 1);
+    let grants = activity.grants_for_connection(
+        "conn-1",
+        now + 1,
+        &access_scope(&catalog, "host-1").unwrap(),
+    );
     assert!(
         matches!(
             authorize_call(&catalog, &call, &grants, now + 1),
@@ -237,6 +246,38 @@ fn revoking_a_grant_removes_it_and_the_next_call_needs_confirmation() {
 }
 
 #[test]
+fn temporary_approval_does_not_follow_a_changed_profile_or_policy() {
+    for retarget in [true, false] {
+        let activity = McpActivity::new();
+        let mut catalog = confirm_catalog();
+        let original = access_scope(&catalog, "host-1").unwrap();
+        activity.record_grant(
+            "conn-1",
+            None,
+            None,
+            TemporaryGrant::new("host-1", ToolClass::Exec, 1000, 600).unwrap(),
+            original.clone(),
+        );
+        if retarget {
+            catalog.hosts[0].summary.host = Some("replacement.example.com".into());
+        } else {
+            catalog.settings.access_ceiling = McpAccessLevel::Confirm;
+        }
+        let current = access_scope(&catalog, "host-1").unwrap();
+        let grants = activity.grants_for_connection("conn-1", 1001, &current);
+        assert!(matches!(
+            authorize_call(&catalog, &exec_call(), &grants, 1001),
+            CallAuthorization::Confirm(_)
+        ));
+        assert!(
+            activity
+                .grants_for_connection("conn-1", 1002, &original)
+                .is_empty()
+        );
+    }
+}
+
+#[test]
 fn expired_grants_are_omitted_from_the_activity_snapshot() {
     let activity = McpActivity::new();
     activity.record_grant(
@@ -244,6 +285,7 @@ fn expired_grants_are_omitted_from_the_activity_snapshot() {
         Some("claude".to_string()),
         Some("prod-web".to_string()),
         TemporaryGrant::new("host-1", ToolClass::Exec, 1_000, 10).expect("grant"),
+        access_scope(&confirm_catalog(), "host-1").unwrap(),
     );
     let before = activity.snapshot_at(true, true, Vec::new(), 1_009);
     assert_eq!(before.active_grants.len(), 1);
@@ -290,6 +332,7 @@ fn disconnect_all_cancels_calls_clears_grants_stops_and_saves_the_switch_off() {
             Some("claude".to_string()),
             Some("prod-web".to_string()),
             TemporaryGrant::new("host-1", ToolClass::Exec, unix_now_secs(), 600).expect("grant"),
+            access_scope(&confirm_catalog(), "host-1").unwrap(),
         );
         let before = host.activity_snapshot();
         assert_eq!(before.active_calls.len(), 1);
@@ -509,6 +552,7 @@ fn indicator_revoke_and_disconnect_actions_use_the_host_apis() {
             Some("claude".to_string()),
             Some("prod-web".to_string()),
             TemporaryGrant::new("host-1", ToolClass::Exec, unix_now_secs(), 600).expect("grant"),
+            access_scope(&confirm_catalog(), "host-1").unwrap(),
         );
         let grant = host
             .activity_snapshot()
@@ -532,6 +576,7 @@ fn indicator_revoke_and_disconnect_actions_use_the_host_apis() {
             Some("claude".to_string()),
             Some("prod-web".to_string()),
             TemporaryGrant::new("host-1", ToolClass::Exec, unix_now_secs(), 600).expect("grant"),
+            access_scope(&confirm_catalog(), "host-1").unwrap(),
         );
         super::indicator::perform_disconnect_all(&host)
             .await

@@ -118,12 +118,40 @@ pub(crate) fn visible_hosts(catalog: &Catalog, connection: &ConnectionInfo) -> V
             );
             let mut summary =
                 host_summary(&record.summary, &grant, &HostMetadata::default(), &options)?;
-            summary
-                .allowed_tools
-                .retain(|name| connection.supports_tool(name));
+            summary.allowed_tools.retain(|name| {
+                connection.supports_tool(name)
+                    && (!catalog.settings.allowed_local_paths.is_empty()
+                        || !matches!(
+                            name.as_str(),
+                            tterm_core::mcp::TOOL_SFTP_UPLOAD | tterm_core::mcp::TOOL_SFTP_DOWNLOAD
+                        ))
+            });
             Some(summary)
         })
         .collect()
+}
+
+/// Recheck the effective host grant at the service boundary, including capability
+/// switches, production restrictions and the calling bridge's narrowing.
+pub(super) fn require_host_tool(
+    catalog: &Catalog,
+    connection: &ConnectionInfo,
+    host_id: &str,
+    tool: &str,
+) -> Result<HostSummary, String> {
+    if !catalog.settings.enabled {
+        return Err("MCP is disabled.".into());
+    }
+    let host = visible_hosts(catalog, connection)
+        .into_iter()
+        .find(|h| h.id == host_id)
+        .ok_or_else(|| unavailable_host_message(host_id))?;
+    if !host.allowed_tools.iter().any(|name| name == tool) {
+        return Err(format!(
+            "The current MCP permissions do not allow {tool} on this host."
+        ));
+    }
+    Ok(host)
 }
 
 /// The ids of every host visible to this connection.

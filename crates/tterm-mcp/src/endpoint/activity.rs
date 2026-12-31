@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use tterm_core::mcp::{TemporaryGrant, ToolClass};
 
-use crate::backend::CancelToken;
+use crate::backend::{AccessScope, CancelToken};
 
 /// A stable identifier for one in-flight tool call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -92,6 +92,7 @@ struct CallRecord {
 }
 
 struct GrantRecord {
+    scope: AccessScope,
     connection_id: String,
     client_name: Option<String>,
     host_id: String,
@@ -194,11 +195,13 @@ impl McpActivity {
         client_name: Option<String>,
         host_name: Option<String>,
         grant: TemporaryGrant,
+        scope: AccessScope,
     ) {
-        if !grant.tool_class.temporary_grant_eligible() {
+        if scope.host.summary.id != grant.host_id || !grant.tool_class.temporary_grant_eligible() {
             return;
         }
         lock(&self.inner).grants.push(GrantRecord {
+            scope,
             connection_id: connection_id.to_string(),
             client_name,
             host_id: grant.host_id,
@@ -208,17 +211,24 @@ impl McpActivity {
         });
     }
 
-    /// Returns the active temporary grants of one connection, pruning expired
-    /// grants from the runtime state.
-    pub fn grants_for_connection(&self, connection_id: &str, now_secs: u64) -> Vec<TemporaryGrant> {
+    /// Remove stale approvals when a profile ID is reused or its grant changes.
+    pub fn grants_for_connection(
+        &self,
+        connection_id: &str,
+        now_secs: u64,
+        scope: &AccessScope,
+    ) -> Vec<TemporaryGrant> {
         let mut inner = lock(&self.inner);
-        inner
-            .grants
-            .retain(|grant| grant.expires_at_secs > now_secs);
+        inner.grants.retain(|grant| {
+            grant.expires_at_secs > now_secs
+                && (grant.host_id != scope.host.summary.id || grant.scope == *scope)
+        });
         inner
             .grants
             .iter()
-            .filter(|grant| grant.connection_id == connection_id)
+            .filter(|grant| {
+                grant.connection_id == connection_id && grant.host_id == scope.host.summary.id
+            })
             .map(|grant| TemporaryGrant {
                 host_id: grant.host_id.clone(),
                 tool_class: grant.tool_class,

@@ -38,8 +38,8 @@ use tterm_core::services::AppServices;
 use tterm_core::tunnel::manager::TunnelManager;
 
 use tterm_mcp::backend::{
-    Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
-    ToolsContext,
+    AccessPhase, AccessScope, Authorization, CancelToken, ConnectionInfo, McpBackend,
+    ProgressReporter, ToolCallContext, ToolsContext,
 };
 use tterm_mcp::endpoint::activity::McpActivity;
 use tterm_mcp::tools::HostRef;
@@ -200,6 +200,18 @@ impl GpuiMcpBackend {
         };
         match outcome {
             Ok(PromptOutcome::Answered(PromptReply::McpApproval(decision))) => {
+                if decision != ApprovalDecision::Deny {
+                    let current = match self.load_catalog().await {
+                        Ok(current) => current,
+                        Err(error) => return Authorization::Deny(error),
+                    };
+                    if cancel.is_cancelled() {
+                        return Authorization::Deny(CANCELLED_MESSAGE.into());
+                    }
+                    if let Err(error) = super::auth::validate_approval(catalog, &current, call) {
+                        return Authorization::Deny(error);
+                    }
+                }
                 // The grant clock starts when the user answers, not when the dialog opened.
                 self.apply_decision(catalog, call, &spec, decision, unix_now_secs())
             }
@@ -250,7 +262,11 @@ impl GpuiMcpBackend {
                 match TemporaryGrant::new(host_id, call.tool_class, now_secs, duration_secs) {
                     Ok(grant) => {
                         let host_name = approval::host_display_name(catalog, call);
-                        self.record_grant(call, host_name, grant);
+                        let scope = match super::auth::access_scope(catalog, &grant.host_id) {
+                            Ok(scope) => scope,
+                            Err(message) => return Authorization::Deny(message),
+                        };
+                        self.record_grant(call, host_name, grant, scope);
                         Authorization::Allow { approved: true }
                     }
                     Err(error) => Authorization::Deny(format!(
@@ -271,6 +287,17 @@ impl McpBackend for GpuiMcpBackend {
         self.list_tools_context_call(connection).await
     }
 
+    async fn check_access(
+        &self,
+        call: &ToolCallContext,
+        phase: AccessPhase,
+    ) -> Result<Option<AccessScope>, String> {
+        let catalog = self.load_catalog().await?;
+        let now = unix_now_secs();
+        let grants = self.active_grants(&catalog, call, now);
+        super::auth::check_access(&catalog, call, &grants, now, phase)
+    }
+
     async fn authorize(
         &self,
         call: &ToolCallContext,
@@ -288,7 +315,7 @@ impl McpBackend for GpuiMcpBackend {
             }
         };
         let now_secs = unix_now_secs();
-        let grants = self.active_grants(&call.connection.connection_id, now_secs);
+        let grants = self.active_grants(&catalog, call, now_secs);
         match authorize_call(&catalog, call, &grants, now_secs) {
             CallAuthorization::Allow => Ok(Authorization::Allow { approved: false }),
             CallAuthorization::Deny(reason) => Ok(Authorization::Deny(reason)),
@@ -502,45 +529,45 @@ impl McpBackend for GpuiMcpBackend {
         &self,
         request: SftpListRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpListResult, String> {
-        self.sftp_list_call(request, cancel).await
+        self.sftp_list_call(request, cancel, connection).await
     }
 
     async fn sftp_stat(
         &self,
         request: SftpStatRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpStatResult, String> {
-        self.sftp_stat_call(request, cancel).await
+        self.sftp_stat_call(request, cancel, connection).await
     }
 
     async fn sftp_read(
         &self,
         request: SftpReadRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpReadResult, String> {
-        self.sftp_read_call(request, cancel).await
+        self.sftp_read_call(request, cancel, connection).await
     }
 
     async fn sftp_prepare_write(
         &self,
         request: SftpPrepareWriteRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpPrepareWriteResult, String> {
-        self.prepare_sftp_write(request, cancel).await
+        self.prepare_sftp_write(request, cancel, connection).await
     }
 
     async fn sftp_write(
         &self,
         request: SftpWriteRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpWriteResult, String> {
-        self.commit_sftp_write(request, cancel).await
+        self.commit_sftp_write(request, cancel, connection).await
     }
 
     async fn sftp_prepare_download(
@@ -584,36 +611,37 @@ impl McpBackend for GpuiMcpBackend {
         &self,
         request: SftpMkdirRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpMkdirResult, String> {
-        self.create_sftp_directory(request, cancel).await
+        self.create_sftp_directory(request, cancel, connection)
+            .await
     }
 
     async fn sftp_remove(
         &self,
         request: SftpRemoveRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpRemoveResult, String> {
-        self.remove_sftp_path(request, cancel).await
+        self.remove_sftp_path(request, cancel, connection).await
     }
 
     async fn sftp_rename(
         &self,
         request: SftpRenameRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<SftpRenameResult, String> {
-        self.rename_sftp_path(request, cancel).await
+        self.rename_sftp_path(request, cancel, connection).await
     }
 
     async fn host_metrics(
         &self,
         request: HostMetricsRequest,
         cancel: CancelToken,
-        _connection: &ConnectionInfo,
+        connection: &ConnectionInfo,
     ) -> Result<HostMetrics, String> {
-        self.host_metrics_call(request, cancel).await
+        self.host_metrics_call(request, cancel, connection).await
     }
 
     async fn list_tunnels(

@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use tterm_core::mcp::{TemporaryGrant, ToolClass};
 
-use tterm_mcp::backend::ToolCallContext;
+use tterm_mcp::backend::{AccessScope, ToolCallContext};
 use tterm_mcp::endpoint::activity::ActivityGrant;
 
 use super::approval::PendingApprovalQueue;
@@ -39,9 +39,21 @@ pub(super) fn lock_approvals(state: &Mutex<ApprovalState>) -> MutexGuard<'_, App
 }
 
 impl GpuiMcpBackend {
-    /// Returns the active temporary grants of one connection at a given time.
-    pub(crate) fn active_grants(&self, connection_id: &str, now_secs: u64) -> Vec<TemporaryGrant> {
-        self.activity.grants_for_connection(connection_id, now_secs)
+    /// Read only grants bound to the current host and its effective policy.
+    pub(super) fn active_grants(
+        &self,
+        catalog: &super::catalog::Catalog,
+        call: &ToolCallContext,
+        now_secs: u64,
+    ) -> Vec<TemporaryGrant> {
+        let Some(id) = call.host_id.as_deref() else {
+            return Vec::new();
+        };
+        let Ok(scope) = super::auth::access_scope(catalog, id) else {
+            return Vec::new();
+        };
+        self.activity
+            .grants_for_connection(&call.connection.connection_id, now_secs, &scope)
     }
 
     /// Records a new temporary grant in the runtime activity state.
@@ -50,12 +62,14 @@ impl GpuiMcpBackend {
         call: &ToolCallContext,
         host_name: Option<String>,
         grant: TemporaryGrant,
+        scope: AccessScope,
     ) {
         self.activity.record_grant(
             &call.connection.connection_id,
             call.connection.client_name.clone(),
             host_name,
             grant,
+            scope,
         );
     }
 

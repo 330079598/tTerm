@@ -122,3 +122,59 @@ async fn progress_heartbeat_reports_increasing_updates_and_stops_on_drop() {
     tokio::time::sleep(Duration::from_millis(60)).await;
     assert!(receiver.try_recv().is_err());
 }
+
+#[test]
+fn pending_approval_cannot_follow_a_retargeted_or_revoked_host() {
+    use crate::mcp::auth::{check_access, validate_approval};
+    use tterm_mcp::backend::AccessPhase;
+    let mut request = call();
+    request.sudo_requested = false;
+    let mut before = catalog();
+    before.settings.default_access = McpAccessLevel::Confirm;
+    let mut now = catalog();
+    now.settings = before.settings.clone();
+    assert!(validate_approval(&before, &now, &request).is_ok());
+    assert!(
+        check_access(
+            &now,
+            &request,
+            &[],
+            0,
+            AccessPhase::Execute { approved: false }
+        )
+        .is_err()
+    );
+    now.hosts[0].summary.port = Some(2200);
+    assert!(validate_approval(&before, &now, &request).is_err());
+    now.hosts = before.hosts.clone();
+    now.settings.access_ceiling = McpAccessLevel::ReadOnly;
+    assert!(validate_approval(&before, &now, &request).is_err());
+    now.settings = before.settings.clone();
+    now.hosts.clear();
+    assert!(validate_approval(&before, &now, &request).is_err());
+}
+
+#[test]
+fn sftp_preview_requires_write_eligibility_before_confirmation() {
+    use crate::mcp::auth::check_access;
+    use tterm_mcp::backend::AccessPhase;
+    let mut request = call();
+    request.sudo_requested = false;
+    request.tool_class = ToolClass::Write;
+    for tool in ["sftp_upload", "sftp_download", "sftp_write"] {
+        request.tool_name = tool.into();
+        let mut now = catalog();
+        now.settings.allowed_local_paths.push("/allowed".into());
+        now.settings.default_access = McpAccessLevel::ReadOnly;
+        assert!(check_access(&now, &request, &[], 0, AccessPhase::Preview).is_err());
+        now.settings.default_access = McpAccessLevel::Confirm;
+        if tool != "sftp_write" {
+            now.settings.allowed_local_paths.clear();
+            assert!(check_access(&now, &request, &[], 0, AccessPhase::Preview).is_err());
+            now.settings.allowed_local_paths.push("/allowed".into());
+        }
+        assert!(check_access(&now, &request, &[], 0, AccessPhase::Preview).is_ok());
+        now.settings.capabilities.sftp = false;
+        assert!(check_access(&now, &request, &[], 0, AccessPhase::Preview).is_err());
+    }
+}

@@ -50,6 +50,9 @@ impl GpuiMcpBackend {
         connection: &ConnectionInfo,
     ) -> Result<SessionText, String> {
         let catalog = self.load_catalog().await?;
+        if !catalog.settings.enabled || !catalog.settings.capabilities.sessions {
+            return Err("MCP session access is disabled.".into());
+        }
         let snapshots = self.pump.snapshot().await?;
         let visible = filter_visible_sessions(snapshots, &catalog, connection);
         let snapshot = resolve_session(&visible, connection, &request.session)?.clone();

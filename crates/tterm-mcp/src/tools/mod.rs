@@ -5,6 +5,7 @@
 //! `outputSchema`. Argument and unknown-tool failures are protocol errors;
 //! authorization and backend failures are tool errors with `isError: true`.
 
+mod access;
 pub mod exec;
 pub mod exec_many;
 pub mod handoff;
@@ -236,9 +237,10 @@ async fn call_tool(
     capture: &mut AuditCapture,
 ) -> Result<ToolCallResult, ToolCallError> {
     if !connection.supports_tool(name) {
-        let reason = "Background jobs require stdio or a session-based HTTP connection.";
-        capture.set_authorization(AuditAuthorization::Denied, Some(reason.into()));
-        return Err(ToolCallError::tool(reason));
+        return Err(access::deny(
+            capture,
+            "Background jobs require stdio or a session-based HTTP connection.".into(),
+        ));
     }
     let arguments = parse_arguments(arguments)?;
     match name {
@@ -341,7 +343,7 @@ async fn call_tool(
 }
 
 /// The authorization decision and resolved host collected while one tool runs.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(crate) struct AuditCapture {
     authorization: Option<AuditAuthorization>,
     deny_reason: Option<String>,
@@ -349,6 +351,7 @@ pub(crate) struct AuditCapture {
     host_name: Option<String>,
     arguments: Option<Value>,
     call_id: Option<CallId>,
+    preview: Option<access::CheckedCall>,
     pub(super) skip_outer_audit: bool,
 }
 
@@ -592,6 +595,11 @@ pub(crate) async fn authorize_request(
     };
     match decision {
         Authorization::Allow { approved } => {
+            if let Some(preview) = capture.preview.take()
+                && let Err(message) = preview.verify(backend, approved).await
+            {
+                return Err(access::deny(capture, message));
+            }
             capture.set_authorization(
                 if approved {
                     AuditAuthorization::AllowedAfterApproval
@@ -600,6 +608,13 @@ pub(crate) async fn authorize_request(
                 },
                 None,
             );
+            if cancel.is_cancelled() {
+                return Err(ToolCallError::tool(if class == ToolClass::Exec {
+                    "The command was cancelled."
+                } else {
+                    "The operation was cancelled."
+                }));
+            }
             Ok(())
         }
         Authorization::Deny(message) => {

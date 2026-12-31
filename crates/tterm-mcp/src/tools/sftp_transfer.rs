@@ -229,6 +229,7 @@ pub(crate) async fn call_sftp_download(
         local_path,
         overwrite,
     };
+    super::access::before_preview(backend, connection, TOOL_SFTP_DOWNLOAD, &host, capture).await?;
     let prepared = backend
         .sftp_prepare_download(request.clone(), cancel.clone(), connection)
         .await
@@ -289,6 +290,7 @@ pub(crate) async fn call_sftp_upload(
         remote_path,
         overwrite,
     };
+    super::access::before_preview(backend, connection, TOOL_SFTP_UPLOAD, &host, capture).await?;
     let prepared = backend
         .sftp_prepare_upload(request.clone(), cancel.clone(), connection)
         .await

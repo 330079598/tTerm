@@ -1,7 +1,7 @@
 //! The GPUI backend's SFTP write methods on the isolated MCP service.
 
 use tterm_core::mcp_sftp::write_types::SftpWriteInput;
-use tterm_mcp::backend::CancelToken;
+use tterm_mcp::backend::{CancelToken, ConnectionInfo};
 use tterm_mcp::tools::sftp_write::{
     SftpMkdirRequest, SftpMkdirResult, SftpPrepareWriteRequest, SftpPrepareWriteResult,
     SftpRemoveRequest, SftpRemoveResult, SftpRenameRequest, SftpRenameResult, SftpWriteRequest,
@@ -18,8 +18,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpPrepareWriteRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpPrepareWriteResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_WRITE,
+        )?;
         let outcome = self
             .sftp
             .prepare_write(
@@ -37,8 +43,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpWriteRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpWriteResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_WRITE,
+        )?;
         let input = SftpWriteInput {
             path: request.path,
             content: request.content,
@@ -57,8 +69,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpMkdirRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpMkdirResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_MKDIR,
+        )?;
         let outcome = self
             .sftp
             .mkdir(&request.host_id, &request.path, cancel.watch_receiver())
@@ -70,8 +88,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpRemoveRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpRemoveResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_REMOVE,
+        )?;
         let outcome = self
             .sftp
             .remove(&request.host_id, &request.path, cancel.watch_receiver())
@@ -83,8 +107,14 @@ impl GpuiMcpBackend {
         &self,
         request: SftpRenameRequest,
         cancel: CancelToken,
+        connection: &ConnectionInfo,
     ) -> Result<SftpRenameResult, String> {
-        let _ = self.load_catalog().await?;
+        crate::mcp::catalog::require_host_tool(
+            &self.load_catalog().await?,
+            connection,
+            &request.host_id,
+            tterm_core::mcp::TOOL_SFTP_RENAME,
+        )?;
         let outcome = self
             .sftp
             .rename(

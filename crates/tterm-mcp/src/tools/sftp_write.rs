@@ -281,6 +281,7 @@ pub(crate) async fn call_sftp_write(
     }
     let detail = resolve_host(backend, connection, arguments).await?;
     let host = host_ref(&detail);
+    super::access::before_preview(backend, connection, TOOL_SFTP_WRITE, &host, capture).await?;
     let prepared = backend
         .sftp_prepare_write(
             SftpPrepareWriteRequest {

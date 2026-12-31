@@ -296,6 +296,18 @@ impl McpBackend for FakeBackend {
         })
     }
 
+    async fn check_access(
+        &self,
+        call: &ToolCallContext,
+        _phase: super::AccessPhase,
+    ) -> Result<Option<super::AccessScope>, String> {
+        let tools = self.list_tools_context(&call.connection).await?;
+        if !tools.capabilities.allows_tool(&call.tool_name) {
+            return Err("This MCP capability is turned off in the AI access settings.".into());
+        }
+        Ok(None)
+    }
+
     async fn authorize(
         &self,
         call: &ToolCallContext,

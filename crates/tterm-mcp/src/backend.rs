@@ -116,6 +116,26 @@ pub struct ToolsContext {
     pub local_transfers_enabled: bool,
 }
 
+/// Distinguishes an eligibility check from permission to execute.
+#[derive(Clone, Copy)]
+pub enum AccessPhase {
+    /// Confirmation can follow a successful preview.
+    Preview,
+    /// A silent grant must still be valid if no dialog was accepted.
+    Execute { approved: bool },
+}
+
+/// The resolved target and policy carried across a preview or a batch queue.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AccessScope {
+    /// The saved target, including username, port and jump hosts.
+    pub host: tterm_core::profiles::launch::McpHostRecord,
+    /// Includes inherited production and sudo restrictions.
+    pub grant: tterm_core::mcp::HostGrant,
+    /// The command ceiling when the request was made.
+    pub ceiling: tterm_core::mcp::McpAccessLevel,
+}
+
 /// The backend's decision for one tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Authorization {
@@ -271,6 +291,17 @@ pub trait McpBackend: Send + Sync {
     /// Reports capability toggles and the tools currently visible hosts allow.
     async fn list_tools_context(&self, connection: &ConnectionInfo)
     -> Result<ToolsContext, String>;
+
+    /// Checks policy without prompting. A queued operation may only run if its
+    /// approval still applies. A backend without this check cannot prepare
+    /// remote previews or queue commands.
+    async fn check_access(
+        &self,
+        _call: &ToolCallContext,
+        _phase: AccessPhase,
+    ) -> Result<Option<AccessScope>, String> {
+        Err("This backend cannot verify delayed operations.".into())
+    }
 
     /// Decides whether one tool call may run.
     async fn authorize(
