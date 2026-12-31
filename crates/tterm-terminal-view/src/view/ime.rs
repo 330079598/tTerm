@@ -124,6 +124,16 @@ impl EntityInputHandler for TerminalView {
             return;
         }
         self.ime_confirm = false;
+        if !text.is_empty()
+            && !self.composition.active()
+            && let Some(frame) = &self.last_frame
+        {
+            self.composition.sync_cursor(
+                &self.terminal,
+                &frame.snapshot,
+                cx.background_executor().now(),
+            );
+        }
         self.composition.update(text, selected);
         window.notify_text_input_changed(&self.focus_handle);
         window.invalidate_character_coordinates();
@@ -134,9 +144,16 @@ impl EntityInputHandler for TerminalView {
         range: Range<usize>,
         _bounds: Bounds<Pixels>,
         _window: &mut Window,
-        _cx: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let frame = self.last_frame.as_ref()?;
+        if self.output_pending && !self.composition.active() {
+            self.composition.sync_cursor(
+                &self.terminal,
+                &frame.snapshot,
+                cx.background_executor().now(),
+            );
+        }
         let mut bounds =
             self.composition
                 .candidate_bounds(&frame.snapshot, self.input_origin?, frame.metrics);

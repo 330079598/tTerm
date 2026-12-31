@@ -1,5 +1,7 @@
 //! IME composition stays view-local and anchored independently of TUI output.
 
+mod drawn_cursor;
+
 use super::{
     font::{CellGeometry, FontSet},
     style::hsla,
@@ -12,8 +14,10 @@ use std::{
     ops::Range,
     time::{Duration, Instant},
 };
+use tterm_terminal::grid::GridPoint;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
-use tterm_terminal::{grid::GridPoint, snapshot::Snapshot};
+use tterm_terminal::snapshot::{CursorUpdate, Snapshot};
+use tterm_terminal::terminal::Terminal;
 
 /// A short cursor hide is treated as an intermediate TUI repaint.
 pub(super) const TRANSIENT_HIDE: Duration = Duration::from_millis(500);
@@ -27,6 +31,7 @@ pub(super) struct Composition {
     pub last_visible: Option<GridPoint>,
     pub hidden_since: Option<Instant>,
     pub resting: GridPoint,
+    drawn: drawn_cursor::DrawnCursor,
     /// Whether the platform input method must leave text input alone.
     ///
     /// A disconnected pane waits for a single key press to reconnect, and an
@@ -44,7 +49,7 @@ impl Composition {
         self.selected = 0..0;
         self.anchor = None;
     }
-    pub fn refresh(&mut self, snapshot: &Snapshot, now: Instant) {
+    pub fn refresh(&mut self, snapshot: &Snapshot, previous: Option<&Snapshot>, now: Instant) {
         let cursor = snapshot.cursor();
         if cursor.is_visible() {
             // The cursor can be visible but scrolled out of the viewport. It
@@ -57,15 +62,41 @@ impl Composition {
         } else if self.hidden_since.is_none() {
             self.hidden_since = Some(now);
         }
-        self.resting = if self
-            .hidden_since
-            .is_some_and(|since| now.duration_since(since) < TRANSIENT_HIDE)
-        {
-            self.last_visible.unwrap_or(cursor.point)
-        } else {
+        let drawn = self.drawn.refresh(snapshot, previous);
+        self.resting = if cursor.is_visible() {
             cursor.point
+        } else {
+            self.hidden_point(cursor.point, drawn, now)
         };
     }
+
+    /// A unique painted caret is more specific than a cursor parked at the
+    /// end of a redraw. Without one, preserve the transient-hide guard.
+    fn hidden_point(&self, point: GridPoint, drawn: Option<GridPoint>, now: Instant) -> GridPoint {
+        if let Some(point) = drawn {
+            return point;
+        }
+        if self
+            .hidden_since
+            .is_none_or(|since| now.saturating_duration_since(since) < TRANSIENT_HIDE)
+        {
+            return self.last_visible.unwrap_or(point);
+        }
+        point
+    }
+
+    /// The parser may already have moved the caret since the last paint.
+    /// Read it before freezing the anchor for the entire composition.
+    pub fn sync_cursor(&mut self, terminal: &Terminal, frame: &Snapshot, now: Instant) {
+        self.resting = match terminal.cursor_update(frame) {
+            Some(CursorUpdate::Visible(point)) => point,
+            Some(CursorUpdate::Hidden { point, rows }) => {
+                self.hidden_point(point, self.drawn.pending(&rows, frame), now)
+            }
+            None => self.resting,
+        };
+    }
+
     pub fn update(&mut self, text: &str, selected: Option<Range<usize>>) {
         if text.is_empty() {
             self.clear();
