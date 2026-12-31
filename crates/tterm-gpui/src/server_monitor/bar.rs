@@ -95,6 +95,7 @@ impl ServerMonitorBar<'_> {
             .max_h(px(26.0))
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 0.72))
+            .rounded_b(view.bottom_radius)
             .bg(hsla(colors.titlebar, background_alpha))
             .text_size(px(11.0))
             .line_height(px(11.0))

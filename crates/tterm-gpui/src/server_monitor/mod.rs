@@ -14,7 +14,8 @@ use std::sync::Arc;
 
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Hsla, Render, Task, Window, div,
+    AnyElement, App, ClipboardItem, Context, Entity, FocusHandle, Hsla, Pixels, Render, Task,
+    Window, div,
 };
 use tterm_core::config::monitor_metrics::DEFAULT_MONITOR_VISIBLE_METRICS;
 use tterm_core::core::session::types::PtyConnectionOptions;
@@ -268,6 +269,8 @@ pub struct ServerMonitorView {
     pub(super) window_blur_cells: bool,
     /// The saved content opacity, used by child surfaces over the blur.
     pub(super) window_opacity_percent: u8,
+    /// The card's lower corners when the bar sits on its bottom edge.
+    pub(super) bottom_radius: Pixels,
     /// Where samples and releases go.
     pub(super) backend: Arc<dyn MonitorBackend>,
     /// The newest sample, its history and whether it is stale.
@@ -329,6 +332,7 @@ impl ServerMonitorView {
             window_blur: false,
             window_blur_cells: true,
             window_opacity_percent: 100,
+            bottom_radius: Pixels::default(),
             backend,
             state: MonitorState::new(interval_ms),
             visible,
@@ -495,6 +499,14 @@ impl ServerMonitorView {
         self.window_blur_cells = window_blur_cells;
         self.window_opacity_percent = opacity_percent;
         cx.notify();
+    }
+
+    /// Matches the lower edge of the terminal card without changing the bar height.
+    pub(crate) fn set_bottom_radius(&mut self, radius: Pixels, cx: &mut Context<Self>) {
+        if self.bottom_radius != radius {
+            self.bottom_radius = radius;
+            cx.notify();
+        }
     }
 
     /// Whether the monitor bar is shown for this tab.

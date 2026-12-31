@@ -78,6 +78,7 @@ impl PaintContext<'_> {
         window.with_content_mask(Some(ContentMask { bounds }), |masked_window| {
             let mut inner = PaintContext {
                 window: masked_window,
+                background_clip: self.background_clip,
                 origin,
                 metrics,
                 palette,
@@ -149,6 +150,7 @@ impl PaintContext<'_> {
         window.with_content_mask(Some(ContentMask { bounds }), |masked_window| {
             let mut inner = PaintContext {
                 window: masked_window,
+                background_clip: self.background_clip,
                 origin,
                 metrics,
                 palette,

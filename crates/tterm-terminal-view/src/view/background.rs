@@ -1,16 +1,75 @@
 //! Background geometry and span composition for translucent cells.
 //!
 //! When the palette's background alpha is strictly between transparent and
-//! opaque, the view paints every pixel of its own rectangle itself, carrying
+//! opaque, the view paints every pixel inside its card itself, carrying
 //! that alpha exactly once. The frame paints the padding around the grid, and
 //! each row paints its default gaps plus its explicit program backgrounds.
 
-use gpui_kit::{Bounds, Pixels, Point, Window, fill, point, px, size};
+use gpui_kit::{
+    Bounds, ContentMask, Entity, Hsla, IntoElement, Pixels, Point, Styled, Window, canvas, fill,
+    point, px, size,
+};
 use tterm_terminal::palette::Rgba;
 
-use super::font::CellGeometry;
+use super::TerminalView;
+use super::paint::PaintContext;
 use super::row::{BackgroundSpan, RowLayout};
 use super::style::hsla;
+
+impl TerminalView {
+    /// Place this invisible element inside the rounded card containing `view`.
+    /// Measuring the card keeps inner edges square when a toolbar or monitor
+    /// shares the card with the terminal.
+    pub fn background_clip(view: Entity<Self>, radius: Pixels) -> impl IntoElement {
+        canvas(
+            move |bounds, _, cx| {
+                let radius = radius
+                    .min(bounds.size.width / 2.)
+                    .min(bounds.size.height / 2.);
+                view.read(cx)
+                    .background_clip
+                    .set(BackgroundClip { bounds, radius });
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
+    }
+}
+
+/// GPUI clips descendants to rectangles, even when the parent has rounded corners.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BackgroundClip {
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+}
+
+impl BackgroundClip {
+    /// Only fills touching a corner need the card's shape. Masking the rounded
+    /// card to the span keeps adjoining colors disjoint even with zero padding.
+    pub(super) fn paint(self, window: &mut Window, bounds: Bounds<Pixels>, color: Hsla) {
+        let r = self.radius;
+        if r > px(0.)
+            && (bounds.top() < self.bounds.top() + r || bounds.bottom() > self.bounds.bottom() - r)
+            && (bounds.left() < self.bounds.left() + r || bounds.right() > self.bounds.right() - r)
+        {
+            // GPUI rounds masks outwards but snaps quad edges to the nearest
+            // device pixel. Keep the mask just inside those same snapped edges
+            // so adjacent spans never share a pixel at fractional scales.
+            let bounds = Bounds::from_corners(
+                window.pixel_snap_point(bounds.origin),
+                window.pixel_snap_point(bounds.bottom_right()),
+            )
+            .inset(px(0.25 / window.scale_factor()));
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                window.paint_quad(fill(self.bounds, color).corner_radii(r));
+            });
+        } else {
+            window.paint_quad(fill(bounds, color));
+        }
+    }
+}
 
 /// Whether `background` asks the view to paint cell backgrounds at partial
 /// alpha, instead of leaving the pane or window behind it to supply the color.
@@ -108,28 +167,30 @@ pub(crate) fn for_each_row_background(
     }
 }
 
-/// Paints one row's backgrounds through the shared span composition.
-pub(crate) fn paint_row_backgrounds(
-    window: &mut Window,
-    origin: Point<Pixels>,
-    metrics: &CellGeometry,
-    row: &RowLayout,
-    palette_background: Rgba,
-) {
-    let cell_width = metrics.cell_width;
-    let cell_height = metrics.cell_height;
-    for_each_row_background(row.width, &row.backgrounds, palette_background, |span| {
-        if span.len == 0 {
-            return;
-        }
-        window.paint_quad(fill(
-            Bounds {
-                origin: point(origin.x + px(span.start as f32 * cell_width), origin.y),
-                size: size(px(span.len as f32 * cell_width), px(cell_height)),
+impl PaintContext<'_> {
+    /// Paints one row's program backgrounds and any translucent default gaps.
+    pub(super) fn paint_row_backgrounds(&mut self, origin: Point<Pixels>, row: &RowLayout) {
+        let cell_width = self.metrics.cell_width;
+        let cell_height = self.metrics.cell_height;
+        for_each_row_background(
+            row.width,
+            &row.backgrounds,
+            self.palette.background,
+            |span| {
+                if span.len == 0 {
+                    return;
+                }
+                self.background_clip.paint(
+                    self.window,
+                    Bounds {
+                        origin: point(origin.x + px(span.start as f32 * cell_width), origin.y),
+                        size: size(px(span.len as f32 * cell_width), px(cell_height)),
+                    },
+                    hsla(span.color),
+                );
             },
-            hsla(span.color),
-        ));
-    });
+        );
+    }
 }
 
 #[cfg(test)]

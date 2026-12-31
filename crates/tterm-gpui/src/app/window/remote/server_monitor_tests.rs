@@ -13,7 +13,7 @@ use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
 
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, MouseButton, TestAppContext, VisualTestContext};
+use gpui_kit::{Entity, MouseButton, TestAppContext, VisualTestContext, px};
 use tokio::sync::mpsc::UnboundedReceiver;
 use tterm_core::config::AppConfig;
 use tterm_core::config::connection_file::ConnectionSettingsEdit;
@@ -400,6 +400,23 @@ fn the_header_toggle_shows_the_monitor_and_remembers_the_choice(cx: &mut TestApp
         "the tab's saved connection remembers the choice"
     );
     assert!(harness.shown(BAR_ID), "the bar is drawn under the pane");
+    let bar = harness.visual.debug_bounds(BAR_ID).expect("monitor bounds");
+    harness.visual.update(|window, _| {
+        let scale = window.scale_factor();
+        let bottom_left = bar.inset(px(0.5)).bottom_left().scale(scale);
+        let quads = window.painted_quads();
+        let fill = quads
+            .iter()
+            .find(|quad| {
+                quad.bounds == bar.scale(scale)
+                    && quad.content_mask.bounds.contains(&bottom_left)
+                    && !quad.background.is_transparent()
+            })
+            .expect("the monitor paints the card's bottom edge");
+        assert_eq!(fill.corner_radii.top_left.as_f32(), 0.);
+        assert_eq!(fill.corner_radii.bottom_left.as_f32(), 8. * scale);
+        assert_eq!(fill.corner_radii.bottom_right.as_f32(), 8. * scale);
+    });
     assert!(
         harness.backend.requests() > 0,
         "showing the monitor of a connected tab starts polling"

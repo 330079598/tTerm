@@ -71,6 +71,7 @@ use super::command::{CommandSpec, TabLaunch};
 use super::conpty::log_conpty_source;
 use super::intents::DEFAULT_TITLE;
 use super::keymap::{KeymapRouter, encoder_config, route_keymap};
+use crate::app_window::chrome::shell::island_corner_radius;
 use crate::app_window::state;
 use crate::app_window::state::WindowGeometry;
 use crate::app_window::theme::{self, ResolvedTheme};
@@ -721,11 +722,18 @@ impl Render for Prototype {
             let composer = (!page_open)
                 .then(|| self.command_composer_dock(cx))
                 .flatten();
+            let radius = island_corner_radius(surface.island_gap);
+            let clip = (surface.islands
+                && surface.round_content
+                && radius > 0.0
+                && !self.remote_editor_in_front())
+            .then(|| TerminalView::background_clip(self.tabs.active().view.clone(), px(radius)));
             div()
                 .size_full()
                 .flex()
                 .flex_col()
                 .min_h(px(0.0))
+                .children(clip)
                 .children(self.agent_resume_notice(cx))
                 .child(
                     div()

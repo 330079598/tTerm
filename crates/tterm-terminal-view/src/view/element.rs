@@ -74,8 +74,10 @@ impl Element for TerminalElement {
         window: &mut Window,
         cx: &mut App,
     ) {
-        prepaint.paint(bounds, window);
-        let focus = self.view.read(cx).focus_handle();
+        let view = self.view.read(cx);
+        // A view can move from a rounded card to a square one on the next frame.
+        prepaint.paint(bounds, view.background_clip.take(), window);
+        let focus = view.focus_handle();
         window.handle_input(
             &focus,
             TerminalInputHandler(ElementInputHandler::new(bounds, self.view.clone())),

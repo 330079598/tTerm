@@ -44,6 +44,8 @@ mod style;
 mod wheel;
 
 #[cfg(test)]
+mod background_tests;
+#[cfg(test)]
 mod context_menu_tests;
 #[cfg(test)]
 mod highlight_tests;
@@ -72,6 +74,7 @@ mod terminal_font_tests;
 #[cfg(test)]
 mod tests;
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -292,6 +295,8 @@ pub struct TerminalView {
     link_open_hint: Option<SharedString>,
     primary: Option<PrimarySelection>,
     padding: layout::TerminalPadding,
+    /// The surrounding card records its bounds before the terminal paints.
+    background_clip: Cell<background::BackgroundClip>,
     /// Space reserved at the top for a transparent pinned header.
     ///
     /// The terminal surface and scrollbar still reach the top edge; only the
@@ -370,6 +375,7 @@ impl TerminalView {
             link_open_hint: config.link_open_hint,
             primary,
             padding: config.padding,
+            background_clip: Cell::default(),
             top_inset: 0.0,
             composition: composition::Composition::default(),
             ime_confirm: false,

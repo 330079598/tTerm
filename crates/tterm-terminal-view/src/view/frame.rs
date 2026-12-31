@@ -7,7 +7,7 @@ use tterm_terminal::grid::GridSize;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
-use super::background::{is_translucent, padding_bounds};
+use super::background::{BackgroundClip, is_translucent, padding_bounds};
 use super::font::CellGeometry;
 use super::highlight::VisibleHighlights;
 use super::link::VisibleLink;
@@ -100,10 +100,10 @@ pub enum PreparedFrame {
 
 impl PreparedFrame {
     /// Paints the frame into `bounds`.
-    pub fn paint(&self, bounds: Bounds<Pixels>, window: &mut Window) {
+    pub(super) fn paint(&self, bounds: Bounds<Pixels>, clip: BackgroundClip, window: &mut Window) {
         match self {
             Self::Empty { background } => {
-                window.paint_quad(gpui_kit::fill(bounds, hsla(*background)));
+                clip.paint(window, bounds, hsla(*background));
             }
             Self::Full {
                 data,
@@ -134,11 +134,11 @@ impl PreparedFrame {
                     // Each row paints its own background once, so the padding
                     // must only cover the area outside the grid rows.
                     for padding in padding_bounds(bounds, rows_bounds) {
-                        window.paint_quad(gpui_kit::fill(padding, hsla(data.palette.background)));
+                        clip.paint(window, padding, hsla(data.palette.background));
                     }
                 } else {
                     // The padding shows the terminal background, not empty window color.
-                    window.paint_quad(gpui_kit::fill(bounds, hsla(data.palette.background)));
+                    clip.paint(window, bounds, hsla(data.palette.background));
                 }
                 let row_mask = ContentMask {
                     bounds: if smooth.is_some() {
@@ -150,6 +150,7 @@ impl PreparedFrame {
                 window.with_content_mask(Some(row_mask), |window| {
                     let mut context = PaintContext {
                         window,
+                        background_clip: clip,
                         origin: *origin,
                         metrics: data.metrics,
                         palette: &data.palette,
@@ -209,7 +210,7 @@ impl PreparedFrame {
                 if let Some(scrollbar) = scrollbar
                     && scrollbar_bounds.size.width >= gpui_kit::px(SCROLLBAR_WIDTH)
                 {
-                    paint_scrollbar(scrollbar, *scrollbar_bounds, overview, window);
+                    paint_scrollbar(scrollbar, *scrollbar_bounds, overview, clip, window);
                 }
             }
         }
@@ -221,6 +222,7 @@ fn paint_scrollbar(
     scrollbar: &ScrollbarGeometry,
     scrollbar_bounds: Bounds<Pixels>,
     overview: &OverviewLayout,
+    clip: BackgroundClip,
     window: &mut Window,
 ) {
     let mask = ContentMask {
@@ -234,7 +236,7 @@ fn paint_scrollbar(
             ),
             size: gpui_kit::size(gpui_kit::px(SCROLLBAR_WIDTH), gpui_kit::px(scrollbar.track)),
         };
-        window.paint_quad(gpui_kit::fill(track, hsla(SCROLLBAR_TRACK)));
+        clip.paint(window, track, hsla(SCROLLBAR_TRACK));
         for mark in &overview.rects {
             if mark.height <= 0.0 {
                 continue;
@@ -246,13 +248,13 @@ fn paint_scrollbar(
                 ),
                 size: gpui_kit::size(gpui_kit::px(mark.width), gpui_kit::px(mark.height)),
             };
-            window.paint_quad(gpui_kit::fill(mark_bounds, hsla(mark.color)));
+            clip.paint(window, mark_bounds, hsla(mark.color));
         }
         let thumb = Bounds {
             origin: gpui_kit::point(track.origin.x, track.origin.y + gpui_kit::px(scrollbar.top)),
             size: gpui_kit::size(gpui_kit::px(SCROLLBAR_WIDTH), gpui_kit::px(scrollbar.thumb)),
         };
-        window.paint_quad(gpui_kit::fill(thumb, hsla(SCROLLBAR_THUMB)));
+        clip.paint(window, thumb, hsla(SCROLLBAR_THUMB));
     });
 }
 

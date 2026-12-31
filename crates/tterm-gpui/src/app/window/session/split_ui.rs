@@ -12,13 +12,14 @@ use tterm_core::workspace::{
     pane_layout::{PaneMinimum, minimum_extent},
     tab_groups::{PaneNode, SplitOrientation, get_pane_ids},
 };
+use tterm_terminal_view::view::TerminalView;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::chrome::live_theme::terminal_background_hsla;
 
 use super::super::{
-    Prototype, notifications,
+    Prototype, WindowTab, notifications,
     tabs::drag::{PaneDrag, TabDrag},
 };
 use super::split_state::Edge;
@@ -27,6 +28,8 @@ mod grip;
 mod sash;
 pub(in crate::app::window) mod sftp_clip;
 
+#[cfg(test)]
+mod dim_tests;
 #[cfg(test)]
 mod tests;
 
@@ -177,6 +180,17 @@ struct PaneLook {
     dim_percent: u8,
     /// The saved islands gap, which sizes split gaps and corner radii.
     island_gap: f32,
+}
+
+impl PaneLook {
+    /// The frame, veil and terminal all meet the same card edge.
+    fn corner_radius(self) -> Pixels {
+        if self.islands {
+            px(shell::island_corner_radius(self.island_gap))
+        } else {
+            px(0.)
+        }
+    }
 }
 
 /// The details one split node and its leaves share, including the path the
@@ -354,6 +368,7 @@ impl Prototype {
                     .debug_selector(|| format!("workspace-pane-dim-{tab_id}"))
                     .absolute()
                     .inset_0()
+                    .rounded(frame.look.corner_radius())
                     .bg(hsla(self.ui.theme.colors.background, dim)),
             );
         }
@@ -373,25 +388,22 @@ impl Prototype {
     /// With the cell background switch on, the view inside paints its own
     /// background at the saved opacity, so the tile adds no second layer over
     /// the blur.
-    fn split_pane_frame(
-        &self,
-        mut pane: Div,
-        saved: &tterm_core::workspace::tab::Tab,
-        look: PaneLook,
-        cx: &App,
-    ) -> Div {
+    fn split_pane_frame(&self, mut pane: Div, tab: &WindowTab, look: PaneLook, cx: &App) -> Div {
         if !(look.split && (look.islands || look.window_blur)) {
             return pane;
         }
         if !(look.window_blur && look.window_blur_cells) {
-            let palette = self.tab_palette(saved, cx);
+            let palette = self.tab_palette(&tab.saved, cx);
             pane = pane.bg(terminal_background_hsla(
                 palette.background,
                 look.background_alpha,
             ));
         }
-        if look.islands {
-            pane = pane.rounded(px(shell::island_corner_radius(look.island_gap)));
+        let radius = look.corner_radius();
+        if radius > px(0.) {
+            pane = pane
+                .rounded(radius)
+                .child(TerminalView::background_clip(tab.view.clone(), radius));
         }
         pane
     }
@@ -406,6 +418,16 @@ impl Prototype {
         let Some(tab) = self.tabs.get(tab_id) else {
             return div().size_full().into_any_element();
         };
+        if let Some(monitor) = &tab.server_monitor {
+            // The monitor owns the lower corners unless the single card
+            // continues below it into the command composer.
+            let radius = if frame.look.split || !self.ui.command_tools.composer.read(cx).is_open() {
+                frame.look.corner_radius()
+            } else {
+                px(0.)
+            };
+            monitor.update(cx, |monitor, cx| monitor.set_bottom_radius(radius, cx));
+        }
         let source = frame.source;
         let pane_source = frame.pane_source;
         let owner = cx.entity_id();
@@ -474,7 +496,7 @@ impl Prototype {
             .min_w_0()
             .min_h_0()
             .overflow_hidden();
-        pane = self.split_pane_frame(pane, &tab.saved, frame.look, cx);
+        pane = self.split_pane_frame(pane, tab, frame.look, cx);
         pane = pane
             .children(tab.serial_bar.clone())
             .children(self.broadcast_source_controls(tab_id, cx))
@@ -606,18 +628,13 @@ fn pane_stage(
 /// another app is in front so the user still sees where typing will go.
 fn active_pane_frame(tab_id: usize, look: PaneLook, primary: Hsl, window_active: bool) -> Div {
     let alpha = if window_active { 0.75 } else { 0.35 };
-    let marker = div()
+    div()
         .debug_selector(|| format!("workspace-pane-frame-{tab_id}"))
         .absolute()
         .inset_0()
+        .rounded(look.corner_radius())
         .border(px(1.0))
-        .border_color(hsla(primary, alpha));
-    if look.islands {
-        // `islands.css` gives the frame the corners of the card it marks.
-        marker.rounded(px(shell::island_corner_radius(look.island_gap)))
-    } else {
-        marker
-    }
+        .border_color(hsla(primary, alpha))
 }
 
 fn resolve_sizes(sizes: &[f64], count: usize) -> Vec<f64> {
@@ -639,161 +656,4 @@ fn resolve_sizes(sizes: &[f64], count: usize) -> Vec<f64> {
         resolved.fill(fallback);
     }
     resolved
-}
-
-#[cfg(test)]
-mod dim_tests {
-    use gpui_kit::test::TestWindowExt as _;
-    use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-    use tterm_core::config::AppConfig;
-    use tterm_core::config::panes::PaneConfig;
-
-    use super::super::super::Prototype;
-    use super::super::split_session_tests::make_workspace_with;
-    use super::super::split_state::Edge;
-    use crate::app::command::CommandSpec;
-    use crate::app::runtime::{GpuiRuntime, test_runtime};
-
-    fn shell() -> CommandSpec {
-        #[cfg(windows)]
-        let (program, args) = ("cmd.exe", vec!["/d".into(), "/q".into()]);
-        #[cfg(not(windows))]
-        let (program, args) = ("/bin/sh", vec!["-i".into()]);
-        CommandSpec::Program {
-            program: program.into(),
-            args,
-        }
-    }
-
-    fn open(
-        cx: &mut TestAppContext,
-        dim_percent: u8,
-    ) -> (GpuiRuntime, Entity<Prototype>, &mut VisualTestContext) {
-        let mut runtime = test_runtime();
-        let events = std::mem::replace(
-            &mut runtime.events,
-            tokio::sync::mpsc::unbounded_channel().1,
-        );
-        cx.executor().allow_parking();
-        cx.update(|cx| {
-            gpui_kit::init(cx);
-            tterm_terminal_view::view::bind_keys(cx);
-        });
-        let config = AppConfig {
-            panes: PaneConfig {
-                dim_inactive_percent: dim_percent,
-                ..PaneConfig::default()
-            },
-            ..AppConfig::default()
-        };
-        let (root, visual) =
-            cx.add_window_view(|_, cx| make_workspace_with(&runtime, events, shell(), config, cx));
-        (runtime, root, visual)
-    }
-
-    /// Opens a second tab and tiles it beside the first, which leaves the
-    /// second tab with the keyboard.
-    fn split_two(visual: &mut VisualTestContext, root: &Entity<Prototype>) {
-        visual.update(|window, cx| {
-            root.update(cx, |workspace, cx| {
-                workspace.tabs.push(|id| {
-                    workspace
-                        .factory
-                        .open(id, shell(), &workspace.ui.locale, cx)
-                });
-                workspace.select_tab(1, window, cx);
-                workspace.split_tab(2, 1, Edge::Right, window, cx);
-            });
-            window.render_frame(cx);
-        });
-    }
-
-    fn dim_present(visual: &mut VisualTestContext, tab_id: usize) -> bool {
-        let selector: &'static str =
-            Box::leak(format!("workspace-pane-dim-{tab_id}").into_boxed_str());
-        visual.debug_bounds(selector).is_some()
-    }
-
-    fn frame_present(visual: &mut VisualTestContext, tab_id: usize) -> bool {
-        let selector: &'static str =
-            Box::leak(format!("workspace-pane-frame-{tab_id}").into_boxed_str());
-        visual.debug_bounds(selector).is_some()
-    }
-
-    #[gpui_kit::test]
-    fn a_single_tab_is_no_split_workspace_and_paints_no_frame(cx: &mut TestAppContext) {
-        let (_runtime, root, visual) = open(cx, 0);
-        visual.update(|window, cx| window.render_frame(cx));
-        assert!(
-            !visual.update(|_, cx| root.read(cx).is_split_workspace()),
-            "the single-leaf card of an unsplit tab is not a tiled workspace"
-        );
-        assert!(
-            !frame_present(visual, 1),
-            "a single pane paints no active pane frame"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn only_the_active_tile_of_a_split_workspace_carries_the_frame(cx: &mut TestAppContext) {
-        let (_runtime, root, visual) = open(cx, 0);
-        split_two(visual, &root);
-        assert!(
-            visual.update(|_, cx| root.read(cx).is_split_workspace()),
-            "two tiled panes make a split workspace"
-        );
-        assert!(
-            frame_present(visual, 2),
-            "the pane with the keyboard carries the frame"
-        );
-        assert!(
-            !frame_present(visual, 1),
-            "the pane without the keyboard carries no frame"
-        );
-
-        visual.update(|window, cx| {
-            root.update(cx, |workspace, cx| {
-                assert!(workspace.splits.toggle_zoom(2));
-                cx.notify();
-            });
-            window.render_frame(cx);
-        });
-        assert!(
-            !visual.update(|_, cx| root.read(cx).is_split_workspace()),
-            "a zoomed workspace shows one pane rather than tiles"
-        );
-        assert!(!frame_present(visual, 2), "a zoomed pane carries no frame");
-    }
-
-    #[gpui_kit::test]
-    fn only_the_pane_without_the_keyboard_dims(cx: &mut TestAppContext) {
-        let (_runtime, root, visual) = open(cx, 30);
-        split_two(visual, &root);
-        assert!(
-            dim_present(visual, 1),
-            "the pane without the keyboard is dimmed"
-        );
-        assert!(!dim_present(visual, 2), "the focused pane stays clear");
-
-        visual.update(|window, cx| {
-            root.update(cx, |workspace, cx| workspace.focus_pane(1, window, cx));
-            window.render_frame(cx);
-        });
-        assert!(
-            !dim_present(visual, 1),
-            "focusing the pane takes its veil away"
-        );
-        assert!(
-            dim_present(visual, 2),
-            "the pane that lost the keyboard dims"
-        );
-    }
-
-    #[gpui_kit::test]
-    fn a_zero_percent_setting_dims_no_pane(cx: &mut TestAppContext) {
-        let (_runtime, root, visual) = open(cx, 0);
-        split_two(visual, &root);
-        assert!(!dim_present(visual, 1));
-        assert!(!dim_present(visual, 2));
-    }
 }

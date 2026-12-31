@@ -9,7 +9,7 @@ use tterm_terminal::snapshot::CursorShape;
 
 use crate::glyphs::{GlyphFill, GlyphShape};
 
-use super::background;
+use super::background::BackgroundClip;
 use super::font::CellGeometry;
 use super::highlight::{VisibleHighlightSpan, VisibleHighlights, highlight_ink};
 use super::link::{VisibleLink, VisibleLinkSpan};
@@ -47,6 +47,8 @@ impl CursorPaint {
 pub struct PaintContext<'a> {
     /// The window being drawn into.
     pub window: &'a mut Window,
+    /// The card shared by the padding and row backgrounds.
+    pub(super) background_clip: BackgroundClip,
     /// The top-left corner of the grid.
     pub origin: Point<Pixels>,
     /// The current cell measurements.
@@ -94,18 +96,6 @@ fn row_uses_plain_path(
 }
 
 impl PaintContext<'_> {
-    /// Paints a row's program backgrounds and, in translucent mode, its
-    /// default-background gaps so every pixel carries the palette alpha once.
-    fn paint_row_backgrounds(&mut self, origin: Point<Pixels>, row: &RowLayout) {
-        background::paint_row_backgrounds(
-            self.window,
-            origin,
-            &self.metrics,
-            row,
-            self.palette.background,
-        );
-    }
-
     /// Whether this row has no overlays that need the per-cell path.
     fn can_paint_plain_row(&self, row_index: usize) -> bool {
         let block_cursor_row = self
@@ -155,7 +145,8 @@ impl PaintContext<'_> {
             let Some(background) = span.background else {
                 continue;
             };
-            self.window.paint_quad(fill(
+            self.background_clip.paint(
+                self.window,
                 Bounds {
                     origin: point(
                         origin.x + px(span.start as f32 * self.metrics.cell_width),
@@ -167,13 +158,14 @@ impl PaintContext<'_> {
                     ),
                 },
                 hsla(background),
-            ));
+            );
         }
 
         for (start, len) in
             selection_spans(row_index, row.width, self.selection, self.display_offset)
         {
-            self.window.paint_quad(fill(
+            self.background_clip.paint(
+                self.window,
                 Bounds {
                     origin: point(
                         origin.x + px(start as f32 * self.metrics.cell_width),
@@ -185,7 +177,7 @@ impl PaintContext<'_> {
                     ),
                 },
                 hsla(self.palette.selection_background),
-            ));
+            );
         }
 
         let matches = self.search.map_or(&[][..], |search| search.row(row_index));
@@ -363,7 +355,7 @@ impl PaintContext<'_> {
                 px(self.metrics.cell_height),
             ),
         };
-        self.window.paint_quad(fill(bounds, hsla(color)));
+        self.background_clip.paint(self.window, bounds, hsla(color));
         self.window
             .paint_quad(outline(bounds, hsla(border), BorderStyle::default()));
     }
