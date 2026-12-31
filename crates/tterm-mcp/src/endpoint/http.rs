@@ -37,7 +37,7 @@ use crate::backend::{ConnectionInfo, McpBackend, next_connection_id};
 use crate::endpoint::activity::McpActivity;
 use crate::endpoint::registry::{ClientRegistry, ConnectedClient};
 use crate::protocol::jsonrpc::{RpcError, RpcMessage};
-use crate::server::connection::SharedConnection;
+use crate::server::connection::{CallBudget, SharedConnection};
 use crate::server::dispatch;
 
 /// How long a legacy HTTP session may stay idle before it is expired.
@@ -169,6 +169,8 @@ impl HttpEndpointServer {
             .build()
             .map_err(|error| format!("Failed to start the remote MCP HTTP runtime: {error}"))?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let mut registry = ClientRegistry::new();
+        registry.remote_budget = Some(CallBudget::new(&limits));
         let state = Arc::new(ServerState {
             job_owner: next_connection_id(),
             shutdown: shutdown_rx,
@@ -179,7 +181,7 @@ impl HttpEndpointServer {
             allowed_cidrs,
             backend,
             activity,
-            registry: Arc::new(ClientRegistry::new()),
+            registry: Arc::new(registry),
             sessions: Mutex::new(HashMap::new()),
         });
         let worker_state = Arc::clone(&state);
@@ -222,6 +224,11 @@ impl HttpEndpointServer {
                 format!("{}://[{ip}]:{}/mcp", self.scheme, self.listen_addr.port())
             }
         }
+    }
+
+    /// Wake active tool-list subscriptions without queueing duplicate events.
+    pub fn notify_tools_changed(&self) {
+        self.state.registry.tool_changes.send_replace(());
     }
 
     /// A snapshot of the remote clients currently registered.

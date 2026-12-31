@@ -13,6 +13,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::backend::ConnectionInfo;
 use crate::protocol::{jsonrpc, messages};
+use crate::server::connection::CallBudget;
 
 /// A snapshot of one connected MCP client.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +47,8 @@ struct ClientEntry {
 
 /// The endpoint's live client records and their per-connection close signals.
 pub(crate) struct ClientRegistry {
+    pub(crate) tool_changes: watch::Sender<()>,
+    pub(crate) remote_budget: Option<std::sync::Arc<CallBudget>>,
     inner: Mutex<HashMap<String, ClientEntry>>,
 }
 
@@ -53,6 +56,8 @@ impl ClientRegistry {
     /// Creates an empty registry.
     pub(crate) fn new() -> Self {
         Self {
+            tool_changes: watch::channel(()).0,
+            remote_budget: None,
             inner: Mutex::new(HashMap::new()),
         }
     }
@@ -90,8 +95,9 @@ impl ClientRegistry {
         );
     }
 
-    /// Broadcasts `notifications/tools/list_changed` to every connected client.
+    /// Wake modern listeners and notify legacy local clients directly.
     pub(crate) fn broadcast_tools_changed(&self) {
+        self.tool_changes.send_replace(());
         let message = jsonrpc::notification_message("notifications/tools/list_changed", json!({}));
         self.broadcast(message);
     }

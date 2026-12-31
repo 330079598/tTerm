@@ -193,6 +193,8 @@ fn dispatch(
                 return reply_error(&request, &error);
             }
             let mut result = messages::discover_result();
+            result["capabilities"]["tools"]["listChanged"] = json!(false);
+            result["capabilities"]["resources"]["subscribe"] = json!(false);
             result["instructions"] = Value::String(message.to_string());
             OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
         }

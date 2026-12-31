@@ -416,9 +416,13 @@ impl McpEndpointHost {
         }
     }
 
-    /// Pushes `notifications/tools/list_changed` to every connected local MCP client.
+    /// Publish settings changes to both local and remote subscribers.
     pub(crate) fn notify_tools_changed(&self) {
-        if let Some(server) = lock(&self.state).server.as_ref() {
+        let state = lock(&self.state);
+        if let Some(server) = &state.server {
+            server.notify_tools_changed();
+        }
+        if let Some(server) = &state.remote_server {
             server.notify_tools_changed();
         }
     }

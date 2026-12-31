@@ -101,7 +101,7 @@ async fn modern_discover_list_and_call_include_result_type() {
     );
     assert_eq!(
         discover["result"]["capabilities"]["tools"]["listChanged"],
-        false
+        true
     );
     assert_eq!(discover["result"]["ttlMs"], 0);
     assert_eq!(discover["result"]["cacheScope"], "private");
@@ -759,8 +759,8 @@ async fn legacy_initialize_and_modern_discover_declare_resources_and_prompts() {
     .await;
     let discover = conn.recv().await;
     let modern = &discover["result"]["capabilities"];
-    assert_eq!(modern["tools"]["listChanged"], false);
-    assert_eq!(modern["resources"]["subscribe"], false);
+    assert_eq!(modern["tools"]["listChanged"], true);
+    assert_eq!(modern["resources"]["subscribe"], true);
     assert_eq!(modern["resources"]["listChanged"], false);
     assert_eq!(modern["prompts"]["listChanged"], false);
     assert!(modern["logging"].is_object());
@@ -1032,4 +1032,29 @@ async fn resources_subscribe_checks_approval_and_notifies_until_unsubscribed() {
     assert_eq!(unsupported["id"], 5);
     assert_eq!(unsupported["error"]["code"], -32602);
     conn.finish().await.expect("server finishes cleanly");
+}
+
+#[tokio::test]
+async fn broken_writer_stops_a_subscription_even_with_input_open() {
+    use tokio::io::{AsyncWriteExt, BufReader};
+    let (mut input, reader) = tokio::io::duplex(1024);
+    let (writer, output) = tokio::io::duplex(1024);
+    drop(output);
+    let request = json!({"jsonrpc":"2.0","id":"watch","method":"subscriptions/listen",
+        "params":{"_meta":modern_meta(),"notifications":{"toolsListChanged":true}}});
+    input
+        .write_all(format!("{request}\n").as_bytes())
+        .await
+        .unwrap();
+    let served = super::serve_connection(
+        BufReader::new(reader),
+        writer,
+        Arc::new(basic_fake()),
+        McpLimits::default(),
+    );
+    let error = tokio::time::timeout(Duration::from_secs(2), served)
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert!(error.contains("Failed to write MCP output"), "{error}");
 }

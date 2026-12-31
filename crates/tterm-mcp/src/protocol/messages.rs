@@ -244,8 +244,8 @@ pub fn discover_result() -> Value {
         "resultType": "complete",
         "supportedVersions": SUPPORTED_VERSIONS,
         "capabilities": {
-            "tools": { "listChanged": false },
-            "resources": { "subscribe": false, "listChanged": false },
+            "tools": { "listChanged": true },
+            "resources": { "subscribe": true, "listChanged": false },
             "prompts": { "listChanged": false },
             "logging": {},
         },

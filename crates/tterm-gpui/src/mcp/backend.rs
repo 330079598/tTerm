@@ -515,6 +515,36 @@ impl McpBackend for GpuiMcpBackend {
         self.read_session_call(request, connection).await
     }
 
+    async fn screen_probes(
+        &self,
+        sessions: &[&str],
+        connection: &ConnectionInfo,
+    ) -> Result<Vec<tterm_mcp::backend::ScreenProbe>, String> {
+        let catalog = self.load_catalog().await?;
+        if !catalog.settings.enabled || !catalog.settings.capabilities.sessions {
+            return Err("MCP session access is disabled.".into());
+        }
+        let visible = super::sessions::filter_visible_sessions(
+            self.pump.snapshot().await?,
+            &catalog,
+            connection,
+        );
+        sessions
+            .iter()
+            .map(|session| {
+                let tab = super::sessions::resolve_session(&visible, connection, session)?;
+                let model = Arc::downgrade(&tab.model);
+                Ok(tterm_mcp::backend::ScreenProbe {
+                    generation: tab.session_nonce,
+                    host_id: tab.host_id.clone(),
+                    version: Box::new(move || {
+                        model.upgrade().map(|terminal| terminal.content_version())
+                    }),
+                })
+            })
+            .collect()
+    }
+
     async fn search_session_logs(
         &self,
         request: SearchSessionLogsRequest,

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use tokio::task::JoinSet;
 
 use crate::backend::CancelToken;
-use crate::endpoint::activity::ActiveCallGuard;
+use crate::endpoint::activity::{ActiveCallGuard, CallId};
 use crate::protocol::jsonrpc::{
     self, RequestId, RpcError, RpcMessage, RpcNotification, RpcRequest,
 };
@@ -191,7 +191,7 @@ fn dispatch_for_era(
                 run_tools_list(shared, request, era).await;
             });
         }
-        "tools/call" => start_tools_call(shared, request, tasks, era),
+        "tools/call" | "resources/read" => start_call(shared, request, tasks, era),
         "resources/list" => {
             let result = messages::resources_list_result(era, resources::static_resources());
             shared.send(jsonrpc::success_response(&request.id, result));
@@ -201,9 +201,8 @@ fn dispatch_for_era(
                 messages::resource_templates_list_result(era, resources::resource_templates());
             shared.send(jsonrpc::success_response(&request.id, result));
         }
-        "resources/read" => start_resources_read(shared, request, tasks, era),
         "resources/subscribe" if era == Era::Legacy && !shared.connection_info().is_remote => {
-            start_resources_subscribe(shared, request, tasks, era)
+            start_call(shared, request, tasks, era)
         }
         "resources/unsubscribe" if era == Era::Legacy && !shared.connection_info().is_remote => {
             handle_resources_unsubscribe(shared, request, era)
@@ -219,13 +218,7 @@ fn dispatch_for_era(
             }
             Err(error) => send_error(shared, Some(&request.id), &error),
         },
-        "subscriptions/listen" => {
-            let error = RpcError::new(
-                -32601,
-                "subscriptions/listen is not implemented by this server.",
-            );
-            send_error(shared, Some(&request.id), &error);
-        }
+        "subscriptions/listen" if era == Era::Modern => start_call(shared, request, tasks, era),
         "initialize" if era == Era::Legacy => {
             let error =
                 RpcError::invalid_request("This connection already negotiated a protocol version.");
@@ -338,294 +331,124 @@ fn validate_cursor(params: Option<&Value>) -> Result<(), RpcError> {
     }
 }
 
-fn start_tools_call(
+/// All expensive operations share the same admission, activity and cancellation path.
+fn start_call(
     shared: &Arc<SharedConnection>,
     request: RpcRequest,
     tasks: &mut JoinSet<()>,
     era: Era,
 ) {
     if !shared.try_allow_call() {
-        let result = ToolCallResult::error("Too many calls; try again shortly.");
-        let value = messages::add_result_type(era, result.to_value());
-        shared.send(jsonrpc::success_response(&request.id, value));
+        let message = "Too many calls; try again shortly.";
+        if request.method == "tools/call" {
+            let value = messages::add_result_type(era, ToolCallResult::error(message).to_value());
+            shared.send(jsonrpc::success_response(&request.id, value));
+        } else {
+            send_error(shared, Some(&request.id), &RpcError::new(-32000, message));
+        }
         return;
     }
+    let Some(cancel) = shared.register_call(request.id.clone()) else {
+        return;
+    };
     shared.record_call();
-    let cancel = shared.register_call(request.id.clone());
     let shared = Arc::clone(shared);
     tasks.spawn(async move {
-        run_tools_call(shared, request, era, cancel).await;
+        let mut request = request;
+        let outcome = run_call(&shared, &mut request, era, &cancel).await;
+        let complete = shared.complete_call(&request.id, &cancel);
+        let closing_stream = request.method == "subscriptions/listen"
+            && shared.is_closed()
+            && outcome.as_ref().is_ok_and(|v| v.get("_meta").is_some());
+        if complete || closing_stream {
+            match outcome {
+                Ok(result) => shared.send(jsonrpc::success_response(
+                    &request.id,
+                    messages::add_result_type(era, result),
+                )),
+                Err(error) => send_error(&shared, Some(&request.id), &error),
+            }
+        }
     });
 }
 
-async fn run_tools_call(
-    shared: Arc<SharedConnection>,
-    request: RpcRequest,
-    era: Era,
-    cancel: CancelToken,
-) {
-    let semaphore = Arc::clone(&shared.call_permits);
-    let permit = tokio::select! {
-        acquired = semaphore.acquire_owned() => acquired.ok(),
-        _ = cancel.cancelled() => None,
-    };
-    let Some(_permit) = permit else {
-        shared.complete_call(&request.id, &cancel);
-        return;
-    };
-    if cancel.is_cancelled() {
-        shared.complete_call(&request.id, &cancel);
-        return;
-    }
-    let (name, arguments) = match parse_tool_call(&request) {
-        Ok(parts) => parts,
-        Err(error) => {
-            finish_with_error(&shared, &request.id, &cancel, &error);
-            return;
-        }
-    };
-    let connection = shared.connection_info();
-    let progress = shared.progress_reporter(messages::progress_token(request.params.as_ref()));
-    let (call_activity, call_id) = match shared.activity.as_ref() {
-        Some(activity) => {
-            let (guard, call_id) = ActiveCallGuard::new(
-                Arc::clone(activity),
-                &connection.connection_id,
-                connection.client_name.clone(),
-                &name,
-                cancel.clone(),
-            );
-            (Some(guard), Some(call_id))
-        }
-        None => (None, None),
-    };
-    let result = tools::dispatch_tool(
-        shared.backend.as_ref(),
-        &connection,
-        &name,
-        arguments,
-        cancel.clone(),
-        progress,
-        call_id,
-    )
-    .await;
-    drop(call_activity);
-    refresh_tool_list(&shared).await;
-    let outcome = match result {
-        Ok(tool_result) => Ok(messages::add_result_type(era, tool_result.to_value())),
-        Err(ToolCallError::InvalidParams(message)) => Err(RpcError::invalid_params(message)),
-        Err(ToolCallError::ToolError(message)) => Ok(messages::add_result_type(
-            era,
-            ToolCallResult::error(message).to_value(),
-        )),
-    };
-    if !shared.complete_call(&request.id, &cancel) {
-        return;
-    }
-    match outcome {
-        Ok(result) => shared.send(jsonrpc::success_response(&request.id, result)),
-        Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
-    }
+pub(super) struct CallSlot<'a> {
+    _permit: tokio::sync::SemaphorePermit<'a>,
+    _activity: Option<(ActiveCallGuard, CallId)>,
 }
 
-fn start_resources_read(
+async fn run_call(
     shared: &Arc<SharedConnection>,
-    request: RpcRequest,
-    tasks: &mut JoinSet<()>,
+    request: &mut RpcRequest,
     era: Era,
-) {
-    if !shared.try_allow_call() {
-        send_error(
-            shared,
-            Some(&request.id),
-            &RpcError::new(-32000, "Too many calls; try again shortly."),
-        );
-        return;
-    }
-    shared.record_call();
-    let cancel = shared.register_call(request.id.clone());
-    let shared = Arc::clone(shared);
-    tasks.spawn(async move {
-        run_resources_read(shared, request, era, cancel).await;
-    });
-}
-
-async fn run_resources_read(
-    shared: Arc<SharedConnection>,
-    request: RpcRequest,
-    era: Era,
-    cancel: CancelToken,
-) {
-    let semaphore = Arc::clone(&shared.call_permits);
+    cancel: &CancelToken,
+) -> Result<Value, RpcError> {
     let permit = tokio::select! {
-        acquired = semaphore.acquire_owned() => acquired.ok(),
-        _ = cancel.cancelled() => None,
+        biased;
+        _ = cancel.cancelled() => return Ok(json!({})),
+        permit = shared.budget.calls.acquire() => permit.map_err(|_| RpcError::internal("Server stopped."))?,
     };
-    let Some(_permit) = permit else {
-        shared.complete_call(&request.id, &cancel);
-        return;
-    };
-    if cancel.is_cancelled() {
-        shared.complete_call(&request.id, &cancel);
-        return;
-    }
     let connection = shared.connection_info();
-    let call_label = request.id.to_string();
-    let (call_activity, _call_id) = match shared.activity.as_ref() {
-        Some(activity) => {
-            let (guard, call_id) = ActiveCallGuard::new(
-                Arc::clone(activity),
-                &connection.connection_id,
-                connection.client_name.clone(),
-                "resources/read",
-                cancel.clone(),
-            );
-            (Some(guard), Some(call_id))
-        }
-        None => (None, None),
-    };
-    let result = resources::read_resource(
-        &shared.backend,
-        request.params.as_ref(),
-        &connection,
-        cancel.clone(),
-        &call_label,
-    )
-    .await;
-    drop(call_activity);
-    if !shared.complete_call(&request.id, &cancel) {
-        return;
-    }
-    match result {
-        Ok(result) => {
-            let result = messages::add_result_type(era, result);
-            shared.send(jsonrpc::success_response(&request.id, result));
-        }
-        Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
-    }
-}
-
-fn start_resources_subscribe(
-    shared: &Arc<SharedConnection>,
-    request: RpcRequest,
-    tasks: &mut JoinSet<()>,
-    era: Era,
-) {
-    if !shared.try_allow_call() {
-        send_error(
-            shared,
-            Some(&request.id),
-            &RpcError::new(-32000, "Too many calls; try again shortly."),
-        );
-        return;
-    }
-    shared.record_call();
-    let cancel = shared.register_call(request.id.clone());
-    let shared = Arc::clone(shared);
-    tasks.spawn(async move {
-        run_resources_subscribe(shared, request, era, cancel).await;
+    let tool = (request.method == "tools/call")
+        .then(|| parse_tool_call(request))
+        .transpose()?;
+    let name = tool
+        .as_ref()
+        .map_or(request.method.as_str(), |(name, _)| name.as_str());
+    let activity = shared.activity.as_ref().map(|activity| {
+        ActiveCallGuard::new(
+            Arc::clone(activity),
+            &connection.connection_id,
+            connection.client_name.clone(),
+            name,
+            cancel.clone(),
+        )
     });
-}
-
-async fn run_resources_subscribe(
-    shared: Arc<SharedConnection>,
-    request: RpcRequest,
-    era: Era,
-    cancel: CancelToken,
-) {
-    let semaphore = Arc::clone(&shared.call_permits);
-    let permit = tokio::select! {
-        acquired = semaphore.acquire_owned() => acquired.ok(),
-        _ = cancel.cancelled() => None,
+    let call_id = activity.as_ref().map(|(_, id)| *id);
+    let slot = CallSlot {
+        _permit: permit,
+        _activity: activity,
     };
-    let Some(_permit) = permit else {
-        shared.complete_call(&request.id, &cancel);
-        return;
-    };
-    if cancel.is_cancelled() {
-        shared.complete_call(&request.id, &cancel);
-        return;
+    if let Some((name, arguments)) = tool {
+        let progress = shared.progress_reporter(messages::progress_token(request.params.as_ref()));
+        let result = tools::dispatch_tool(
+            shared.backend.as_ref(),
+            &connection,
+            &name,
+            arguments,
+            cancel.clone(),
+            progress,
+            call_id,
+        )
+        .await;
+        drop(slot);
+        refresh_tool_list(shared).await;
+        return match result {
+            Ok(result) => Ok(result.to_value()),
+            Err(ToolCallError::InvalidParams(message)) => Err(RpcError::invalid_params(message)),
+            Err(ToolCallError::ToolError(message)) => Ok(ToolCallResult::error(message).to_value()),
+        };
     }
-    let connection = shared.connection_info();
-    let call_label = request.id.to_string();
-    let (call_activity, _call_id) = match shared.activity.as_ref() {
-        Some(activity) => {
-            let (guard, call_id) = ActiveCallGuard::new(
-                Arc::clone(activity),
-                &connection.connection_id,
-                connection.client_name.clone(),
-                "resources/subscribe",
-                cancel.clone(),
-            );
-            (Some(guard), Some(call_id))
-        }
-        None => (None, None),
-    };
-    let result = match resources::parse_subscribable_session_uri(request.params.as_ref()) {
-        Ok((uri, session_id)) => resources::read_resource(
+    if request.method == "resources/read" {
+        return resources::read_resource(
             &shared.backend,
             request.params.as_ref(),
             &connection,
             cancel.clone(),
-            &call_label,
+            &request.id.to_string(),
         )
-        .await
-        .map(|value| (uri, session_id, value)),
-        Err(error) => Err(error),
-    };
-    drop(call_activity);
-    if !shared.complete_call(&request.id, &cancel) {
-        return;
+        .await;
     }
-    match result {
-        Ok((uri, session_id, value)) => {
-            let initial_text = match session_text_from_resource(&value) {
-                Ok(text) => text,
-                Err(error) => {
-                    shared.send(jsonrpc::error_response(Some(&request.id), &error));
-                    return;
-                }
-            };
-            subscriptions::start_session_subscription(
-                Arc::clone(&shared),
-                uri,
-                session_id,
-                initial_text,
-                subscriptions::SESSION_POLL_INTERVAL,
-            );
-            let result = messages::add_result_type(era, json!({}));
-            shared.send(jsonrpc::success_response(&request.id, result));
-        }
-        Err(error) => shared.send(jsonrpc::error_response(Some(&request.id), &error)),
-    }
+    subscriptions::listen(shared, request, era, cancel, slot).await
 }
 
-fn session_text_from_resource(value: &Value) -> Result<String, RpcError> {
-    value
-        .pointer("/contents/0/text")
-        .and_then(Value::as_str)
-        .map(str::to_string)
-        .ok_or_else(|| RpcError::internal("The session screen resource is missing text."))
-}
-
-fn finish_with_error(
-    shared: &SharedConnection,
-    id: &RequestId,
-    cancel: &CancelToken,
-    error: &RpcError,
-) {
-    if shared.complete_call(id, cancel) {
-        shared.send(jsonrpc::error_response(Some(id), error));
-    }
-}
-
-fn parse_tool_call(request: &RpcRequest) -> Result<(String, Option<Value>), RpcError> {
+fn parse_tool_call(request: &mut RpcRequest) -> Result<(String, Option<Value>), RpcError> {
     let params = request
         .params
-        .as_ref()
+        .as_mut()
         .ok_or_else(|| RpcError::invalid_params("tools/call requires params with a tool name."))?;
     let params = params
-        .as_object()
+        .as_object_mut()
         .ok_or_else(|| RpcError::invalid_params("tools/call params must be a JSON object."))?;
     let name = match params.get("name") {
         Some(Value::String(name)) if !name.is_empty() => name.clone(),
@@ -639,7 +462,7 @@ fn parse_tool_call(request: &RpcRequest) -> Result<(String, Option<Value>), RpcE
             return Err(RpcError::invalid_params("tools/call requires a tool name."));
         }
     };
-    Ok((name, params.get("arguments").cloned()))
+    Ok((name, params.remove("arguments")))
 }
 
 async fn run_tools_list(shared: Arc<SharedConnection>, request: RpcRequest, era: Era) {

@@ -9,8 +9,8 @@ use tterm_core::mcp::{
 };
 use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
 use tterm_mcp::backend::{
-    Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ToolCallContext,
-    ToolsContext,
+    Authorization, CancelToken, ConnectionInfo, McpBackend, ProgressReporter, ScreenProbe,
+    ToolCallContext, ToolsContext,
 };
 use tterm_mcp::tools::HostRef;
 use tterm_mcp::tools::exec::ExecToolResult;
@@ -51,7 +51,7 @@ pub struct E2eBackend {
 struct E2eState {
     hosts: Vec<HostEntry>,
     sessions: Vec<SessionSummary>,
-    screens: Mutex<HashMap<String, String>>,
+    screens: Mutex<HashMap<String, (String, u64)>>,
     snippets: Vec<SnippetRecord>,
     approval: Mutex<SessionReadApproval>,
     metrics: HostMetrics,
@@ -77,7 +77,10 @@ impl E2eBackend {
             ..SessionSummary::default()
         }];
         let mut screens = HashMap::new();
-        screens.insert("tab-1".to_string(), "initial screen output".to_string());
+        screens.insert(
+            "tab-1".to_string(),
+            ("initial screen output".to_string(), 0),
+        );
         let metrics = HostMetrics {
             uptime_secs: Some(4242),
             cpu: CpuMetrics {
@@ -120,7 +123,10 @@ impl E2eBackend {
     }
     /// Replaces the visible screen text for session subscriptions.
     pub fn set_screen(&self, session_id: &str, text: &str) {
-        lock(&self.inner.screens).insert(session_id.to_string(), text.to_string());
+        let mut screens = lock(&self.inner.screens);
+        let entry = screens.entry(session_id.to_string()).or_default();
+        entry.0 = text.to_string();
+        entry.1 += 1;
     }
     /// Sets whether local `SessionRead` confirmations are approved or denied.
     pub fn set_session_read_approval(&self, approval: SessionReadApproval) {
@@ -381,10 +387,24 @@ impl McpBackend for E2eBackend {
     async fn list_sessions(&self, _: &Conn) -> Res<Vec<SessionSummary>> {
         Ok(self.inner.sessions.clone())
     }
+    async fn screen_probes(&self, sessions: &[&str], _: &Conn) -> Res<Vec<ScreenProbe>> {
+        Ok(sessions
+            .iter()
+            .map(|session| {
+                let id = session.to_string();
+                let inner = Arc::clone(&self.inner);
+                ScreenProbe {
+                    host_id: None,
+                    generation: None,
+                    version: Box::new(move || lock(&inner.screens).get(&id).map(|v| v.1)),
+                }
+            })
+            .collect())
+    }
     async fn read_session(&self, request: ReadSessionRequest, _: &Conn) -> Res<SessionText> {
         let text = lock(&self.inner.screens)
             .get(&request.session)
-            .cloned()
+            .map(|v| v.0.clone())
             .unwrap_or_else(|| "session output".to_string());
         Ok(SessionText {
             session_id: request.session,

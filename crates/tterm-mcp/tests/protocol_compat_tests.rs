@@ -177,7 +177,7 @@ fn denied(value: &Value, needle: &str) {
 fn modern_discover_call(c: &mut BridgeClient) {
     let d = modern_list(c, 1, "server/discover");
     assert_eq!(d["supportedVersions"][0], "2026-07-28");
-    assert_eq!(d["capabilities"]["resources"]["subscribe"], false);
+    assert_eq!(d["capabilities"]["resources"]["subscribe"], true);
     assert!(d["capabilities"]["prompts"].is_object());
     assert_eq!(d["ttlMs"], 0);
     assert_eq!(d["cacheScope"], "private");
@@ -210,17 +210,35 @@ fn modern_resources(c: &mut BridgeClient, backend: &E2eBackend) {
     assert_eq!(resource_json(&metrics)["uptime_secs"], 4242);
     let screen = modern_uri(c, 8, "resources/read", SCREEN);
     assert_eq!(screen["contents"][0]["text"], "initial screen output");
-    for (id, method) in [
-        (9, "resources/subscribe"),
-        (10, "resources/unsubscribe"),
-        (16, "subscriptions/listen"),
-    ] {
+    for (id, method) in [(9, "resources/subscribe"), (10, "resources/unsubscribe")] {
         let reply = c
             .request(id, method, modern_params(json!({"uri":SCREEN})))
             .0;
         assert_eq!(reply["error"]["code"], -32601);
     }
+    c.send(&rpc(
+        16,
+        "subscriptions/listen",
+        modern_params(json!({
+            "notifications": {"resourceSubscriptions":[SCREEN,SCREEN],"promptsListChanged":true}
+        })),
+    ));
+    let ack = c.recv();
+    assert_eq!(ack["method"], "notifications/subscriptions/acknowledged");
+    assert_eq!(
+        ack["params"]["notifications"],
+        json!({"resourceSubscriptions":[SCREEN]})
+    );
+    assert_eq!(
+        ack["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        16
+    );
     backend.set_screen("tab-1", "updated screen output");
+    let update = c.recv();
+    assert_eq!(update["method"], "notifications/resources/updated");
+    assert_eq!(update["params"]["uri"], SCREEN);
+    assert_eq!(update["params"]["_meta"], ack["params"]["_meta"]);
+    c.send(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":16}}));
     backend.set_session_read_approval(SessionReadApproval::Deny);
     let args = json!({ "session": "tab-1", "mode": "screen" });
     let read = modern_call(c, 11, "read_session", args);
@@ -234,6 +252,26 @@ fn modern_prompts_shutdown(c: &mut BridgeClient, server: &mut EndpointServer) {
     let params = modern_params(json!({ "level": "debug" }));
     let logged = c.request(14, "logging/setLevel", params).0;
     result(&logged);
+    c.send(&rpc(
+        17,
+        "subscriptions/listen",
+        modern_params(json!({
+            "notifications":{"toolsListChanged":true}
+        })),
+    ));
+    assert_eq!(
+        c.recv()["method"],
+        "notifications/subscriptions/acknowledged"
+    );
+    server.notify_tools_changed();
+    let note = c.recv();
+    assert_eq!(note["method"], CHANGED);
+    assert_eq!(
+        note["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        17
+    );
+    c.send(&json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":17}}));
+    c.request(18, "ping", modern_params(json!({})));
     server.notify_tools_changed();
     let (_, notifications) = c.request(15, "ping", modern_params(json!({})));
     assert!(!notifications.iter().any(|n| n["method"] == CHANGED));

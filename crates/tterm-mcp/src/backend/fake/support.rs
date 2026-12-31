@@ -4,13 +4,45 @@ use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use super::{Authorization, ConnectionInfo, FakeBackend, HostDetail};
-use crate::backend::CancelToken;
+use crate::backend::{CancelToken, ScreenProbe};
 use crate::tools::HostRef;
 use crate::tools::exec::ExecToolResult;
 use tokio::sync::watch;
 use tterm_core::mcp::host_view::{allowed_tools, group_path_matches};
 use tterm_core::mcp::{CapabilityToggles, McpAccessLevel};
 use tterm_core::remote_exec::{ExecOutcome, ExecRequest};
+
+pub(super) fn screen_probes(
+    backend: &FakeBackend,
+    sessions: &[&str],
+) -> Result<Vec<ScreenProbe>, String> {
+    let state = lock(&backend.inner.state);
+    sessions
+        .iter()
+        .map(|session| {
+            let tab = state
+                .sessions
+                .iter()
+                .find(|tab| tab.id == *session)
+                .ok_or("Tab closed")?;
+            let id = tab.id.clone();
+            let inner = backend.inner.clone();
+            Ok(ScreenProbe {
+                generation: None,
+                host_id: tab.host_id.clone(),
+                version: Box::new(move || {
+                    Some(
+                        lock(&inner.state)
+                            .screen_versions
+                            .get(&id)
+                            .copied()
+                            .unwrap_or_default(),
+                    )
+                }),
+            })
+        })
+        .collect()
+}
 
 pub(super) fn narrowing_allows(host: &HostDetail, connection: &ConnectionInfo) -> bool {
     let Some(narrowing) = &connection.narrowing else {

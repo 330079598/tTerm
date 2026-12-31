@@ -91,8 +91,25 @@ pub(crate) struct SharedConnection {
     min_log_level: Mutex<LogLevel>,
     closed: AtomicBool,
     tool_list: Mutex<Option<Vec<String>>>,
+    pub(crate) budget: Arc<CallBudget>,
+    pub(crate) tool_changes: watch::Sender<()>,
+}
+
+/// One budget per local client or authenticated remote listener.
+pub(crate) struct CallBudget {
     rate: Mutex<RateLimiter>,
-    pub(crate) call_permits: Arc<Semaphore>,
+    pub(crate) calls: Semaphore,
+    pub(crate) streams: Arc<Semaphore>,
+}
+
+impl CallBudget {
+    pub(crate) fn new(limits: &McpLimits) -> Arc<Self> {
+        Arc::new(Self {
+            rate: Mutex::default(),
+            calls: Semaphore::new(limits.max_concurrent_calls_per_client.max(1) as usize),
+            streams: Arc::new(Semaphore::new(limits.max_clients.clamp(1, 32) as usize)),
+        })
+    }
 }
 
 impl SharedConnection {
@@ -105,7 +122,14 @@ impl SharedConnection {
         registry: Option<Arc<ClientRegistry>>,
         activity: Option<Arc<McpActivity>>,
     ) -> Self {
-        let max_concurrent = limits.max_concurrent_calls_per_client.max(1) as usize;
+        let budget = registry
+            .as_ref()
+            .and_then(|r| r.remote_budget.clone())
+            .unwrap_or_else(|| CallBudget::new(&limits));
+        let tool_changes = registry
+            .as_ref()
+            .map(|r| r.tool_changes.clone())
+            .unwrap_or_else(|| watch::channel(()).0);
         Self {
             backend,
             limits,
@@ -119,8 +143,8 @@ impl SharedConnection {
             min_log_level: Mutex::new(LogLevel::Info),
             closed: AtomicBool::new(false),
             tool_list: Mutex::new(None),
-            rate: Mutex::new(RateLimiter::default()),
-            call_permits: Arc::new(Semaphore::new(max_concurrent)),
+            budget,
+            tool_changes,
         }
     }
 
@@ -279,14 +303,24 @@ impl SharedConnection {
 
     /// Checks and consumes one call from the per-minute rate window.
     pub(crate) fn try_allow_call(&self) -> bool {
-        lock(&self.rate).allow(self.limits.max_calls_per_minute, Instant::now())
+        lock(&self.budget.rate).allow(self.limits.max_calls_per_minute, Instant::now())
     }
 
     /// Registers an in-flight call's cancellation token.
-    pub(crate) fn register_call(&self, id: RequestId) -> CancelToken {
+    pub(crate) fn register_call(&self, id: RequestId) -> Option<CancelToken> {
+        let mut calls = lock(&self.cancels);
+        if self.closed.load(Ordering::SeqCst) || calls.contains_key(&id) {
+            self.send(jsonrpc::error_response(
+                Some(&id),
+                &jsonrpc::RpcError::invalid_request(
+                    "Connection closed or request ID already active.",
+                ),
+            ));
+            return None;
+        }
         let token = CancelToken::new();
-        lock(&self.cancels).insert(id, token.clone());
-        token
+        calls.insert(id, token.clone());
+        Some(token)
     }
 
     /// Cancels the in-flight call with this id, if its response has not gone
@@ -296,6 +330,10 @@ impl SharedConnection {
         if let Some(token) = token {
             token.cancel();
         }
+    }
+
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
     }
 
     /// Close once, even when transport shutdown races a client disconnect.

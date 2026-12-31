@@ -89,6 +89,7 @@ struct FakeState {
     exec_error: Option<String>,
     sessions: Vec<SessionSummary>,
     session_text: Option<SessionText>,
+    screen_versions: std::collections::HashMap<String, u64>,
     tunnels: Vec<TunnelSummary>,
     context: CurrentContext,
     metrics: HostMetrics,
@@ -117,6 +118,7 @@ impl Default for FakeState {
             exec_error: None,
             sessions: Vec::new(),
             session_text: None,
+            screen_versions: Default::default(),
             tunnels: Vec::new(),
             context: CurrentContext::default(),
             metrics: HostMetrics::default(),
@@ -244,7 +246,12 @@ impl FakeBackend {
 
     /// Sets the text returned by `read_session`.
     pub fn set_session_text(&self, text: SessionText) {
-        lock(&self.inner.state).session_text = Some(text);
+        let mut state = lock(&self.inner.state);
+        *state
+            .screen_versions
+            .entry(text.session_id.clone())
+            .or_default() += 1;
+        state.session_text = Some(text);
     }
 
     /// Sets the tunnels returned by `list_tunnels`.
@@ -586,6 +593,14 @@ impl McpBackend for FakeBackend {
         _connection: &ConnectionInfo,
     ) -> Result<Vec<SessionSummary>, String> {
         Ok(lock(&self.inner.state).sessions.clone())
+    }
+
+    async fn screen_probes(
+        &self,
+        sessions: &[&str],
+        _: &ConnectionInfo,
+    ) -> Result<Vec<super::ScreenProbe>, String> {
+        support::screen_probes(self, sessions)
     }
 
     async fn read_session(

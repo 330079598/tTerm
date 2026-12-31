@@ -58,6 +58,16 @@ pub struct TabContext {
     pub session_nonce: Option<u64>,
 }
 
+/// A weak reference to a terminal model. The counter exposes no terminal text.
+pub struct ScreenProbe {
+    /// A replacement tab or a reconnect requires a new approval.
+    pub generation: Option<u64>,
+    /// The host must not change during a subscription.
+    pub host_id: Option<String>,
+    /// Returns None once the original terminal has gone away.
+    pub version: Box<dyn Fn() -> Option<u64> + Send + Sync>,
+}
+
 /// Information about the client connection that authorization may read.
 ///
 /// The client name and version are self-reported and are never used as an
@@ -484,6 +494,15 @@ pub trait McpBackend: Send + Sync {
         request: ReadSessionRequest,
         connection: &ConnectionInfo,
     ) -> Result<SessionText, String>;
+
+    /// Resolve all requested tabs against one policy snapshot, in request order.
+    async fn screen_probes(
+        &self,
+        _sessions: &[&str],
+        _connection: &ConnectionInfo,
+    ) -> Result<Vec<ScreenProbe>, String> {
+        Err("Screen subscriptions are unavailable.".into())
+    }
 
     /// Searches historical session logs for a query.
     async fn search_session_logs(

@@ -93,7 +93,11 @@ pub async fn read_resource(
 pub fn parse_subscribable_session_uri(
     params: Option<&Value>,
 ) -> Result<(String, String), RpcError> {
-    let uri = parse_uri_param(params)?;
+    subscribable_session(parse_uri_param(params)?)
+}
+
+/// Validate an individual URI from a modern subscription filter.
+pub(crate) fn subscribable_session(uri: String) -> Result<(String, String), RpcError> {
     match ResourceTarget::parse(&uri)? {
         ResourceTarget::SessionScreen(session_id) => Ok((uri, session_id)),
         _ => Err(RpcError::invalid_params(
@@ -259,7 +263,8 @@ async fn read_host_metrics(
     Ok(json_resource_contents(uri, text))
 }
 
-async fn read_session_screen(
+/// Subscriptions use the same authorized and audited read as resources/read.
+pub(crate) async fn read_session_screen(
     backend: &Arc<dyn McpBackend>,
     connection: &ConnectionInfo,
     cancel: CancelToken,
