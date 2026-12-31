@@ -1,3 +1,6 @@
+#[path = "../tterm-core/build_support/identity.rs"]
+mod identity;
+use identity::{identity_for, resolve_channel};
 use std::env;
 use std::process;
 
@@ -5,6 +8,7 @@ const APP_VERSION_ENV: &str = "TTERM_APP_VERSION";
 const APP_CHANNEL_ENV: &str = "TTERM_APP_CHANNEL";
 
 fn main() {
+    println!("cargo:rerun-if-changed=../tterm-core/build_support/identity.rs");
     println!("cargo:rerun-if-changed=windows.rc");
     println!("cargo:rerun-if-changed=resources/icons/icon.ico");
     println!("cargo:rerun-if-env-changed={APP_VERSION_ENV}");
@@ -51,31 +55,6 @@ fn resolve_version() -> String {
             Ok(version) if !version.trim().is_empty() => version,
             _ => fail("CARGO_PKG_VERSION is missing or empty"),
         },
-    }
-}
-
-/// Resolves the channel from the override, defaulting by Cargo profile.
-fn resolve_channel() -> &'static str {
-    match env::var(APP_CHANNEL_ENV) {
-        Ok(value) if !value.trim().is_empty() => match value.trim() {
-            "production" => "production",
-            "gpui-dev" => "gpui-dev",
-            other => fail(&format!(
-                "{APP_CHANNEL_ENV} '{other}' is invalid; expected 'production' or 'gpui-dev'"
-            )),
-        },
-        _ => match env::var("PROFILE").as_deref() {
-            Ok("release") => "production",
-            _ => "gpui-dev",
-        },
-    }
-}
-
-/// Maps a channel to its application identifier and display name.
-fn identity_for(channel: &str) -> (&'static str, &'static str) {
-    match channel {
-        "production" => ("com.stone.tTerm", "tTerm"),
-        _ => ("com.stone.tTerm.gpui-dev", "tTerm GPUI Dev"),
     }
 }
 
