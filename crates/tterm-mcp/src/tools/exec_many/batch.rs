@@ -298,6 +298,9 @@ async fn execute_targets(
     results: &mut [Option<BatchHostResult>],
     cancel: CancelToken,
 ) {
+    // The executor applies its limit independently to stdout and stderr.
+    // Both also appear in structured and human-readable output.
+    let per_host = tterm_core::remote_exec::MAX_MAX_OUTPUT_BYTES / (2 * approved.len().max(1));
     let semaphore = Arc::new(Semaphore::new(args.max_concurrency));
     let futures = approved.into_iter().map(|target| {
         let semaphore = Arc::clone(&semaphore);
@@ -307,7 +310,7 @@ async fn execute_targets(
             command: args.command.clone(),
             cwd: args.cwd.clone(),
             timeout_secs: Some(args.timeout_secs),
-            max_output_bytes: Some(args.max_output_bytes),
+            max_output_bytes: Some(args.max_output_bytes.min(per_host)),
             stdin: args.stdin.clone(),
             sudo: false,
             ..ExecRequest::default()

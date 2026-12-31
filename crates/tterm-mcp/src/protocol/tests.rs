@@ -276,3 +276,30 @@ fn request_struct_round_trip_value() {
     assert_eq!(request.method, "ping");
     assert_eq!(request.id.to_string(), "x");
 }
+
+#[test]
+fn encoded_response_budget_preserves_the_request_id_and_reports_uncertain_writes() {
+    let oversized =
+        json!({"jsonrpc":"2.0","id":"job","result":"x".repeat(super::MAX_RESPONSE_BYTES)});
+    let line = super::jsonrpc::serialize_message(&oversized).unwrap();
+    let value: Value = serde_json::from_str(&line).unwrap();
+    assert_eq!(value["id"], "job");
+    assert!(
+        value["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("before retrying")
+    );
+}
+
+#[test]
+fn maximum_plain_text_write_fits_the_request_budget() {
+    let content = "x".repeat(tterm_core::mcp_sftp::write::MAX_WRITE_BYTES);
+    let request = crate::test_support::call_request(
+        7,
+        "sftp_write",
+        json!({"content":content,"path":"/path","host":"a"}),
+        None,
+    );
+    assert!(parse_message_line(&serde_json::to_vec(&request).unwrap()).is_ok());
+}

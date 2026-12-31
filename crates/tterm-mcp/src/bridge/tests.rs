@@ -567,3 +567,37 @@ fn launch_from_settings_is_opt_in_and_only_once() {
     assert!(super::launch::should_launch_from_settings(&settings, false));
     assert!(!super::launch::should_launch_from_settings(&settings, true));
 }
+
+#[test]
+fn large_responses_and_oversized_input_do_not_disconnect_stdio() {
+    let dir = test_dir("wire-size");
+    let id = identifier("wire-size");
+    let fake = basic_fake();
+    let text = "文件".repeat(140_000);
+    fake.set_sftp_read_result(crate::tools::sftp::SftpReadResult {
+        path: "/large".into(),
+        offset: 0,
+        text: text.clone(),
+        bytes_read: text.len() as u64,
+        truncated: false,
+    });
+    let mut server = start_endpoint(&id, &dir, &fake);
+    let mut bridge = BridgeProcess::start(config(&id, &dir));
+    bridge.send(&initialize_request(1, "2025-11-25"));
+    assert_eq!(bridge.recv()["id"], 1);
+    bridge.send(&call_request(
+        2,
+        "sftp_read",
+        json!({"host":"host-1","path":"/large","max_bytes":1048576}),
+        None,
+    ));
+    let response = bridge.recv();
+    assert_eq!(response["result"]["structuredContent"]["text"], text);
+    bridge.send(&json!({"jsonrpc":"2.0","method":"ping","id":3,"extra":"x".repeat(crate::protocol::MAX_LINE_BYTES)}));
+    assert_eq!(bridge.recv()["error"]["code"], -32600);
+    bridge.send(&json!({"jsonrpc":"2.0","method":"ping","id":4}));
+    assert_eq!(bridge.recv()["id"], 4);
+    assert_eq!(bridge.wait_exit(), 0);
+    server.stop();
+    cleanup(&dir);
+}

@@ -48,7 +48,7 @@ pub fn run_command_many_spec() -> ToolSpec {
                 "command": { "type": "string", "minLength": 1, "description": "Command line run by each remote login shell" },
                 "cwd": { "type": "string", "description": "Directory to cd into first" },
                 "timeout_secs": { "type": "integer", "minimum": 1, "maximum": MAX_TIMEOUT_SECS, "default": DEFAULT_TIMEOUT_SECS },
-                "max_output_bytes": { "type": "integer", "minimum": MIN_MAX_OUTPUT_BYTES, "maximum": MAX_MAX_OUTPUT_BYTES, "default": DEFAULT_BATCH_MAX_OUTPUT_BYTES },
+                "max_output_bytes": { "type": "integer", "description": "Per-stream maximum. The 1 MiB batch budget is shared equally across approved hosts and both output streams.", "minimum": MIN_MAX_OUTPUT_BYTES, "maximum": MAX_MAX_OUTPUT_BYTES, "default": DEFAULT_BATCH_MAX_OUTPUT_BYTES },
                 "stdin": { "type": "string", "maxLength": MAX_STDIN_BYTES, "description": "Optional standard input, up to 64 KiB" },
                 "max_concurrency": { "type": "integer", "minimum": 1, "maximum": MAX_BATCH_CONCURRENCY, "default": DEFAULT_BATCH_CONCURRENCY }
             }

@@ -360,6 +360,24 @@ pub fn notification_message(method: &str, params: Value) -> Value {
 
 /// Serializes one outbound message to a single compact line without newlines.
 pub fn serialize_message(message: &Value) -> Result<String, String> {
-    serde_json::to_string(message)
-        .map_err(|error| format!("Failed to serialize an MCP message: {error}"))
+    let line = serde_json::to_string(message)
+        .map_err(|error| format!("Failed to serialize an MCP message: {error}"))?;
+    if line.len() <= super::MAX_RESPONSE_BYTES {
+        return Ok(line);
+    }
+    let id = message
+        .get("id")
+        .and_then(|value| RequestId::from_value(value).ok());
+    Ok(oversized_response(id.as_ref()).to_string())
+}
+
+/// The operation may have completed before its result exceeded the wire budget.
+pub(crate) fn oversized_response(id: Option<&RequestId>) -> Value {
+    error_response(
+        id,
+        &RpcError::new(
+            -32000,
+            "The MCP response exceeded 16 MiB. Check the operation status before retrying a write. Request fewer results or a smaller output limit.",
+        ),
+    )
 }

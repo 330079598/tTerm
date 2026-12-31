@@ -35,8 +35,11 @@ pub const SUPPORTED_LEGACY_VERSIONS: [&str; 4] = [
 /// unsupported one.
 pub const LATEST_LEGACY_VERSION: &str = PROTOCOL_VERSION_2025_11_25;
 
-/// Largest accepted newline-delimited message in bytes.
-pub const MAX_LINE_BYTES: usize = 1024 * 1024;
+/// A text write can use the editor limit plus room for JSON escaping and the envelope.
+pub const MAX_LINE_BYTES: usize = tterm_core::mcp_sftp::write::MAX_WRITE_BYTES + 1024 * 1024;
+
+/// Reads carry up to 1 MiB twice. JSON escaping can expand each copy sixfold.
+pub const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 
 pub mod jsonrpc;
 pub mod messages;

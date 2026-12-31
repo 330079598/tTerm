@@ -131,7 +131,7 @@ pub struct SftpRenameResult {
 pub fn sftp_write_spec() -> ToolSpec {
     ToolSpec {
         name: TOOL_SFTP_WRITE,
-        description: "Writes a UTF-8 text file on a granted host through an isolated SFTP connection. Content is limited to 5 MiB (5,242,880 bytes) and binary content is refused. Symlinks are refused and never replaced or followed. Existing regular files keep their mode, owner and group; new files are created with mode 0644. create_only fails when the path exists, and expected_mtime fails when the existing remote file's modification time differs.",
+        description: "Writes a UTF-8 text file on a granted host through an isolated SFTP connection. Content is limited to 5 MiB (5,242,880 bytes). The entire JSON request including escapes is limited to 6 MiB. Use sftp_upload for larger transfers. Binary content is refused. Symlinks are refused and never replaced or followed. Existing regular files keep their mode, owner and group; new files are created with mode 0644. create_only fails when the path exists, and expected_mtime fails when the existing remote file's modification time differs.",
         input_schema: json!({
             "type": "object",
             "required": ["host", "path", "content"],

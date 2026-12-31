@@ -8,7 +8,7 @@ use tterm_platform::native::local_endpoint;
 
 use crate::endpoint::stream::TokioEndpointStream;
 use crate::endpoint::{EndpointNames, discovery, hello, stream};
-use crate::protocol::MAX_LINE_BYTES;
+use crate::protocol::MAX_RESPONSE_BYTES;
 use crate::server::connection::{ReadLineOutcome, read_line_limited};
 
 use super::BridgeConfig;
@@ -36,7 +36,7 @@ pub(crate) async fn connect(
         write_line(&mut connection.writer, &initialize).await?;
         let outcome = tokio::time::timeout(
             REPLAY_TIMEOUT,
-            read_line_limited(&mut connection.reader, MAX_LINE_BYTES),
+            read_line_limited(&mut connection.reader, MAX_RESPONSE_BYTES),
         )
         .await
         .map_err(|_| {
@@ -55,9 +55,20 @@ pub(crate) async fn connect(
     let EndpointConnection { mut reader, writer } = connection;
     let reader_task = tokio::spawn(async move {
         loop {
-            match read_line_limited(&mut reader, MAX_LINE_BYTES).await {
+            match read_line_limited(&mut reader, MAX_RESPONSE_BYTES).await {
                 Ok(ReadLineOutcome::Line(line)) => {
                     if events.send(Event::EndpointLine(line)).is_err() {
+                        break;
+                    }
+                }
+                Ok(ReadLineOutcome::Oversized) => {
+                    // An older endpoint can still emit an unbounded frame. Its id
+                    // is unavailable after draining, but the next frame is valid.
+                    let error = crate::protocol::jsonrpc::oversized_response(None);
+                    if events
+                        .send(Event::EndpointLine(error.to_string().into_bytes()))
+                        .is_err()
+                    {
                         break;
                     }
                 }

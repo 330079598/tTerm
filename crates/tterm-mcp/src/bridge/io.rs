@@ -23,16 +23,41 @@ fn read_input<R: Read>(reader: R, sender: UnboundedSender<Event>) {
     let mut buffer = Vec::new();
     loop {
         buffer.clear();
-        match reader.read_until(b'\n', &mut buffer) {
+        let limit = crate::protocol::MAX_LINE_BYTES;
+        match (&mut reader)
+            .take(limit as u64 + 2)
+            .read_until(b'\n', &mut buffer)
+        {
             Ok(0) => {
                 let _ = sender.send(Event::StdinClosed);
                 return;
             }
             Ok(_) => {
-                while matches!(buffer.last(), Some(b'\n' | b'\r')) {
+                let has_newline = buffer.last() == Some(&b'\n');
+                if has_newline {
                     buffer.pop();
+                    if buffer.last() == Some(&b'\r') {
+                        buffer.pop();
+                    }
                 }
-                if sender.send(Event::StdinLine(buffer.clone())).is_err() {
+                if buffer.len() > limit {
+                    if !has_newline {
+                        let _ = reader.skip_until(b'\n');
+                    }
+                    let error = crate::protocol::jsonrpc::oversized_message_error();
+                    let value = crate::protocol::jsonrpc::error_response(None, &error);
+                    if sender
+                        .send(Event::EndpointLine(value.to_string().into_bytes()))
+                        .is_err()
+                    {
+                        return;
+                    }
+                    continue;
+                }
+                if sender
+                    .send(Event::StdinLine(std::mem::take(&mut buffer)))
+                    .is_err()
+                {
                     return;
                 }
             }

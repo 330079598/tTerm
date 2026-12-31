@@ -421,7 +421,7 @@ async fn oversized_line_is_rejected_and_connection_continues() {
     let mut conn = TestConnection::start(fake, McpLimits::default()).await;
     let huge = format!(
         "{{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{{\"pad\":\"{}\"}}}}",
-        "x".repeat(1024 * 1024 + 32)
+        "x".repeat(crate::protocol::MAX_LINE_BYTES + 32)
     );
     conn.send_raw(&huge).await;
     let error = conn.recv().await;
