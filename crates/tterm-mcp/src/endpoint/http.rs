@@ -247,7 +247,12 @@ impl HttpEndpointServer {
 
     /// Stops accepting requests, cancels calls and clears remote clients.
     pub fn stop(&mut self) {
-        self.state.activity.cancel_all_calls();
+        let clients = self.state.registry.snapshot();
+        for client in &clients {
+            self.state
+                .activity
+                .cancel_connection_calls(&client.connection_id);
+        }
         let sessions: Vec<Arc<LegacySession>> = {
             let mut guard = lock(&self.state.sessions);
             guard.drain().map(|(_, session)| session).collect()
@@ -273,7 +278,6 @@ impl HttpEndpointServer {
             let _ = worker.join();
         }
         self.state.registry.clear();
-        self.state.activity.clear_calls();
     }
 }
 

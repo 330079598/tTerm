@@ -557,3 +557,27 @@ fn stateless_http_neither_lists_nor_runs_jobs() {
     }
     assert!(test.fake.authorize_calls().is_empty());
 }
+
+#[test]
+fn remote_stop_only_cancels_its_own_calls() {
+    let mut test = TestServer::start();
+    let init = test
+        .post_json(&initialize_request(1, "2025-11-25"), &[])
+        .json();
+    assert_eq!(
+        init["result"]["capabilities"]["resources"]["subscribe"],
+        false
+    );
+    let remote_id = test.server.clients()[0].connection_id.clone();
+    let activity = Arc::clone(&test.server.state.activity);
+    let local = crate::backend::CancelToken::new();
+    let remote = crate::backend::CancelToken::new();
+    activity.call_started("local", None, "run_command", local.clone());
+    activity.call_started(&remote_id, None, "run_command", remote.clone());
+    test.server.stop();
+    assert!(remote.is_cancelled());
+    assert!(!local.is_cancelled());
+    let snapshot = activity.snapshot(true, true, vec![]);
+    assert_eq!(snapshot.active_calls.len(), 1);
+    assert_eq!(snapshot.active_calls[0].connection_id, "local");
+}

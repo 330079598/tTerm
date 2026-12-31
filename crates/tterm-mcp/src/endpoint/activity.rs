@@ -157,6 +157,19 @@ impl McpActivity {
         lock(&self.inner).calls.retain(|call| call.id != call_id);
     }
 
+    /// The local and HTTP endpoints share this activity list.
+    pub(crate) fn cancel_connection_calls(&self, connection_id: &str) {
+        let mut inner = lock(&self.inner);
+        inner.calls.retain(|call| {
+            if call.connection_id == connection_id {
+                call.cancel.cancel();
+                false
+            } else {
+                true
+            }
+        });
+    }
+
     /// Cancels every call currently in progress without removing the records;
     /// the call guards remove them as their tasks wind down.
     pub fn cancel_all_calls(&self) {
