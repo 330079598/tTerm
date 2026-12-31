@@ -143,7 +143,8 @@ fn the_audit_view_loads_more_pages_until_all_rows_are_shown(cx: &mut TestAppCont
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let suffix = tterm_core::ssh::store::now_unix_ms();
     let client = format!("audit-pagination-{suffix}");
-    let base = 1_000_000_i64;
+    // Endpoint startup can prune expired records concurrently in the shared test database.
+    let base = suffix;
     tterm_core::db::write(|transaction| {
         for index in 0..205 {
             let mut record = hardening_record(&format!("page-row-{index}"), &client, false, None);
