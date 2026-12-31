@@ -161,7 +161,8 @@ impl DistroId {
         }
     }
 
-    fn from_str(value: &str) -> Option<Self> {
+    /// Looks up a stored icon identifier without guessing a distribution.
+    pub(crate) fn from_str(value: &str) -> Option<Self> {
         DISTRO_IDS
             .into_iter()
             .find(|distro| distro.as_str() == value)

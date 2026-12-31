@@ -574,6 +574,7 @@ fn a_serial_editor_neither_shows_nor_reads_mcp_access(cx: &mut TestAppContext) {
         id: "serial-console".to_string(),
         name: "Console".to_string(),
         connection_type: "serial".to_string(),
+        distro: None,
         username: None,
         host: None,
         port: None,

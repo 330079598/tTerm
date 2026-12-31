@@ -6,6 +6,7 @@
 use crate::connections::profile_connections::build_connection_from_profile;
 use crate::core::session::types::PtyConnectionOptions;
 use crate::db::sql_error;
+use crate::distro::DistroId;
 use crate::profiles::connection::connection_options_for_profile;
 use crate::profiles::groups::{group_paths, list_groups};
 use crate::profiles::storage::{find_profile, normalize_profile};
@@ -293,6 +294,9 @@ pub struct SavedProfileSummary {
     pub name: String,
     /// `ssh` or `serial`; other profile kinds never reach the picker.
     pub connection_type: String,
+    /// The SSH host's last recognized distribution, when available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distro: Option<DistroId>,
     pub username: Option<String>,
     pub host: Option<String>,
     pub port: Option<u16>,
@@ -346,6 +350,7 @@ impl From<SavedSshProfileSummary> for SavedProfileSummary {
             id: summary.id,
             name: summary.name,
             connection_type: "ssh".to_string(),
+            distro: None,
             username: summary.username,
             host: summary.host,
             port: summary.port,
@@ -371,7 +376,14 @@ pub struct SavedProfileLaunch {
 impl From<SavedSshLaunch> for SavedProfileLaunch {
     fn from(launch: SavedSshLaunch) -> Self {
         Self {
-            summary: SavedProfileSummary::from(launch.summary),
+            summary: SavedProfileSummary {
+                distro: launch
+                    .saved_tab
+                    .distro_id
+                    .as_deref()
+                    .and_then(DistroId::from_str),
+                ..launch.summary.into()
+            },
             connection: launch.connection,
             saved_tab: launch.saved_tab,
         }
@@ -419,7 +431,8 @@ pub fn list_saved_profile_summaries(
                     json_extract(data, '$.auth_method'), \
                     json_extract(data, '$.use_jump_host'), \
                     json_extract(data, '$.jump_hosts'), \
-                    json_extract(data, '$.serial') \
+                    json_extract(data, '$.serial'), \
+                    json_extract(data, '$.distro') \
              FROM profiles \
              WHERE json_extract(data, '$.connection_type') IN ('ssh', 'serial') \
              ORDER BY position, rowid",
@@ -428,10 +441,12 @@ pub fn list_saved_profile_summaries(
     let rows = statement
         .query_map([], |row| {
             let connection_type: String = row.get(2)?;
-            let (serial_port, serial_summary) = if connection_type == "serial" {
-                stored_serial_fields(row.get(10)?)
+            let (serial_port, serial_summary, distro) = if connection_type == "serial" {
+                let (port, framing) = stored_serial_fields(row.get(10)?);
+                (port, framing, None)
             } else {
-                (None, None)
+                let distro = row.get_ref(11)?.as_str().ok().and_then(DistroId::from_str);
+                (None, None, distro)
             };
             let group_path = row
                 .get::<_, Option<String>>(6)?
@@ -440,6 +455,7 @@ pub fn list_saved_profile_summaries(
                 id: row.get(0)?,
                 name: row.get(1)?,
                 connection_type,
+                distro,
                 username: row.get(3)?,
                 host: row.get(4)?,
                 port: row
@@ -519,6 +535,8 @@ fn summarize_connection_profile(profile: &SavedProfile) -> SavedProfileSummary {
     if summary.is_serial() {
         let raw = serde_json::to_value(&profile.serial).unwrap_or(serde_json::Value::Null);
         (summary.serial_port, summary.serial_summary) = serial_fields(&raw);
+    } else {
+        summary.distro = profile.distro.as_deref().and_then(DistroId::from_str);
     }
     summary
 }

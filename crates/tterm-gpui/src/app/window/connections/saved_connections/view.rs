@@ -1,9 +1,15 @@
 //! The saved-profile dialog and its focus-trapping overlay.
 
+use std::time::Duration;
+
 use gpui_kit::base::FocusTrapElement;
+use gpui_kit::base::animation::ease_out_cubic;
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, MouseButton, Role, Stateful, Window, div, px};
+use gpui_kit::{
+    Animation, AnimationExt as _, AnyElement, Context, Div, MouseButton, Role, Stateful, Window,
+    div, px,
+};
 use tterm_core::i18n::keys;
 use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
@@ -205,7 +211,16 @@ impl SavedConnectionsUi {
                 ));
             }
             if self.error.is_none() || !self.profiles.is_empty() {
-                body = body.child(self.listing_content(cx));
+                // A single entrance keeps search results and sort changes from replaying it per row.
+                body = body.child(
+                    self.listing_content(cx).with_animation(
+                        "saved-connections-list-entrance",
+                        Animation::new(Duration::from_millis(200))
+                            .with_easing(ease_out_cubic)
+                            .with_max_fps(60.0),
+                        |list, progress| list.opacity(0.35 + 0.65 * progress),
+                    ),
+                );
             }
         }
         ScrollContainer::with_tracked_vertical_scrollbar(LIST_ID, &self.scroll_handle, body)

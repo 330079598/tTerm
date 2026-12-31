@@ -253,6 +253,7 @@ fn open_session_adds_a_tab_without_writing_to_it(cx: &mut TestAppContext) {
             id: "host-1".to_string(),
             name: "prod-web".to_string(),
             connection_type: "ssh".to_string(),
+            distro: None,
             username: None,
             host: Some("127.0.0.1".to_string()),
             port: Some(22),

@@ -5,6 +5,7 @@ use super::{
     summarize_saved_profiles,
 };
 use crate::db::Database;
+use crate::distro::DistroId;
 use crate::profiles::groups::put_group;
 use crate::profiles::types::{ProfileGroup, SavedProfile};
 use crate::workspace::tab::TabType;
@@ -394,6 +395,44 @@ fn sql_projection_reads_the_auth_method_and_jump_route_without_secrets() {
 }
 
 #[test]
+fn the_picker_only_uses_recognized_ssh_distros_even_with_damaged_records() {
+    let database = Database::open_in_memory().expect("isolated database");
+    database
+        .write(|connection| {
+            for (position, (kind, distro)) in (0_i64..).zip([
+                ("ssh", json!("debian")),
+                ("ssh", json!("unknown")),
+                ("ssh", json!(42)),
+                ("ssh", json!(null)),
+                ("serial", json!("ubuntu")),
+            ]) {
+                let data = json!({
+                    "connection_type": kind,
+                    "distro": distro,
+                    "tab_icon": {"icon": "distro:arch"},
+                    "password": "stored-password"
+                });
+                connection
+                    .execute(
+                        "INSERT INTO profiles (id, position, data) VALUES (?1, ?2, ?3)",
+                        params![position.to_string(), position, data.to_string()],
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+            let summaries = list_saved_profile_summaries(connection)?;
+            assert_eq!(
+                summaries.iter().map(|s| s.distro).collect::<Vec<_>>(),
+                [Some(DistroId::Debian), None, None, None, None]
+            );
+            let serialized = serde_json::to_string(&summaries).expect("picker metadata");
+            assert!(!serialized.contains("stored-password"));
+            assert!(!serialized.contains("distro:arch"));
+            Ok(())
+        })
+        .expect("projected summaries");
+}
+
+#[test]
 fn browsing_projects_ssh_and_serial_profiles_in_saved_order() {
     let database = Database::open_in_memory().expect("isolated database");
     database
@@ -551,10 +590,16 @@ fn a_serial_profile_launches_a_serial_tab_with_its_settings() {
 
 #[test]
 fn an_ssh_launch_still_builds_an_ssh_tab_through_the_connection_api() {
-    let launch = launch_from_saved_profile(&profile(json!({}))).expect("ssh launch");
+    let ssh = profile(json!({"distro": "ubuntu"}));
+    let launch = launch_from_saved_profile(&ssh).expect("ssh launch");
 
     let converted = SavedProfileLaunch::from(launch);
 
+    assert_eq!(converted.summary.distro, Some(DistroId::Ubuntu));
+    assert_eq!(
+        summarize_saved_profiles(&[ssh])[0].distro,
+        converted.summary.distro
+    );
     assert_eq!(converted.connection.connection_type.as_deref(), Some("ssh"));
     assert_eq!(converted.saved_tab.tab_type, TabType::Ssh);
     assert_eq!(converted.summary.connection_type, "ssh");

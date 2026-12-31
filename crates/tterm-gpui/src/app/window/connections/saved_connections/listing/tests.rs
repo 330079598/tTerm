@@ -1,5 +1,7 @@
 //! Regressions for saved-connection grouping, search and visible selection.
 
+use std::time::Duration;
+
 use gpui_kit::InputEvent as _;
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{
@@ -8,6 +10,7 @@ use gpui_kit::{
 };
 use tterm_core::config::AppConfig;
 use tterm_core::connections::profile_recents::RecentProfile;
+use tterm_core::distro::DistroId;
 use tterm_core::i18n::keys;
 use tterm_core::profiles::launch::{SavedProfileSummary, SavedSshProfileSummary};
 use tterm_core::profiles::types::ProfileGroup;
@@ -21,7 +24,7 @@ use super::super::{
     NEW_BUTTON_ID, OPEN_BUTTON_ID, ROW_CONNECT_PREFIX, ROW_DELETE_PREFIX, ROW_EDIT_PREFIX,
     ROW_ID_PREFIX, SavedConnectionsUi, TITLE_ID,
 };
-use super::row::{ROW_METADATA_PREFIX, row_icon};
+use super::row::{ROW_METADATA_PREFIX, RowIcon, row_icon};
 use super::{
     GROUP_ID_PREFIX, ListingOptions, ProfileListing, ProfileSort, SEARCH_EMPTY_ID, SORT_GROUP_ID,
     SORT_RECENT_ID, UNGROUPED_KEY,
@@ -63,6 +66,7 @@ fn serial_summary(id: &str, name: &str, port: &str) -> SavedProfileSummary {
         id: id.to_string(),
         name: name.to_string(),
         connection_type: "serial".to_string(),
+        distro: None,
         username: None,
         host: None,
         port: None,
@@ -922,6 +926,70 @@ fn rich_summary(
 }
 
 #[gpui_kit::test]
+fn hovering_connection_info_moves_its_logo_and_text_once_without_moving_controls(
+    cx: &mut TestAppContext,
+) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    let mut web = SavedProfileSummary::from(rich_summary("web", "Web", 22, "key", &[]));
+    web.distro = Some(DistroId::Ubuntu);
+    assert_eq!(row_icon(&web), RowIcon::Distro(DistroId::Ubuntu));
+    harness.visual.update(|_, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_theme(tterm_ui::tokens::palette::DARK, cx);
+            picker.set_connection_profiles_for_test(Ok(vec![web]), cx);
+        });
+    });
+    open_picker(&mut harness);
+    let visual = &mut *harness.visual;
+    let advance = |visual: &mut VisualTestContext, ms| {
+        visual.executor().advance_clock(Duration::from_millis(ms));
+        visual.run_until_parked();
+    };
+    advance(visual, 300);
+    let icon = "saved-connections-row-icon-0";
+    let metadata = "saved-connections-row-meta-web";
+    let action = "saved-connections-row-connect-0";
+    let logo = visual.debug_bounds(icon).expect("distro logo");
+    let line = visual.debug_bounds(metadata).expect("connection details");
+    let button = visual.debug_bounds(action).expect("connect button");
+    assert_eq!(logo.size, size(px(20.), px(20.)));
+    visual.simulate_mouse_move(line.center(), None, Default::default());
+    advance(visual, 65);
+    assert!(visual.debug_bounds(icon).unwrap().top() < logo.top());
+    assert!(visual.debug_bounds(metadata).unwrap().left() > line.left());
+    assert_eq!(visual.debug_bounds(action), Some(button));
+    advance(visual, 350);
+    assert_eq!(visual.debug_bounds(icon), Some(logo));
+    assert_eq!(visual.debug_bounds(metadata), Some(line));
+}
+
+#[gpui_kit::test]
+fn reduced_motion_keeps_the_default_icon_and_connection_details_still(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    harness.visual.update(|_, cx| {
+        cx.set_reduce_motion(true);
+        with_picker(&root, cx, |picker, cx| {
+            picker.set_theme(tterm_ui::tokens::palette::LIGHT, cx);
+            picker.set_profiles_for_test(Ok(vec![rich_summary("web", "Web", 22, "key", &[])]), cx);
+        });
+    });
+    open_picker(&mut harness);
+    let visual = &mut *harness.visual;
+    let icon = "saved-connections-row-icon-0";
+    let metadata = "saved-connections-row-meta-web";
+    let server = visual.debug_bounds(icon).expect("default server icon");
+    let line = visual.debug_bounds(metadata).expect("connection details");
+    assert_eq!(server.size, size(px(16.), px(16.)));
+    visual.simulate_mouse_move(server.center(), None, Default::default());
+    visual.executor().advance_clock(Duration::from_millis(65));
+    visual.run_until_parked();
+    assert_eq!(visual.debug_bounds(icon), Some(server));
+    assert_eq!(visual.debug_bounds(metadata), Some(line));
+}
+
+#[gpui_kit::test]
 fn one_click_selects_and_a_double_click_connects(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     let root = harness.root.clone();
@@ -1309,12 +1377,15 @@ fn a_serial_profile_lists_its_port_and_framing_beside_ssh_rows() {
     // The row chooses its icon and its search projection from the summary.
     assert_eq!(
         row_icon(console.summary()),
-        tterm_ui::components::icons::USB
+        RowIcon::Glyph(tterm_ui::components::icons::USB)
     );
     let web = listing
         .profile("web")
         .expect("the SSH profile should be listed");
-    assert_eq!(row_icon(web.summary()), tterm_ui::components::icons::SERVER);
+    assert_eq!(
+        row_icon(web.summary()),
+        RowIcon::Glyph(tterm_ui::components::icons::SERVER)
+    );
 }
 
 #[test]

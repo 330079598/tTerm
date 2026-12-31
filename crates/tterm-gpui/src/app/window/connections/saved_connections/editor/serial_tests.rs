@@ -172,6 +172,7 @@ fn serial_summary() -> SavedProfileSummary {
         id: "console".to_string(),
         name: "Console".to_string(),
         connection_type: "serial".to_string(),
+        distro: None,
         username: None,
         host: None,
         port: None,

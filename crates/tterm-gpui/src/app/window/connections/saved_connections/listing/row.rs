@@ -10,13 +10,16 @@ use gpui_kit::prelude::*;
 use gpui_kit::{
     App, ClickEvent, Context, Div, FontWeight, MouseButton, Role, Stateful, div, px, svg,
 };
+use tterm_core::distro::{DistroId, distro_name};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{COPY, PENCIL, PLUG_ZAP, SERVER, TRASH_2, USB, icon};
+use tterm_ui::components::tab_icons::distro_icon;
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::palette::Colors;
 
 use super::super::move_to_group::ROW_TOGGLE_PREFIX;
 use super::super::{
@@ -27,10 +30,59 @@ use super::super::{
 /// The metadata line of a row, identified by the profile it describes.
 pub(super) const ROW_METADATA_PREFIX: &str = "saved-connections-row-meta-";
 
-/// The icon a row shows for its connection type: a port for serial, a server
-/// for SSH.
-pub(super) fn row_icon(summary: &SavedProfileSummary) -> &'static [u8] {
-    if summary.is_serial() { USB } else { SERVER }
+/// Distribution logos keep their colors while connection glyphs use the theme.
+#[derive(Debug, PartialEq)]
+pub(super) enum RowIcon {
+    Distro(DistroId),
+    Glyph(&'static [u8]),
+}
+
+pub(super) fn row_icon(summary: &SavedProfileSummary) -> RowIcon {
+    if summary.is_serial() {
+        RowIcon::Glyph(USB)
+    } else {
+        summary
+            .distro
+            .map_or(RowIcon::Glyph(SERVER), RowIcon::Distro)
+    }
+}
+
+/// Only the contents move, so the tile, action buttons and scroll measurements stay fixed.
+fn row_identity(mark: RowIcon, details: Div, colors: Colors, index: usize, pulse: f32) -> Div {
+    let tint = hsla(colors.muted_foreground, 1.0);
+    let glyph = div()
+        .id("profile-icon")
+        .debug_selector(move || format!("saved-connections-row-icon-{index}"))
+        .relative()
+        .top(px(-3.0 * pulse))
+        .flex()
+        .text_color(tint);
+    let glyph = match mark {
+        RowIcon::Distro(distro) => glyph
+            .role(Role::Image)
+            .aria_label(distro_name(distro))
+            .child(distro_icon(distro.as_str(), 20.0)),
+        RowIcon::Glyph(data) => glyph.child(icon(data, tint, 16.0)),
+    };
+    let tile = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(36.0))
+        .rounded(px(8.0))
+        .border(px(1.0))
+        .border_color(hsla(colors.border, 1.0))
+        .bg(hsla(colors.muted, 1.0))
+        .child(glyph);
+    div()
+        .min_w_0()
+        .flex_1()
+        .flex()
+        .items_start()
+        .gap(px(12.0))
+        .child(tile)
+        .child(details.relative().left(px(3.0 * pulse)))
 }
 
 impl SavedConnectionsUi {
@@ -56,9 +108,10 @@ impl SavedConnectionsUi {
         let idle_border = hsla(colors.border, 0.6);
         let selected_fill = hsla(colors.muted, 0.55);
         let hover_fill = hsla(colors.muted, 0.3);
-        let row_group = format!("saved-connections-row-group-{index}");
+        // Keep playback with its profile when filtering or reordering the list.
+        let row_group = format!("saved-connections-row-group-{id}");
         let mut row = div()
-            .id(("saved-connections-row", index))
+            .id(row_group.clone())
             .debug_selector(move || selector)
             .group(row_group.clone())
             .role(Role::ListBoxOption)
@@ -100,6 +153,7 @@ impl SavedConnectionsUi {
                     .bg(hsla(colors.foreground, 0.28)),
             );
         }
+        let mark = row_icon(summary);
         let details = self.row_details(summary, show_group, profile.group_path(), cx);
         let toggle_selector = format!("{ROW_TOGGLE_PREFIX}{index}");
         row = row
@@ -107,7 +161,7 @@ impl SavedConnectionsUi {
                 self.row_toggle(toggle_selector, id, &name, cx)
                     .self_center(),
             )
-            .child(details);
+            .hover_pulse(move |pulse| row_identity(mark, details, colors, index, pulse));
         if !self.opening {
             let mut actions = self.row_actions(index, id, &name, cx);
             if !selected {
@@ -306,22 +360,6 @@ impl SavedConnectionsUi {
             }
             _ => endpoint,
         };
-        let icon_tile = div()
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .w(px(36.0))
-            .h(px(36.0))
-            .rounded(px(8.0))
-            .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.muted, 1.0))
-            .child(icon(
-                row_icon(summary),
-                hsla(colors.muted_foreground, 1.0),
-                16.0,
-            ));
         let badge = div()
             .flex_none()
             .flex()
@@ -391,14 +429,7 @@ impl SavedConnectionsUi {
             }
             details = details.child(line);
         }
-        div()
-            .min_w_0()
-            .flex_1()
-            .flex()
-            .items_start()
-            .gap(px(12.0))
-            .child(icon_tile)
-            .child(details)
+        details
     }
 
     /// The metadata items Tauri's `buildMetaItems` produces, in the same order:

@@ -1,4 +1,4 @@
-//! One-shot hover feedback for buttons with an icon child.
+//! One-shot hover feedback for buttons and rows with an icon.
 
 use std::cell::{Cell, OnceCell};
 use std::f32::consts::PI;
@@ -85,9 +85,6 @@ impl IconMotion {
         if progress >= 1.0 {
             return Transformation::default();
         }
-        // The outward movement peaks about a fifth of the way through.
-        // The remaining time lets the glyph settle without a second bounce.
-        let excursion = || (PI * cubic_bezier(0.33, 1.0, 0.68, 1.0)(progress)).sin();
         match self {
             Self::Turn(degrees) => {
                 // The initial angle is visually identical to the resting glyph.
@@ -95,14 +92,14 @@ impl IconMotion {
                 Transformation::rotate(radians(degrees.to_radians() * (t - 1.0)))
             }
             Self::Tilt(degrees) => {
-                Transformation::rotate(radians(degrees.to_radians() * excursion()))
+                Transformation::rotate(radians(degrees.to_radians() * excursion(progress)))
             }
             Self::Shift(x, y) => {
-                let offset = excursion();
+                let offset = excursion(progress);
                 Transformation::translate(point(px(x * offset), px(y * offset)))
             }
             Self::Pulse => {
-                let factor = 1.0 + 0.14 * excursion();
+                let factor = 1.0 + 0.14 * excursion(progress);
                 Transformation::scale(size(factor, factor))
             }
             Self::GentlePulse => {
@@ -119,6 +116,11 @@ impl IconMotion {
             Self::Blink => Transformation::scale(size(1.0, 1.0 - 0.82 * (PI * progress).sin())),
         }
     }
+}
+
+/// Peak early so the glyph has time to settle without a second bounce.
+fn excursion(progress: f32) -> f32 {
+    (PI * cubic_bezier(0.33, 1.0, 0.68, 1.0)(progress)).sin()
 }
 
 /// Adds one animated glyph to an enabled, uniquely identified button.
@@ -148,15 +150,36 @@ pub trait AnimatedIconExt: StatefulInteractiveElement + ParentElement {
     fn animated_icon(self, glyph: Svg, motion: IconMotion) -> Self {
         attach_motion(self, glyph, move || motion)
     }
+
+    /// Animates a composite child, such as a full-color logo and its label, together.
+    /// The value rises from zero to one and returns to zero on pointer entry.
+    fn hover_pulse<E: IntoElement + 'static>(self, build: impl FnOnce(f32) -> E + 'static) -> Self {
+        animated_child(
+            self,
+            || IconMotion::Pulse,
+            move |frame| build(frame.map_or(0.0, |(_, progress)| excursion(progress))),
+        )
+    }
 }
 
 impl<T: StatefulInteractiveElement + ParentElement> AnimatedIconExt for T {}
 
-/// Resolve the motion once on pointer entry so idle renders never compare SVG data.
 fn attach_motion<T: AnimatedIconExt>(
     button: T,
     glyph: Svg,
     resolve: impl Fn() -> IconMotion + 'static,
+) -> T {
+    animated_child(button, resolve, move |frame| match frame {
+        Some((motion, progress)) => glyph.with_transformation(motion.transform(progress)),
+        None => glyph,
+    })
+}
+
+/// Resolve the motion once on pointer entry so idle renders never compare SVG data.
+fn animated_child<T: AnimatedIconExt, E: IntoElement + 'static>(
+    button: T,
+    resolve: impl Fn() -> IconMotion + 'static,
+    build: impl FnOnce(Option<(IconMotion, f32)>) -> E + 'static,
 ) -> T {
     let binding = Rc::new(OnceCell::<HoverTarget>::new());
     let listener = binding.clone();
@@ -181,7 +204,7 @@ fn attach_motion<T: AnimatedIconExt>(
                 cx.notify(target.view);
             }
         })
-        .child(AnimatedIcon { glyph, binding })
+        .child(AnimatedChild { build, binding })
 }
 
 #[derive(Clone, Copy)]
@@ -204,15 +227,18 @@ struct HoverTarget {
 }
 
 #[derive(IntoElement)]
-struct AnimatedIcon {
-    glyph: Svg,
+struct AnimatedChild<E: IntoElement + 'static, F: FnOnce(Option<(IconMotion, f32)>) -> E + 'static>
+{
+    build: F,
     binding: Rc<OnceCell<HoverTarget>>,
 }
 
-impl RenderOnce for AnimatedIcon {
+impl<E: IntoElement + 'static, F: FnOnce(Option<(IconMotion, f32)>) -> E + 'static> RenderOnce
+    for AnimatedChild<E, F>
+{
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         if cx.reduce_motion() {
-            return self.glyph;
+            return (self.build)(None);
         }
 
         // Element state lives only while the button is present. It needs neither
@@ -227,16 +253,15 @@ impl RenderOnce for AnimatedIcon {
             }),
         });
         let Some(play) = target.playback.get() else {
-            return self.glyph;
+            return (self.build)(None);
         };
         let progress = play.progress(cx.background_executor().now());
         if progress >= 1.0 {
             target.playback.set(None);
-            return self.glyph;
+            return (self.build)(None);
         }
         IconFrames::request(target.view, cx);
-        self.glyph
-            .with_transformation(play.motion.transform(progress))
+        (self.build)(Some((play.motion, progress)))
     }
 }
 

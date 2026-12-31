@@ -2813,6 +2813,7 @@ fn serial_summary(id: &str, name: &str, port: &str) -> SavedProfileSummary {
         id: id.to_string(),
         name: name.to_string(),
         connection_type: "serial".to_string(),
+        distro: None,
         username: None,
         host: None,
         port: None,
