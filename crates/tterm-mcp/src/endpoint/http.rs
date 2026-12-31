@@ -168,6 +168,7 @@ impl HttpEndpointServer {
             .map_err(|error| format!("Failed to start the remote MCP HTTP runtime: {error}"))?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(ServerState {
+            job_owner: next_connection_id(),
             bearer_token,
             limits,
             allowed_host,
@@ -276,6 +277,7 @@ impl HttpEndpointServer {
         }
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+            self.state.backend.connection_closed(&self.state.job_owner);
         }
         self.state.registry.clear();
     }
@@ -288,6 +290,7 @@ impl Drop for HttpEndpointServer {
 }
 
 struct ServerState {
+    job_owner: String,
     bearer_token: String,
     limits: McpLimits,
     allowed_host: AllowedHost,
@@ -350,10 +353,11 @@ impl ServerState {
         }
     }
 
-    fn create_connection(&self, remote_addr: &str, with_outbound: bool) -> NewConnection {
+    fn create_connection(&self, remote_addr: &str, legacy: bool) -> NewConnection {
         let connection_id = next_connection_id();
         let info = ConnectionInfo {
             connection_id: connection_id.clone(),
+            http_job_owner: (!legacy).then(|| self.job_owner.clone()),
             is_remote: true,
             remote_addr: Some(remote_addr.to_string()),
             ..ConnectionInfo::default()
@@ -368,7 +372,7 @@ impl ServerState {
             Some(Arc::clone(&self.activity)),
         ));
         let (close_tx, mut close_rx) = watch::channel(false);
-        if with_outbound {
+        if legacy {
             self.registry
                 .register_with_outbound(&info, close_tx, sender);
         } else {

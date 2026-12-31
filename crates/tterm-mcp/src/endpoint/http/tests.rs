@@ -1,6 +1,7 @@
 //! End-to-end tests for the loopback Streamable HTTP MCP endpoint.
 
 mod lan_https;
+mod modern;
 
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -48,7 +49,10 @@ struct TestServer {
 
 impl TestServer {
     fn start() -> Self {
-        let fake = FakeBackend::new();
+        Self::with_backend(FakeBackend::new(), McpLimits::default())
+    }
+
+    fn with_backend(fake: FakeBackend, limits: McpLimits) -> Self {
         fake.add_host(test_host("host-1", "prod-web-1", McpAccessLevel::Confirm));
         let backend: Arc<dyn McpBackend> = Arc::new(fake.clone());
         let activity = Arc::new(McpActivity::new());
@@ -56,7 +60,7 @@ impl TestServer {
             HttpEndpointConfig {
                 mode: HttpEndpointMode::LoopbackHttp { port: 0 },
                 bearer_token: TOKEN.to_string(),
-                limits: McpLimits::default(),
+                limits,
             },
             backend,
             activity,
@@ -530,32 +534,6 @@ fn stop_releases_the_loopback_port() {
         TcpStream::connect_timeout(&test.addr, Duration::from_millis(200)).is_err(),
         "the port must refuse connections after stop"
     );
-}
-
-#[test]
-fn stateless_http_neither_lists_nor_runs_jobs() {
-    let test = TestServer::start();
-    let list = test
-        .post_json(
-            &json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":modern_meta()}}),
-            &[],
-        )
-        .json();
-    let tools = list["result"]["tools"].as_array().unwrap();
-    for name in tterm_core::mcp::JOB_TOOL_NAMES {
-        assert!(!tools.iter().any(|tool| tool["name"] == name));
-        let reply = test
-            .post_json(&call_request(2, name, json!({}), Some(modern_meta())), &[])
-            .json();
-        assert_eq!(reply["result"]["isError"], true, "{reply}");
-        assert!(
-            reply["result"]["content"][0]["text"]
-                .as_str()
-                .unwrap()
-                .contains("stdio")
-        );
-    }
-    assert!(test.fake.authorize_calls().is_empty());
 }
 
 #[test]

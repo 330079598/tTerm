@@ -27,7 +27,7 @@ impl GpuiMcpBackend {
             return Err("This host does not allow starting background jobs.".to_string());
         }
         self.exec
-            .start_job(&connection.connection_id, request, cancel.watch_receiver())
+            .start_job(connection.job_owner(), request, cancel.watch_receiver())
             .await
     }
 
@@ -37,7 +37,7 @@ impl GpuiMcpBackend {
         job_id: &str,
         connection: &ConnectionInfo,
     ) -> Result<HostRef, String> {
-        let host_id = self.exec.job_host_id(&connection.connection_id, job_id)?;
+        let host_id = self.exec.job_host_id(connection.job_owner(), job_id)?;
         let catalog = self.load_catalog().await?;
         let host = visible_hosts(&catalog, connection)
             .into_iter()
@@ -55,7 +55,7 @@ impl GpuiMcpBackend {
         request: &JobPollRequest,
         connection: &ConnectionInfo,
     ) -> Result<JobPoll, String> {
-        self.exec.get_job(&connection.connection_id, request)
+        self.exec.get_job(connection.job_owner(), request)
     }
 
     /// Cancels one job owned by this connection.
@@ -64,9 +64,7 @@ impl GpuiMcpBackend {
         job_id: &str,
         connection: &ConnectionInfo,
     ) -> Result<JobSnapshot, String> {
-        self.exec
-            .cancel_job(&connection.connection_id, job_id)
-            .await
+        self.exec.cancel_job(connection.job_owner(), job_id).await
     }
 
     /// Cancels and drops every job owned by one closed connection.

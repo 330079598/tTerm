@@ -199,7 +199,7 @@ impl FakeBackend {
                 "The MCP server already has {MAX_RUNNING_JOBS} running jobs. Wait for one to finish or cancel one with cancel_job before starting another."
             ));
         }
-        let connection_id = connection.connection_id.clone();
+        let connection_id = connection.job_owner().to_owned();
         if per_connection.get(&connection_id).copied().unwrap_or(0)
             >= MAX_RUNNING_JOBS_PER_CONNECTION
         {
@@ -250,7 +250,7 @@ impl FakeBackend {
                 .jobs
                 .entries
                 .get(job_id)
-                .filter(|job| job.connection_id == connection.connection_id)
+                .filter(|job| job.connection_id == connection.job_owner())
                 .map(|job| job.host_id.clone())
                 .ok_or_else(|| no_job_message(job_id))?
         };
@@ -308,7 +308,7 @@ impl FakeBackend {
             .jobs
             .entries
             .get(&request.job_id)
-            .filter(|job| job.connection_id == connection.connection_id)
+            .filter(|job| job.connection_id == connection.job_owner())
             .ok_or_else(|| no_job_message(&request.job_id))?;
         let stdout = job.stdout.read(stdout_offset, max_bytes)?;
         let stderr = job.stderr.read(stderr_offset, max_bytes)?;
@@ -335,12 +335,12 @@ impl FakeBackend {
         connection: &ConnectionInfo,
     ) -> Result<JobSnapshot, String> {
         let mut state = lock(&self.inner.state);
-        state.jobs.enforce_completed_cap(&connection.connection_id);
+        state.jobs.enforce_completed_cap(connection.job_owner());
         let job = state
             .jobs
             .entries
             .get_mut(job_id)
-            .filter(|job| job.connection_id == connection.connection_id)
+            .filter(|job| job.connection_id == connection.job_owner())
             .ok_or_else(|| no_job_message(job_id))?;
         let cancelled = job.status == JobStatus::Running;
         if cancelled {

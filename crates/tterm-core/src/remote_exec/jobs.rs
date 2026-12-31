@@ -49,6 +49,7 @@ pub const MAX_RUNNING_JOBS: usize = 32;
 /// Maximum completed jobs kept for one connection.
 pub const MAX_COMPLETED_JOBS_PER_CONNECTION: usize = 16;
 
+const OUTPUT_TTL: Duration = Duration::from_secs(15 * 60);
 const CANCELLED: &str = "Command cancelled";
 const CANCELLED_WAIT: Duration = Duration::from_secs(5);
 
@@ -244,6 +245,7 @@ impl JobState {
 
 /// State shared between the job registry and its background collector.
 pub(super) struct JobShared {
+    finished: std::sync::OnceLock<Instant>,
     state: Mutex<JobState>,
     status: watch::Sender<JobStatus>,
 }
@@ -252,6 +254,7 @@ impl JobShared {
     fn new() -> Self {
         let (status, _receiver) = watch::channel(JobStatus::Running);
         Self {
+            finished: Default::default(),
             state: Mutex::new(JobState {
                 status: JobStatus::Running,
                 exit_status: None,
@@ -290,6 +293,7 @@ impl JobShared {
             state.signal = signal;
             state.timed_out = timed_out;
         }
+        self.finished.get_or_init(Instant::now);
         self.status.send_replace(status);
     }
 
@@ -328,16 +332,29 @@ impl RegistryState {
     }
 
     fn enforce_completed_cap(&mut self, connection_id: &str) {
+        // Expire completed output lazily on access, without one timer per job.
+        let now = Instant::now();
+        let mut count = 0;
+        self.jobs.retain(|_, entry| {
+            let Some(end) = entry.shared.finished.get() else {
+                return true;
+            };
+            if now.saturating_duration_since(*end) >= OUTPUT_TTL {
+                return false;
+            }
+            count += usize::from(entry.connection_id == connection_id);
+            true
+        });
+        if count <= MAX_COMPLETED_JOBS_PER_CONNECTION {
+            return;
+        }
         let mut completed: Vec<(u64, String)> = self
             .jobs
             .iter()
             .filter(|(_, entry)| entry.connection_id == connection_id)
-            .filter(|(_, entry)| entry.shared.status() != JobStatus::Running)
+            .filter(|(_, entry)| entry.shared.finished.get().is_some())
             .map(|(job_id, entry)| (entry.sequence, job_id.clone()))
             .collect();
-        if completed.len() <= MAX_COMPLETED_JOBS_PER_CONNECTION {
-            return;
-        }
         completed.sort_by_key(|(sequence, _)| *sequence);
         let remove = completed.len() - MAX_COMPLETED_JOBS_PER_CONNECTION;
         for (_, job_id) in completed.into_iter().take(remove) {
@@ -733,4 +750,22 @@ async fn start_channel(
         return Err(error);
     }
     Ok(channel)
+}
+
+#[cfg(test)]
+mod retention_tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn expiry_only_applies_to_finished_jobs() {
+        let registry = JobRegistry::new();
+        let (done, shared, _) = registry.reserve("owner", "host").unwrap();
+        let (live, _, _) = registry.reserve("owner", "host").unwrap();
+        shared.finish(JobStatus::Exited, Some(0), None, false);
+        tokio::time::advance(Duration::from_secs(899)).await;
+        assert!(registry.host_id("owner", &done).is_ok());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert!(registry.host_id("owner", &done).is_err());
+        assert!(registry.host_id("owner", &live).is_ok());
+    }
 }

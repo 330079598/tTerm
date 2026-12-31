@@ -118,14 +118,14 @@ pub(crate) fn visible_hosts(catalog: &Catalog, connection: &ConnectionInfo) -> V
             );
             let mut summary =
                 host_summary(&record.summary, &grant, &HostMetadata::default(), &options)?;
-            summary.allowed_tools.retain(|name| {
-                connection.supports_tool(name)
-                    && (!catalog.settings.allowed_local_paths.is_empty()
-                        || !matches!(
-                            name.as_str(),
-                            tterm_core::mcp::TOOL_SFTP_UPLOAD | tterm_core::mcp::TOOL_SFTP_DOWNLOAD
-                        ))
-            });
+            if catalog.settings.allowed_local_paths.is_empty() {
+                summary.allowed_tools.retain(|name| {
+                    !matches!(
+                        name.as_str(),
+                        tterm_core::mcp::TOOL_SFTP_UPLOAD | tterm_core::mcp::TOOL_SFTP_DOWNLOAD
+                    )
+                });
+            }
             Some(summary)
         })
         .collect()

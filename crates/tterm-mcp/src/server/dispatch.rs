@@ -651,8 +651,7 @@ async fn run_tools_list(shared: Arc<SharedConnection>, request: RpcRequest, era:
             return;
         }
     };
-    let mut specs = crate::tools::registry::visible_tool_specs(&context);
-    specs.retain(|spec| connection.supports_tool(spec.name));
+    let specs = crate::tools::registry::visible_tool_specs(&context);
     let names: Vec<String> = specs.iter().map(|spec| spec.name.to_string()).collect();
     shared.note_visible_tools(names);
     let mut tools = Vec::with_capacity(specs.len());

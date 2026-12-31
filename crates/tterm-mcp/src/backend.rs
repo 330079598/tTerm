@@ -66,6 +66,8 @@ pub struct TabContext {
 pub struct ConnectionInfo {
     /// A unique id assigned when this connection is accepted.
     pub connection_id: String,
+    /// Stable only within one authenticated HTTP listener lifetime.
+    pub http_job_owner: Option<String>,
     /// The self-reported client name.
     pub client_name: Option<String>,
     /// The self-reported client version.
@@ -89,11 +91,11 @@ pub struct ConnectionInfo {
 }
 
 impl ConnectionInfo {
-    /// Stateless HTTP drops the owning connection after each response.
-    pub fn supports_tool(&self, name: &str) -> bool {
-        !(self.is_remote
-            && self.era == Era::Modern
-            && tterm_core::mcp::JOB_TOOL_NAMES.contains(&name))
+    /// Keep authorization and audit connection IDs separate from job ownership.
+    pub fn job_owner(&self) -> &str {
+        self.http_job_owner
+            .as_deref()
+            .unwrap_or(&self.connection_id)
     }
 }
 

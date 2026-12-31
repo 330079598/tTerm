@@ -236,12 +236,6 @@ async fn call_tool(
     progress: ProgressReporter,
     capture: &mut AuditCapture,
 ) -> Result<ToolCallResult, ToolCallError> {
-    if !connection.supports_tool(name) {
-        return Err(access::deny(
-            capture,
-            "Background jobs require stdio or a session-based HTTP connection.".into(),
-        ));
-    }
     let arguments = parse_arguments(arguments)?;
     match name {
         TOOL_LIST_HOSTS => {
