@@ -9,6 +9,7 @@
       "parentProcess": "父进程",
       "unknown": "未知",
       "target": "目标",
+      "logTarget": "所有可见会话",
       "localTarget": "本机",
       "host": "主机",
       "groupPath": "分组",

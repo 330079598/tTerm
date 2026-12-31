@@ -712,7 +712,7 @@ fn read_session_argument_rows_show_tab_mode_lines_and_escape_controls() {
 }
 
 #[test]
-fn search_session_logs_approval_names_the_host_or_local_target() {
+fn search_session_logs_approval_names_the_host_or_all_visible_sessions() {
     let locale = Locale::new(Language::En);
     let mut prompt = tunnel_approval_prompt(TOOL_SEARCH_SESSION_LOGS);
     prompt.tool_class = ToolClass::SessionRead;
@@ -726,7 +726,7 @@ fn search_session_logs_approval_names_the_host_or_local_target() {
     prompt.host_name = None;
     assert_eq!(
         action_summary(&locale, &prompt),
-        "Search session logs on this computer"
+        "Search session logs on all visible sessions"
     );
 }
 

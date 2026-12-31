@@ -10,12 +10,19 @@ use tterm_core::mcp::{
 
 use crate::locale::Locale;
 
+/// A search without a host can include all visible SSH logs.
+pub(super) fn fallback_target(locale: &Locale, prompt: &McpApprovalRequest) -> String {
+    let key = if prompt.tool_name == TOOL_SEARCH_SESSION_LOGS {
+        keys::mcp::APPROVAL_LOG_TARGET
+    } else {
+        keys::mcp::APPROVAL_LOCAL_TARGET
+    };
+    translate(locale, TranslationRequest::new(key))
+}
+
 /// Builds the plain-language action line for one approval request.
 pub(crate) fn action_summary(locale: &Locale, prompt: &McpApprovalRequest) -> String {
-    let local = translate(
-        locale,
-        TranslationRequest::new(keys::mcp::APPROVAL_LOCAL_TARGET),
-    );
+    let local = fallback_target(locale, prompt);
     let target = prompt
         .host_name
         .clone()

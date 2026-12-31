@@ -245,7 +245,7 @@ fn remote_connections_are_capped_at_confirm_and_ignore_temporary_grants() {
         McpAccessLevel::Trusted,
         McpAccessLevel::FullyTrusted,
     ] {
-        for class in [ToolClass::Exec, ToolClass::Write, ToolClass::SessionRead] {
+        for class in [ToolClass::Exec, ToolClass::Write] {
             let grant = TemporaryGrant::new("host-1", class, 100, 300)
                 .expect("temporary grant should be allowed");
             let remote = PolicyInput {
@@ -329,25 +329,27 @@ fn temporary_grant_never_lifts_a_deny() {
 }
 
 #[test]
-fn session_write_is_never_eligible_for_temporary_grants() {
-    assert!(TemporaryGrant::new("host-1", ToolClass::SessionWrite, 0, 600).is_err());
-    let forged = TemporaryGrant {
-        host_id: "host-1".to_string(),
-        tool_class: ToolClass::SessionWrite,
-        expires_at_secs: 600,
-    };
-    let policy_input = PolicyInput {
-        enabled: true,
-        host_id: Some("host-1".to_string()),
-        host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
-        tool_class: ToolClass::SessionWrite,
-        temporary_grants: vec![forged],
-        now_secs: 10,
-        ..PolicyInput::default()
-    };
-    match decide(&policy_input) {
-        PolicyDecision::Confirm(spec) => assert!(!spec.temporary_grant_eligible),
-        other => panic!("expected confirm, got {other:?}"),
+fn session_access_always_requires_a_fresh_approval() {
+    for class in [ToolClass::SessionRead, ToolClass::SessionWrite] {
+        assert!(TemporaryGrant::new("host-1", class, 0, 600).is_err());
+        let forged = TemporaryGrant {
+            host_id: "host-1".to_string(),
+            tool_class: class,
+            expires_at_secs: 600,
+        };
+        let policy_input = PolicyInput {
+            enabled: true,
+            host_id: Some("host-1".to_string()),
+            host_grant: HostGrant::new(McpAccessLevel::FullyTrusted),
+            tool_class: class,
+            temporary_grants: vec![forged],
+            now_secs: 10,
+            ..PolicyInput::default()
+        };
+        match decide(&policy_input) {
+            PolicyDecision::Confirm(spec) => assert!(!spec.temporary_grant_eligible),
+            other => panic!("expected confirm, got {other:?}"),
+        }
     }
 }
 

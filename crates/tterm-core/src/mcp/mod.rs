@@ -249,11 +249,9 @@ impl ToolClass {
 
     /// Whether the user may temporarily allow this class after an approval.
     ///
-    /// `SessionWrite` is deliberately never eligible: typing into a live tab
-    /// can land in a password prompt or an interactive program, so every call
-    /// needs its own approval.
+    /// A session can change contents or enter a password prompt between calls.
     pub fn temporary_grant_eligible(self) -> bool {
-        matches!(self, Self::Exec | Self::Write | Self::SessionRead)
+        matches!(self, Self::Exec | Self::Write)
     }
 }
 

@@ -14,6 +14,7 @@ translation_keys! {
     APPROVAL_PARENT_PROCESS => "mcp.approval.parentProcess",
     APPROVAL_UNKNOWN => "mcp.approval.unknown",
     APPROVAL_TARGET => "mcp.approval.target",
+    APPROVAL_LOG_TARGET => "mcp.approval.logTarget",
     APPROVAL_LOCAL_TARGET => "mcp.approval.localTarget",
     APPROVAL_HOST => "mcp.approval.host",
     APPROVAL_GROUP_PATH => "mcp.approval.groupPath",

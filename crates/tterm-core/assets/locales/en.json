@@ -9,6 +9,7 @@
       "parentProcess": "Parent process",
       "unknown": "Unknown",
       "target": "Target",
+      "logTarget": "all visible sessions",
       "localTarget": "this computer",
       "host": "Host",
       "groupPath": "Group",

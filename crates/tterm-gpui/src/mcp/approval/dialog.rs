@@ -110,10 +110,7 @@ fn load_text(
         ),
         unknown: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_UNKNOWN)),
         target: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_TARGET)),
-        local_target: translate(
-            locale,
-            TranslationRequest::new(keys::mcp::APPROVAL_LOCAL_TARGET),
-        ),
+        local_target: super::model::fallback_target(locale, prompt),
         host: translate(locale, TranslationRequest::new(keys::mcp::APPROVAL_HOST)),
         group_path: translate(
             locale,
