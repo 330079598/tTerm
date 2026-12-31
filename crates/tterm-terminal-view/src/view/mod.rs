@@ -50,6 +50,8 @@ mod context_menu_tests;
 #[cfg(test)]
 mod highlight_tests;
 #[cfg(test)]
+mod ime_cursor_tests;
+#[cfg(test)]
 mod ime_tests;
 #[cfg(test)]
 mod input_tests;

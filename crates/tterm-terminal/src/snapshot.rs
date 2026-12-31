@@ -99,6 +99,20 @@ impl Cursor {
     }
 }
 
+/// Cursor information for input events that arrive before the next frame.
+/// A hidden cursor may be replaced by a caret drawn in the cells themselves.
+pub enum CursorUpdate {
+    /// The application is showing the terminal cursor.
+    Visible(GridPoint),
+    /// The application is drawing with the terminal cursor hidden.
+    Hidden {
+        /// The real cursor's position, even while invisible.
+        point: GridPoint,
+        /// The visible rows, for locating a caret after releasing the model lock.
+        rows: Vec<Row>,
+    },
+}
+
 /// One row of the visible grid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {

@@ -144,7 +144,11 @@ impl TerminalView {
 
         let origin = layout::grid_origin(content, scale_factor);
         self.input_origin = Some(origin);
-        self.composition.refresh(&data.snapshot, now);
+        self.composition.refresh(
+            &data.snapshot,
+            previous_frame.as_ref().map(|frame| &frame.snapshot),
+            now,
+        );
         self.prepare_ime(&data, content, origin, window, cx);
         let smooth_cursor_paint = self.smooth_cursor_frame(
             SmoothCursorFrameRequest {

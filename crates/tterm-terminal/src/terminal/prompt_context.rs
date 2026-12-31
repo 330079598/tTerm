@@ -1,4 +1,4 @@
-//! Non-destructive prompt-line reading for password-prompt detection.
+//! Non-destructive reads of the live prompt and cursor between frames.
 //!
 //! Password-prompt checks run after every SSH output batch, outside the view's
 //! render loop. Calling [`Terminal::snapshot`] there would consume Alacritty's
@@ -11,10 +11,11 @@ use alacritty_terminal::grid::{Dimensions as _, Grid, Row};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell as AnsiCell, Flags};
 
-use super::Terminal;
+use super::{Terminal, copy_rows};
 use crate::grid::GridSize;
 use crate::grid_text;
 use crate::js_text::{js_trim, utf16_len};
+use crate::snapshot::{CursorShape, CursorUpdate, Snapshot};
 use crate::sudo_prompt::context::{MAX_CONTEXT_LINES, MAX_SCAN_ROWS};
 use crate::sudo_prompt::{MAX_PROMPT_CHARS, PromptLineContext};
 
@@ -53,6 +54,29 @@ impl Terminal {
             line,
             preceding_lines,
         }
+    }
+
+    /// Reads a newer cursor without consuming damage meant for the renderer.
+    ///
+    /// Only a change to the live screen with a hidden cursor needs a copy of
+    /// the cells. A resize or scroll must wait for matching frame geometry.
+    pub fn cursor_update(&self, frame: &Snapshot) -> Option<CursorUpdate> {
+        let state = self.state.lock();
+        let term = &state.term;
+        if state.content_version == frame.content_version()
+            || frame.is_scrolled_back()
+            || term.grid().display_offset() != 0
+            || frame.grid() != GridSize::new(term.columns(), term.screen_lines())
+        {
+            return None;
+        }
+        let content = term.renderable_content();
+        let point = content.cursor.point.into();
+        if CursorShape::from(content.cursor.shape) != CursorShape::Hidden {
+            return Some(CursorUpdate::Visible(point));
+        }
+        let (rows, _) = copy_rows(content.display_iter, frame.grid());
+        Some(CursorUpdate::Hidden { point, rows })
     }
 
     /// Returns the cursor's visible screen row and column with the grid size.
@@ -136,7 +160,8 @@ fn row_text_prefix(row: &Row<AnsiCell>, end: usize, trim_right: bool) -> String 
 #[cfg(test)]
 mod tests {
     use crate::damage::Damage;
-    use crate::grid::{CellSize, GridSize};
+    use crate::grid::{CellSize, GridPoint, GridSize};
+    use crate::snapshot::CursorUpdate;
     use crate::terminal::{Config, Scroll, Terminal};
 
     fn terminal(columns: usize, lines: usize) -> Terminal {
@@ -145,6 +170,28 @@ mod tests {
             GridSize::new(columns, lines),
             CellSize::new(8, 16),
         )
+    }
+
+    #[test]
+    fn cursor_updates_preserve_damage_and_require_matching_geometry() {
+        let model = terminal(80, 24);
+        let frame = model.snapshot();
+        assert!(model.cursor_update(&frame).is_none());
+        model.write(b"\x1b[?25l\x1b[4;6H\x1b[7m \x1b[0m\x1b[24;1H");
+        let Some(CursorUpdate::Hidden { point, rows }) = model.cursor_update(&frame) else {
+            panic!("expected an updated hidden cursor");
+        };
+        assert_eq!(point, GridPoint::new(23, 0));
+        assert!(rows[3].cells()[5].attributes.inverse);
+        let frame = model.snapshot();
+        assert!(frame.damage().rows().iter().any(|d| d.line == 3));
+        model.write(b"\x1b[4;6H\x1b[?25h");
+        let Some(CursorUpdate::Visible(point)) = model.cursor_update(&frame) else {
+            panic!("expected an updated visible cursor");
+        };
+        assert_eq!(point, GridPoint::new(3, 5));
+        model.resize(GridSize::new(100, 40), CellSize::new(8, 16));
+        assert!(model.cursor_update(&frame).is_none());
     }
 
     #[test]
