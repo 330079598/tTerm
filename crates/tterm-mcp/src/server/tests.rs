@@ -101,7 +101,7 @@ async fn modern_discover_list_and_call_include_result_type() {
     );
     assert_eq!(
         discover["result"]["capabilities"]["tools"]["listChanged"],
-        true
+        false
     );
     assert_eq!(discover["result"]["ttlMs"], 0);
     assert_eq!(discover["result"]["cacheScope"], "private");
@@ -759,8 +759,8 @@ async fn legacy_initialize_and_modern_discover_declare_resources_and_prompts() {
     .await;
     let discover = conn.recv().await;
     let modern = &discover["result"]["capabilities"];
-    assert_eq!(modern["tools"]["listChanged"], true);
-    assert_eq!(modern["resources"]["subscribe"], true);
+    assert_eq!(modern["tools"]["listChanged"], false);
+    assert_eq!(modern["resources"]["subscribe"], false);
     assert_eq!(modern["resources"]["listChanged"], false);
     assert_eq!(modern["prompts"]["listChanged"], false);
     assert!(modern["logging"].is_object());

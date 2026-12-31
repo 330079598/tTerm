@@ -177,7 +177,7 @@ fn denied(value: &Value, needle: &str) {
 fn modern_discover_call(c: &mut BridgeClient) {
     let d = modern_list(c, 1, "server/discover");
     assert_eq!(d["supportedVersions"][0], "2026-07-28");
-    assert_eq!(d["capabilities"]["resources"]["subscribe"], true);
+    assert_eq!(d["capabilities"]["resources"]["subscribe"], false);
     assert!(d["capabilities"]["prompts"].is_object());
     assert_eq!(d["ttlMs"], 0);
     assert_eq!(d["cacheScope"], "private");
@@ -210,11 +210,17 @@ fn modern_resources(c: &mut BridgeClient, backend: &E2eBackend) {
     assert_eq!(resource_json(&metrics)["uptime_secs"], 4242);
     let screen = modern_uri(c, 8, "resources/read", SCREEN);
     assert_eq!(screen["contents"][0]["text"], "initial screen output");
-    modern_uri(c, 9, "resources/subscribe", SCREEN);
+    for (id, method) in [
+        (9, "resources/subscribe"),
+        (10, "resources/unsubscribe"),
+        (16, "subscriptions/listen"),
+    ] {
+        let reply = c
+            .request(id, method, modern_params(json!({"uri":SCREEN})))
+            .0;
+        assert_eq!(reply["error"]["code"], -32601);
+    }
     backend.set_screen("tab-1", "updated screen output");
-    let updated = c.wait_for("notifications/resources/updated");
-    assert_eq!(updated["params"]["uri"], SCREEN);
-    modern_uri(c, 10, "resources/unsubscribe", SCREEN);
     backend.set_session_read_approval(SessionReadApproval::Deny);
     let args = json!({ "session": "tab-1", "mode": "screen" });
     let read = modern_call(c, 11, "read_session", args);
@@ -229,7 +235,8 @@ fn modern_prompts_shutdown(c: &mut BridgeClient, server: &mut EndpointServer) {
     let logged = c.request(14, "logging/setLevel", params).0;
     result(&logged);
     server.notify_tools_changed();
-    let _ = c.wait_for(CHANGED);
+    let (_, notifications) = c.request(15, "ping", modern_params(json!({})));
+    assert!(!notifications.iter().any(|n| n["method"] == CHANGED));
     server.stop();
     let log = c.wait_for("notifications/message");
     let data = log["params"]["data"].as_str().unwrap();
@@ -280,9 +287,27 @@ fn offline_flow(c: &mut BridgeClient) {
 #[test]
 fn stdio_binary_legacy_2025_11_25_and_offline_end_to_end() {
     let (dir, id) = scope("legacy");
-    let mut server = start_endpoint(&id, &dir, E2eBackend::new());
+    let backend = E2eBackend::new();
+    let mut server = start_endpoint(&id, &dir, backend.clone());
     let mut client = BridgeClient::start(&id, &dir);
     legacy_online_flow(&mut client);
+    result(
+        &client
+            .request(5, "resources/subscribe", json!({"uri":SCREEN}))
+            .0,
+    );
+    backend.set_screen("tab-1", "legacy screen update");
+    assert_eq!(
+        client.wait_for("notifications/resources/updated")["params"]["uri"],
+        SCREEN
+    );
+    result(
+        &client
+            .request(6, "resources/unsubscribe", json!({"uri":SCREEN}))
+            .0,
+    );
+    server.notify_tools_changed();
+    client.wait_for(CHANGED);
     assert!(client.finish().success());
     server.stop();
     let _ = std::fs::remove_dir_all(&dir);

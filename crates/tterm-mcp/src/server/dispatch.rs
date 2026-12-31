@@ -137,7 +137,11 @@ fn handle_initialize(shared: &Arc<SharedConnection>, request: RpcRequest) {
     };
     let version = messages::negotiate_legacy_version(params.protocol_version.as_deref());
     shared.set_legacy_connection(version, params.client_name, params.client_version);
-    let result = messages::legacy_initialize_result(version);
+    let mut result = messages::legacy_initialize_result(version);
+    if shared.connection_info().is_remote {
+        result["capabilities"]["resources"]["subscribe"] = json!(false);
+        result["capabilities"]["tools"]["listChanged"] = json!(false);
+    }
     shared.send(jsonrpc::success_response(&request.id, result));
 }
 
@@ -198,8 +202,12 @@ fn dispatch_for_era(
             shared.send(jsonrpc::success_response(&request.id, result));
         }
         "resources/read" => start_resources_read(shared, request, tasks, era),
-        "resources/subscribe" => start_resources_subscribe(shared, request, tasks, era),
-        "resources/unsubscribe" => handle_resources_unsubscribe(shared, request, era),
+        "resources/subscribe" if era == Era::Legacy && !shared.connection_info().is_remote => {
+            start_resources_subscribe(shared, request, tasks, era)
+        }
+        "resources/unsubscribe" if era == Era::Legacy && !shared.connection_info().is_remote => {
+            handle_resources_unsubscribe(shared, request, era)
+        }
         "prompts/list" => {
             let result = messages::prompts_list_result(era, prompts::static_prompts());
             shared.send(jsonrpc::success_response(&request.id, result));
@@ -643,7 +651,8 @@ async fn run_tools_list(shared: Arc<SharedConnection>, request: RpcRequest, era:
             return;
         }
     };
-    let specs = crate::tools::registry::visible_tool_specs(&context);
+    let mut specs = crate::tools::registry::visible_tool_specs(&context);
+    specs.retain(|spec| connection.supports_tool(spec.name));
     let names: Vec<String> = specs.iter().map(|spec| spec.name.to_string()).collect();
     shared.note_visible_tools(names);
     let mut tools = Vec::with_capacity(specs.len());
@@ -666,6 +675,9 @@ async fn run_tools_list(shared: Arc<SharedConnection>, request: RpcRequest, era:
 
 async fn refresh_tool_list(shared: &Arc<SharedConnection>) {
     let connection = shared.connection_info();
+    if connection.era != Era::Legacy || connection.is_remote {
+        return;
+    }
     let Ok(context) = shared.backend.list_tools_context(&connection).await else {
         return;
     };

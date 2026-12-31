@@ -116,7 +116,12 @@ pub(crate) fn visible_hosts(catalog: &Catalog, connection: &ConnectionInfo) -> V
                 &catalog.grants,
                 catalog.settings.default_access,
             );
-            host_summary(&record.summary, &grant, &HostMetadata::default(), &options)
+            let mut summary =
+                host_summary(&record.summary, &grant, &HostMetadata::default(), &options)?;
+            summary
+                .allowed_tools
+                .retain(|name| connection.supports_tool(name));
+            Some(summary)
         })
         .collect()
 }

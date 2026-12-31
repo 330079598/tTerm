@@ -38,6 +38,7 @@ pub struct ConnectedClient {
 }
 
 struct ClientEntry {
+    era: messages::Era,
     client: ConnectedClient,
     close: watch::Sender<bool>,
     outbound: Option<mpsc::UnboundedSender<Value>>,
@@ -62,6 +63,7 @@ impl ClientRegistry {
         lock(&self.inner).insert(
             info.connection_id.clone(),
             ClientEntry {
+                era: info.era,
                 client,
                 close,
                 outbound: None,
@@ -80,6 +82,7 @@ impl ClientRegistry {
         lock(&self.inner).insert(
             info.connection_id.clone(),
             ClientEntry {
+                era: info.era,
                 client,
                 close,
                 outbound: Some(outbound),
@@ -105,6 +108,10 @@ impl ClientRegistry {
     fn broadcast(&self, message: Value) {
         let senders: Vec<mpsc::UnboundedSender<Value>> = lock(&self.inner)
             .values()
+            .filter(|entry| {
+                (entry.era == messages::Era::Legacy && !entry.client.is_remote)
+                    || message["method"] != "notifications/tools/list_changed"
+            })
             .filter_map(|entry| entry.outbound.clone())
             .collect();
         for sender in senders {
@@ -123,8 +130,10 @@ impl ClientRegistry {
         connection_id: &str,
         client_name: Option<String>,
         client_version: Option<String>,
+        era: messages::Era,
     ) {
         if let Some(entry) = lock(&self.inner).get_mut(connection_id) {
+            entry.era = era;
             entry.client.client_name = client_name;
             entry.client.client_version = client_version;
         }

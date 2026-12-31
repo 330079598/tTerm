@@ -88,6 +88,15 @@ pub struct ConnectionInfo {
     pub remote_addr: Option<String>,
 }
 
+impl ConnectionInfo {
+    /// Stateless HTTP drops the owning connection after each response.
+    pub fn supports_tool(&self, name: &str) -> bool {
+        !(self.is_remote
+            && self.era == Era::Modern
+            && tterm_core::mcp::JOB_TOOL_NAMES.contains(&name))
+    }
+}
+
 static NEXT_CONNECTION_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// Returns a process-unique id for one accepted MCP connection.

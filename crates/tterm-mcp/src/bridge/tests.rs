@@ -469,7 +469,7 @@ fn offline_bridge_modern_resource_and_prompt_lists_include_cache_hints() {
     let discover = bridge.recv();
     assert_eq!(
         discover["result"]["capabilities"]["resources"]["subscribe"],
-        true
+        false
     );
     assert_eq!(
         discover["result"]["capabilities"]["prompts"]["listChanged"],

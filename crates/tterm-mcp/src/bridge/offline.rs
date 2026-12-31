@@ -39,6 +39,10 @@ pub(crate) struct OfflineState {
 }
 
 impl OfflineState {
+    pub(super) fn is_legacy(&self) -> bool {
+        self.era == Era::Legacy
+    }
+
     /// Creates a state with no negotiated era.
     pub(crate) fn new() -> Self {
         Self::default()
@@ -218,6 +222,12 @@ fn dispatch(
             let result =
                 messages::resource_templates_list_result(era, resources::resource_templates());
             OfflineAction::Reply(jsonrpc::success_response(&request.id, result))
+        }
+        "resources/subscribe" | "resources/unsubscribe" if era == Era::Modern => {
+            OfflineAction::Reply(jsonrpc::error_response(
+                Some(&request.id),
+                &RpcError::method_not_found(&request.method),
+            ))
         }
         "resources/read" | "resources/subscribe" | "resources/unsubscribe" => {
             let result = messages::add_result_type(era, ToolCallResult::error(message).to_value());

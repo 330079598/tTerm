@@ -254,7 +254,7 @@ impl SharedConnection {
         let Some(registry) = &self.registry else {
             return;
         };
-        registry.set_client_identity(&identity.0, identity.1, identity.2);
+        registry.set_client_identity(&identity.0, identity.1, identity.2, self.current_era());
     }
 
     /// Counts one accepted `tools/call` request for this connection.
@@ -339,7 +339,7 @@ impl SharedConnection {
             *guard = Some(names);
             changed
         };
-        if changed {
+        if changed && self.current_era() == Era::Legacy && !self.connection_info().is_remote {
             self.send(jsonrpc::notification_message(
                 "notifications/tools/list_changed",
                 json!({}),

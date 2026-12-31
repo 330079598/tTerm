@@ -123,7 +123,7 @@ impl Session {
                     }
                 }
                 _ = watch.tick(), if self.online.is_none() => {
-                    if self.watch_endpoint_ready() && self.try_connect().await {
+                    if self.watch_endpoint_ready() && self.try_connect().await && self.offline.is_legacy() {
                         let notification = jsonrpc::notification_message(
                             "notifications/tools/list_changed",
                             json!({}),

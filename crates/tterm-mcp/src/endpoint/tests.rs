@@ -842,7 +842,7 @@ async fn stopping_the_endpoint_cancels_in_flight_calls_and_disconnects_clients()
 }
 
 #[tokio::test]
-async fn notify_tools_changed_broadcasts_to_connected_clients() {
+async fn notify_tools_changed_requires_a_legacy_handshake() {
     let dir = test_dir("notify-tools");
     let identifier = identifier("notify-tools");
     let fake = basic_fake();
@@ -856,6 +856,15 @@ async fn notify_tools_changed_broadcasts_to_connected_clients() {
     assert!(
         wait_until(|| server.clients().len() == 1, Duration::from_secs(2)).await,
         "the client did not register"
+    );
+    server.notify_tools_changed();
+    client
+        .send_value(&initialize_request(2, "2025-06-18"))
+        .await;
+    assert_eq!(
+        client.recv().await["id"],
+        2,
+        "no notification before initialize"
     );
     server.notify_tools_changed();
     let notification = client.recv().await;
