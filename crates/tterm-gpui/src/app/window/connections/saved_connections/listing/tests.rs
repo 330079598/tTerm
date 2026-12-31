@@ -84,6 +84,28 @@ fn ids(listing: &ProfileListing) -> Vec<&str> {
 }
 
 #[test]
+fn row_indices_follow_visibility_and_reloads_without_changing_saved_order() {
+    let web = summary("web", "Web", "web.example", "deploy", Some("Prod"));
+    let api = summary("api", "API", "api.example", "alice", Some("Dev"));
+    let mut listing = listing(&[web.clone(), api]);
+    assert_eq!(listing.row_index("api"), Some(0));
+    assert_eq!(listing.row_index("web"), Some(1));
+    listing.toggle_group("Dev");
+    assert_eq!(listing.row_index("api"), None);
+    assert_eq!(listing.row_index("web"), Some(0));
+    listing.set_query("alice".into());
+    assert_eq!(listing.row_index("api"), Some(0));
+    assert_eq!(listing.row_index("web"), None);
+    listing.replace_profiles(&[web]);
+    assert!(listing.profile("api").is_none());
+    assert_eq!(listing.row_index("web"), None);
+    listing.set_query(String::new());
+    assert_eq!(listing.row_index("web"), Some(0));
+    listing.clear_profiles();
+    assert!(listing.profile("web").is_none());
+}
+
+#[test]
 fn nests_group_paths_and_counts_every_profile_inside() {
     let listing = listing(&[
         summary("web", "Web", "web.example", "deploy", Some("Prod / Web")),
@@ -926,9 +948,7 @@ fn rich_summary(
 }
 
 #[gpui_kit::test]
-fn hovering_connection_info_moves_its_logo_and_text_once_without_moving_controls(
-    cx: &mut TestAppContext,
-) {
+fn the_distro_stays_centered_while_the_row_animates_at_120_hz(cx: &mut TestAppContext) {
     let mut harness = harness(cx);
     let root = harness.root.clone();
     let mut web = SavedProfileSummary::from(rich_summary("web", "Web", 22, "key", &[]));
@@ -942,24 +962,32 @@ fn hovering_connection_info_moves_its_logo_and_text_once_without_moving_controls
     });
     open_picker(&mut harness);
     let visual = &mut *harness.visual;
-    let advance = |visual: &mut VisualTestContext, ms| {
-        visual.executor().advance_clock(Duration::from_millis(ms));
+    let advance = |visual: &mut VisualTestContext, elapsed| {
+        visual.executor().advance_clock(elapsed);
+        let callbacks = visual.update(|window, cx| window.simulate_next_frame(cx));
         visual.run_until_parked();
+        callbacks
     };
-    advance(visual, 300);
+    assert!(advance(visual, Duration::from_millis(300)) > 0);
     let icon = "saved-connections-row-icon-0";
     let metadata = "saved-connections-row-meta-web";
     let action = "saved-connections-row-connect-0";
     let logo = visual.debug_bounds(icon).expect("distro logo");
     let line = visual.debug_bounds(metadata).expect("connection details");
     let button = visual.debug_bounds(action).expect("connect button");
+    let row = visual
+        .debug_bounds("saved-connections-row-0")
+        .expect("connection row");
     assert_eq!(logo.size, size(px(20.), px(20.)));
+    assert!((logo.center().y - row.center().y).abs() <= px(0.5));
     visual.simulate_mouse_move(line.center(), None, Default::default());
-    advance(visual, 65);
-    assert!(visual.debug_bounds(icon).unwrap().top() < logo.top());
+    for _ in 0..8 {
+        assert!(advance(visual, Duration::from_secs(1) / 120) > 0);
+        assert_eq!(visual.debug_bounds(icon), Some(logo));
+        assert_eq!(visual.debug_bounds(action), Some(button));
+    }
     assert!(visual.debug_bounds(metadata).unwrap().left() > line.left());
-    assert_eq!(visual.debug_bounds(action), Some(button));
-    advance(visual, 350);
+    advance(visual, Duration::from_millis(350));
     assert_eq!(visual.debug_bounds(icon), Some(logo));
     assert_eq!(visual.debug_bounds(metadata), Some(line));
 }
@@ -980,10 +1008,15 @@ fn reduced_motion_keeps_the_default_icon_and_connection_details_still(cx: &mut T
     let icon = "saved-connections-row-icon-0";
     let metadata = "saved-connections-row-meta-web";
     let server = visual.debug_bounds(icon).expect("default server icon");
+    let row = visual
+        .debug_bounds("saved-connections-row-0")
+        .expect("connection row");
     let line = visual.debug_bounds(metadata).expect("connection details");
     assert_eq!(server.size, size(px(16.), px(16.)));
+    assert!((server.center().y - row.center().y).abs() <= px(0.5));
     visual.simulate_mouse_move(server.center(), None, Default::default());
     visual.executor().advance_clock(Duration::from_millis(65));
+    visual.update(|window, cx| window.simulate_next_frame(cx));
     visual.run_until_parked();
     assert_eq!(visual.debug_bounds(icon), Some(server));
     assert_eq!(visual.debug_bounds(metadata), Some(line));

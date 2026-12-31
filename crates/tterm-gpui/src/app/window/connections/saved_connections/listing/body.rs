@@ -203,8 +203,8 @@ impl SavedConnectionsUi {
             .gap(px(8.0))
             .role(Role::ListBox)
             .aria_label(aria_label);
-        for (index, id) in self.listing.visible_ids().iter().enumerate() {
-            if let Some(row) = self.listing_row(id, index, true, cx) {
+        for id in self.listing.visible_ids() {
+            if let Some(row) = self.listing_row(id, true, cx) {
                 list = list.child(row);
             }
         }
@@ -273,9 +273,7 @@ impl SavedConnectionsUi {
                 .role(Role::ListBox)
                 .aria_label(node.path.clone());
             for profile in &node.profiles {
-                if let Some(index) = self.listing.row_index(&profile.id)
-                    && let Some(row) = self.listing_row(&profile.id, index, false, cx)
-                {
+                if let Some(row) = self.listing_row(&profile.id, false, cx) {
                     rows = rows.child(row);
                 }
             }
@@ -311,9 +309,7 @@ impl SavedConnectionsUi {
             .role(Role::ListBox)
             .aria_label(label);
         for profile in self.listing.ungrouped() {
-            if let Some(index) = self.listing.row_index(&profile.id)
-                && let Some(row) = self.listing_row(&profile.id, index, false, cx)
-            {
+            if let Some(row) = self.listing_row(&profile.id, false, cx) {
                 rows = rows.child(row);
             }
         }

@@ -93,6 +93,8 @@ pub(super) struct ListingOptions {
 struct ListedProfile {
     summary: SavedProfileSummary,
     search: SavedProfile,
+    /// The keyboard and drawing order, absent when filtered or collapsed.
+    row_index: Option<usize>,
 }
 
 impl ListedProfile {
@@ -150,7 +152,11 @@ impl ListedProfile {
             }),
             local_terminal: None,
         };
-        Self { summary, search }
+        Self {
+            summary,
+            search,
+            row_index: None,
+        }
     }
 
     fn summary(&self) -> &SavedProfileSummary {
@@ -166,6 +172,8 @@ impl ListedProfile {
 /// decide that order.
 pub(super) struct ProfileListing {
     entries: Vec<ListedProfile>,
+    /// The entries stay in saved order. Looking up each drawn row must not scan them.
+    by_id: HashMap<String, usize>,
     tree: GroupTree,
     query: String,
     collapsed: HashSet<String>,
@@ -179,6 +187,7 @@ impl Default for ProfileListing {
     fn default() -> Self {
         Self {
             entries: Vec::new(),
+            by_id: HashMap::new(),
             tree: build_group_tree(&[], &[]),
             query: String::new(),
             collapsed: HashSet::new(),
@@ -202,6 +211,12 @@ impl ProfileListing {
             .map(Into::into)
             .map(ListedProfile::new)
             .collect();
+        self.by_id = self
+            .entries
+            .iter()
+            .enumerate()
+            .map(|(index, entry)| (entry.summary.id.clone(), index))
+            .collect();
         let groups = projected_groups(&self.entries);
         let searchable: Vec<SavedProfile> = self
             .entries
@@ -215,6 +230,7 @@ impl ProfileListing {
     /// Drops the rows without forgetting the chosen order or collapsed groups.
     pub(super) fn clear_profiles(&mut self) {
         self.entries.clear();
+        self.by_id.clear();
         self.tree = build_group_tree(&[], &[]);
         self.visible.clear();
     }
@@ -284,7 +300,7 @@ impl ProfileListing {
     }
 
     pub(super) fn is_visible(&self, id: &str) -> bool {
-        self.visible.iter().any(|visible| visible == id)
+        self.row_index(id).is_some()
     }
 
     pub(super) fn first_visible_id(&self) -> Option<&str> {
@@ -322,11 +338,11 @@ impl ProfileListing {
     }
 
     pub(super) fn row_index(&self, id: &str) -> Option<usize> {
-        self.visible.iter().position(|visible| visible == id)
+        self.profile(id)?.row_index
     }
 
     fn profile(&self, id: &str) -> Option<&ListedProfile> {
-        self.entries.iter().find(|entry| entry.summary.id == id)
+        self.entries.get(*self.by_id.get(id)?)
     }
 
     pub(super) fn is_collapsed(&self, key: &str) -> bool {
@@ -367,8 +383,8 @@ impl ProfileListing {
             let matches: Vec<SavedProfile> = self
                 .entries
                 .iter()
+                .filter(|entry| profile_matches_query(&entry.search, &self.query))
                 .map(|entry| entry.search.clone())
-                .filter(|profile| profile_matches_query(profile, &self.query))
                 .collect();
             let empty = HashMap::new();
             let last_used = if self.sort == ProfileSort::Recent {
@@ -385,6 +401,14 @@ impl ProfileListing {
                 .into_iter()
                 .map(|profile| profile.id)
                 .collect();
+        }
+        for entry in &mut self.entries {
+            entry.row_index = None;
+        }
+        for (index, id) in self.visible.iter().enumerate() {
+            if let Some(&position) = self.by_id.get(id) {
+                self.entries[position].row_index = Some(index);
+            }
         }
     }
 }

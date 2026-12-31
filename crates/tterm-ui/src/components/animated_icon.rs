@@ -1,6 +1,7 @@
 //! One-shot hover feedback for buttons and rows with an icon.
 
 use std::cell::{Cell, OnceCell};
+use std::collections::HashMap;
 use std::f32::consts::PI;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -8,7 +9,8 @@ use std::time::{Duration, Instant};
 use gpui_kit::base::animation::cubic_bezier;
 use gpui_kit::{
     App, BorrowAppContext as _, EntityId, Global, Hsla, IntoElement, ParentElement, RenderOnce,
-    StatefulInteractiveElement, Styled, Svg, Transformation, Window, point, px, radians, size,
+    StatefulInteractiveElement, Styled, Svg, Transformation, Window, WindowId, point, px, radians,
+    size,
 };
 
 use super::icons::{self, icon};
@@ -260,50 +262,51 @@ impl<E: IntoElement + 'static, F: FnOnce(Option<(IconMotion, f32)>) -> E + 'stat
             target.playback.set(None);
             return (self.build)(None);
         }
-        IconFrames::request(target.view, cx);
+        IconFrames::request(target.view, window, cx);
         (self.build)(Some((play.motion, progress)))
     }
 }
 
-/// A sweep can start several animations a few milliseconds apart. Schedule
-/// one wakeup for the whole batch and only notify each affected view once.
+/// Each window follows its display's refresh rate. All icons in a window
+/// share a single callback, even when a pointer sweeps across several rows.
 #[derive(Default)]
-struct IconFrames(Vec<EntityId>);
+struct IconFrames(HashMap<WindowId, Vec<EntityId>>);
 
 impl Global for IconFrames {}
 
 impl IconFrames {
-    fn request(view: EntityId, cx: &mut App) {
-        if cx
-            .try_global::<Self>()
-            .is_some_and(|pending| pending.0.contains(&view))
-        {
+    fn request(view: EntityId, window: &Window, cx: &mut App) {
+        let id = window.window_handle().window_id();
+        if !cx.has_global::<Self>() {
+            // A closed window can drop a callback before it runs.
+            cx.on_window_closed(|cx, id| {
+                cx.default_global::<Self>().0.remove(&id);
+            })
+            .detach();
+        }
+        let views = cx.default_global::<Self>().0.entry(id).or_default();
+        if views.contains(&view) {
             return;
         }
-        let pending = cx.default_global::<Self>();
-        pending.0.push(view);
-        if pending.0.len() > 1 {
+        views.push(view);
+        if views.len() > 1 {
             return;
         }
 
-        let timer = cx
-            .background_executor()
-            .timer(Duration::from_secs_f32(1.0 / 60.0));
-        cx.spawn(async move |cx| {
-            timer.await;
-            cx.update(|cx| {
-                cx.update_default_global::<Self, _>(|pending, cx| {
-                    if cx.reduce_motion() {
-                        pending.0.clear();
-                        return;
-                    }
-                    for view in pending.0.drain(..) {
-                        cx.notify(view);
-                    }
-                });
+        window.on_next_frame(move |_, cx| {
+            cx.update_default_global::<Self, _>(|pending, cx| {
+                let Some(views) = pending.0.get_mut(&id) else {
+                    return;
+                };
+                if cx.reduce_motion() {
+                    views.clear();
+                    return;
+                }
+                for view in views.drain(..) {
+                    cx.notify(view);
+                }
             });
-        })
-        .detach();
+        });
     }
 }
 

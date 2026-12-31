@@ -112,10 +112,16 @@ impl Render for Probe {
     }
 }
 
-/// Capped animations use timer wakeups, which a next-frame callback count misses.
-fn advance(visual: &mut VisualTestContext, ms: u64) {
-    visual.executor().advance_clock(Duration::from_millis(ms));
+/// The test window has no display link, so deliver one refresh after the elapsed time.
+fn refresh_after(visual: &mut VisualTestContext, elapsed: Duration) -> usize {
+    visual.executor().advance_clock(elapsed);
+    let callbacks = visual.update(|window, cx| window.simulate_next_frame(cx));
     visual.run_until_parked();
+    callbacks
+}
+
+fn advance(visual: &mut VisualTestContext, ms: u64) {
+    refresh_after(visual, Duration::from_millis(ms));
 }
 
 #[gpui_kit::test]
@@ -132,8 +138,13 @@ fn hovering_the_padding_plays_once_and_keeps_the_button_clickable(cx: &mut TestA
     assert_eq!(probe.renders.get(), idle);
     visual.simulate_mouse_move(corner, None, Modifiers::default());
     let first = probe.renders.get();
-    advance(visual, 5);
-    assert_eq!(probe.renders.get(), first, "no wake before the frame cap");
+    visual.executor().advance_clock(Duration::from_millis(30));
+    visual.run_until_parked();
+    assert_eq!(
+        probe.renders.get(),
+        first,
+        "no timer wakes before a refresh"
+    );
     advance(visual, 30);
     assert!(probe.renders.get() > first);
     assert_eq!(visual.debug_bounds("probe").unwrap(), bounds);

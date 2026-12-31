@@ -212,15 +212,11 @@ impl SavedConnectionsUi {
             }
             if self.error.is_none() || !self.profiles.is_empty() {
                 // A single entrance keeps search results and sort changes from replaying it per row.
-                body = body.child(
-                    self.listing_content(cx).with_animation(
-                        "saved-connections-list-entrance",
-                        Animation::new(Duration::from_millis(200))
-                            .with_easing(ease_out_cubic)
-                            .with_max_fps(60.0),
-                        |list, progress| list.opacity(0.35 + 0.65 * progress),
-                    ),
-                );
+                body = body.child(self.listing_content(cx).with_animation(
+                    "saved-connections-list-entrance",
+                    Animation::new(Duration::from_millis(200)).with_easing(ease_out_cubic),
+                    |list, progress| list.opacity(0.35 + 0.65 * progress),
+                ));
             }
         }
         ScrollContainer::with_tracked_vertical_scrollbar(LIST_ID, &self.scroll_handle, body)

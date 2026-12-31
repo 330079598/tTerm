@@ -238,6 +238,34 @@ fn glyph(icon: &str, color: &str, local_badge: bool) -> AnyElement {
 
 struct Icons;
 
+#[gpui_kit::test]
+fn scaling_a_distro_logo_reuses_one_raster_at_every_animation_step(cx: &mut TestAppContext) {
+    struct Pulse;
+    impl Render for Pulse {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().flex().children(
+                (0..=14).map(|step| {
+                    super::scaled_distro_icon("debian", 20.0, 1.0 + step as f32 / 100.0)
+                }),
+            )
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let (_, visual) = cx.add_window_view(|_, _| Pulse);
+    visual.update(|window, cx| window.render_frame(cx));
+    super::DISTRO_IMAGES.with(|cache| {
+        assert_eq!(
+            cache
+                .borrow()
+                .keys()
+                .filter(|(slug, _)| slug == "debian")
+                .count(),
+            1,
+        );
+    });
+}
+
 impl Render for Icons {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

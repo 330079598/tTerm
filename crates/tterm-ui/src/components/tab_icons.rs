@@ -159,7 +159,7 @@ pub fn brand_logo_bytes(id: &str) -> Option<&'static [u8]> {
 thread_local! {
     /// Rasterized distribution logos by slug and physical pixel size, so a
     /// repaint reuses the image instead of parsing the SVG again.
-    static DISTRO_IMAGES: RefCell<HashMap<(String, i32), Arc<RenderImage>>> =
+    static DISTRO_IMAGES: RefCell<HashMap<(SharedString, i32), Arc<RenderImage>>> =
         RefCell::new(HashMap::new());
 }
 
@@ -171,18 +171,26 @@ thread_local! {
 /// rasterization fails, the same SVG is painted as a monochrome mask in the
 /// inherited text color instead of showing nothing.
 pub fn distro_icon(slug: &str, size: f32) -> AnyElement {
-    let raster_slug = slug.to_string();
-    let paint_slug = slug.to_string();
+    scaled_distro_icon(slug, size, 1.0)
+}
+
+/// Scales a logo about its center at paint time. All animation frames share
+/// the same layout size and cached raster at the window's display scale.
+pub fn scaled_distro_icon(slug: &str, size: f32, scale: f32) -> AnyElement {
+    let slug = SharedString::from(slug);
     canvas(
         move |bounds, window, cx| {
             let physical = (f32::from(bounds.size.width) * window.scale_factor()).round();
-            rasterized_distro(&raster_slug, physical.max(1.0) as i32, cx)
+            rasterized_distro(&slug, physical.max(1.0) as i32, cx).ok_or(slug)
         },
-        move |bounds, image, window, cx| match image {
-            Some(image) => {
-                let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+        move |bounds, image, window, cx| {
+            let bounds = bounds.dilate(bounds.size.width * ((scale - 1.0) * 0.5));
+            match image {
+                Ok(image) => {
+                    let _ = window.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+                }
+                Err(slug) => paint_monochrome_fallback(&slug, bounds, window, cx),
             }
-            None => paint_monochrome_fallback(&paint_slug, bounds, window, cx),
         },
     )
     .size(px(size))
@@ -190,8 +198,8 @@ pub fn distro_icon(slug: &str, size: f32) -> AnyElement {
 }
 
 /// The cached raster for `slug` at `pixels` square, rendering it on a miss.
-fn rasterized_distro(slug: &str, pixels: i32, cx: &App) -> Option<Arc<RenderImage>> {
-    let key = (slug.to_string(), pixels);
+fn rasterized_distro(slug: &SharedString, pixels: i32, cx: &App) -> Option<Arc<RenderImage>> {
+    let key = (slug.clone(), pixels);
     if let Some(image) = DISTRO_IMAGES.with(|cache| cache.borrow().get(&key).cloned()) {
         return Some(image);
     }

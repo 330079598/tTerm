@@ -18,6 +18,15 @@ impl Render for Toolbar {
 
 #[gpui_kit::test]
 fn sweeping_across_a_toolbar_shares_frame_requests(cx: &mut TestAppContext) {
+    check_sweep(cx, 60, 7);
+}
+
+#[gpui_kit::test]
+fn a_120_hz_display_advances_all_icons_once_per_refresh(cx: &mut TestAppContext) {
+    check_sweep(cx, 120, 14);
+}
+
+fn check_sweep(cx: &mut TestAppContext, hz: u32, frames: usize) {
     cx.update(gpui_kit::init);
     let toolbar = Toolbar::default();
     let (_, visual) = cx.add_window_view(|_, _| toolbar.clone());
@@ -26,18 +35,17 @@ fn sweeping_across_a_toolbar_shares_frame_requests(cx: &mut TestAppContext) {
     for i in 0..12 {
         let center = first.center() + point(first.size.width * i as f32, px(0.));
         visual.simulate_mouse_move(center, None, Modifiers::default());
-        advance(visual, 4);
+        visual.executor().advance_clock(Duration::from_millis(4));
     }
-    // Exclude pointer events themselves and count renders with all animations active.
+    // All twelve plays overlap during the first 120 ms at either refresh rate.
     let before = toolbar.0.get();
-    for _ in 0..60 {
-        advance(visual, 2);
+    let interval = Duration::from_secs(1) / hz;
+    for i in 1..=frames {
+        assert_eq!(refresh_after(visual, interval), 1, "one shared callback");
+        assert_eq!(toolbar.0.get(), before + i, "one render per refresh");
     }
-    let frames = toolbar.0.get() - before;
-    eprintln!("toolbar renders in 120 ms: {frames}");
-    assert!((1..=8).contains(&frames), "{frames} renders in 120 ms");
     advance(visual, 400);
     let idle = toolbar.0.get();
-    advance(visual, 500);
+    assert_eq!(refresh_after(visual, Duration::from_millis(500)), 0);
     assert_eq!(toolbar.0.get(), idle);
 }

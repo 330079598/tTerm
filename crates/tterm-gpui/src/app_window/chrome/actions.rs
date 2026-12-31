@@ -201,6 +201,8 @@ mod tests {
         let repaints = |visual: &mut VisualTestContext, ms| {
             let before = renders.get();
             visual.executor().advance_clock(Duration::from_millis(ms));
+            // The test window has no display link to deliver the pending refresh.
+            visual.update(|window, cx| window.simulate_next_frame(cx));
             visual.run_until_parked();
             renders.get() > before
         };

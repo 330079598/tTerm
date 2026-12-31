@@ -8,7 +8,8 @@
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
-    App, ClickEvent, Context, Div, FontWeight, MouseButton, Role, Stateful, div, px, svg,
+    App, ClickEvent, Context, Div, FontWeight, MouseButton, Role, SharedString, Stateful,
+    Transformation, div, px, size, svg,
 };
 use tterm_core::distro::{DistroId, distro_name};
 use tterm_core::i18n::keys;
@@ -17,7 +18,7 @@ use tterm_core::profiles::launch::SavedProfileSummary;
 use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{COPY, PENCIL, PLUG_ZAP, SERVER, TRASH_2, USB, icon};
-use tterm_ui::components::tab_icons::distro_icon;
+use tterm_ui::components::tab_icons::scaled_distro_icon;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::palette::Colors;
 
@@ -50,19 +51,20 @@ pub(super) fn row_icon(summary: &SavedProfileSummary) -> RowIcon {
 /// Only the contents move, so the tile, action buttons and scroll measurements stay fixed.
 fn row_identity(mark: RowIcon, details: Div, colors: Colors, index: usize, pulse: f32) -> Div {
     let tint = hsla(colors.muted_foreground, 1.0);
+    let scale = 1.0 + 0.14 * pulse;
     let glyph = div()
         .id("profile-icon")
         .debug_selector(move || format!("saved-connections-row-icon-{index}"))
-        .relative()
-        .top(px(-3.0 * pulse))
         .flex()
         .text_color(tint);
     let glyph = match mark {
         RowIcon::Distro(distro) => glyph
             .role(Role::Image)
             .aria_label(distro_name(distro))
-            .child(distro_icon(distro.as_str(), 20.0)),
-        RowIcon::Glyph(data) => glyph.child(icon(data, tint, 16.0)),
+            .child(scaled_distro_icon(distro.as_str(), 20.0, scale)),
+        RowIcon::Glyph(data) => glyph.child(
+            icon(data, tint, 16.0).with_transformation(Transformation::scale(size(scale, scale))),
+        ),
     };
     let tile = div()
         .flex()
@@ -79,7 +81,7 @@ fn row_identity(mark: RowIcon, details: Div, colors: Colors, index: usize, pulse
         .min_w_0()
         .flex_1()
         .flex()
-        .items_start()
+        .items_center()
         .gap(px(12.0))
         .child(tile)
         .child(details.relative().left(px(3.0 * pulse)))
@@ -91,25 +93,24 @@ impl SavedConnectionsUi {
     pub(super) fn listing_row(
         &self,
         id: &str,
-        index: usize,
         show_group: bool,
         cx: &mut Context<Self>,
     ) -> Option<Div> {
         let colors = self.theme.colors;
         let profile = self.listing.profile(id)?;
+        let index = profile.row_index?;
         let summary = profile.summary();
         let selector = format!("{ROW_ID_PREFIX}{index}");
         let selected = self.selected_id.as_deref() == Some(id);
         let select_label = self.select_label(&summary.name, cx);
         let row_id = id.to_string();
-        let name = summary.name.clone();
         let measurement = self.navigation.row_measurement(id, &self.scroll_handle);
         let selected_border = hsla(colors.border, 1.0);
         let idle_border = hsla(colors.border, 0.6);
         let selected_fill = hsla(colors.muted, 0.55);
         let hover_fill = hsla(colors.muted, 0.3);
         // Keep playback with its profile when filtering or reordering the list.
-        let row_group = format!("saved-connections-row-group-{id}");
+        let row_group = SharedString::from(format!("saved-connections-row-group-{id}"));
         let mut row = div()
             .id(row_group.clone())
             .debug_selector(move || selector)
@@ -119,7 +120,7 @@ impl SavedConnectionsUi {
             .aria_selected(selected)
             .relative()
             .flex()
-            .items_start()
+            .items_center()
             .gap(px(12.0))
             .px(px(12.0))
             .py(px(12.0))
@@ -157,19 +158,16 @@ impl SavedConnectionsUi {
         let details = self.row_details(summary, show_group, profile.group_path(), cx);
         let toggle_selector = format!("{ROW_TOGGLE_PREFIX}{index}");
         row = row
-            .child(
-                self.row_toggle(toggle_selector, id, &name, cx)
-                    .self_center(),
-            )
+            .child(self.row_toggle(toggle_selector, id, &summary.name, cx))
             .hover_pulse(move |pulse| row_identity(mark, details, colors, index, pulse));
         if !self.opening {
-            let mut actions = self.row_actions(index, id, &name, cx);
+            let mut actions = self.row_actions(index, id, &summary.name, cx);
             if !selected {
                 actions = actions
                     .opacity(0.0)
                     .group_hover(row_group, |style| style.opacity(1.0));
             }
-            row = row.child(actions.self_center());
+            row = row.child(actions);
         }
         Some(div().on_children_prepainted(measurement).child(row))
     }
