@@ -6,6 +6,7 @@
 //! save it. The transfer itself shows in the window's transfer panel.
 
 use std::path::PathBuf;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
@@ -142,12 +143,7 @@ impl SerialTabBar {
         .px(px(6.0))
         .h(px(22.0))
         .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx))
-        .child(
-            gpui_kit::svg()
-                .data(icon)
-                .size(px(12.0))
-                .text_color(hsla(colors.muted_foreground, 1.0)),
-        )
+        .action_icon(icon, hsla(colors.muted_foreground, 1.0), 12.0)
         .child(
             div()
                 .text_size(px(10.0))

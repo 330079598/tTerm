@@ -1,8 +1,8 @@
 //! Settings section and row layout matching
 //! `src/components/SettingsDialog/SettingsLayout.tsx`.
 
+use crate::components::animated_icon::AnimatedIconExt as _;
 use crate::components::card::card;
-use crate::components::icons::icon;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use crate::tokens::ui_scale::UiTypography;
@@ -55,7 +55,8 @@ pub fn settings_section(spec: SettingsSectionSpec, children: Vec<AnyElement>) ->
                             .mt(px(2.0))
                             .flex_none()
                             .text_color(muted)
-                            .child(icon(data, muted, 16.0)),
+                            .id("section-icon")
+                            .action_icon(data, muted, 16.0),
                     )
                 })
                 .child(
@@ -143,11 +144,11 @@ pub fn settings_row(spec: SettingsRowSpec) -> Stateful<Div> {
                         .items_start()
                         .gap(px(12.0))
                         .when_some(icon_data, |this, data| {
-                            this.child(div().mt(px(2.0)).flex_none().child(icon(
+                            this.child(div().mt(px(2.0)).flex_none().id("row-icon").action_icon(
                                 data,
                                 hsla(colors.foreground, 1.0),
                                 16.0,
-                            )))
+                            ))
                         })
                         .child(
                             div()

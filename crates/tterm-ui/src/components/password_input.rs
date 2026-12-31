@@ -7,6 +7,7 @@
 use super::button::{ButtonSize, ButtonState, Variant, button};
 use super::icons::{ARROW_BIG_UP_DASH, EYE, EYE_OFF, icon};
 use super::input::{InputOptions, PADDING_X, input};
+use crate::components::animated_icon::AnimatedIconExt as _;
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
 use gpui_kit::component::input::InputState;
@@ -135,11 +136,12 @@ pub fn password_input(
         )
         // `text-muted-foreground` overrides the ghost variant's text colour.
         .text_color(muted)
-        .child(icon(
+        .action_icon_if(
+            !options.disabled,
             if resolved.shown { EYE_OFF } else { EYE },
             muted,
             ICON,
-        ));
+        );
         let toggle = if options.disabled {
             toggle
         } else {

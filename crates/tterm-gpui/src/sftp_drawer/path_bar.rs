@@ -11,6 +11,7 @@ use gpui_kit::component::Size;
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Focusable, KeyDownEvent, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{CHECK, CHEVRON_RIGHT, FOLDER_INPUT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
@@ -137,7 +138,12 @@ impl SftpDrawerView {
                         this.begin_path_edit(window, cx);
                     }))
             })
-            .child(icon(FOLDER_INPUT, hsla(colors.muted_foreground, 1.0), 13.0));
+            .action_icon_if(
+                editable,
+                FOLDER_INPUT,
+                hsla(colors.muted_foreground, 1.0),
+                13.0,
+            );
         div()
             .id("sftp-path-display")
             .flex()

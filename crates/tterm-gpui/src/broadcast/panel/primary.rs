@@ -3,6 +3,7 @@
 use gpui_kit::prelude::*;
 use gpui_kit::{Context, CursorStyle, Div, FontWeight, Role, Stateful, div, px, relative};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{CHEVRON_DOWN, KEYBOARD, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
@@ -169,7 +170,12 @@ impl BroadcastManagerView {
                     .text_ellipsis()
                     .child(title),
             )
-            .child(icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 12.0))
+            .action_icon_if(
+                !disabled,
+                CHEVRON_DOWN,
+                hsla(colors.muted_foreground, 1.0),
+                12.0,
+            )
     }
 
     /// The expanded, height-limited list of primary-input choices.

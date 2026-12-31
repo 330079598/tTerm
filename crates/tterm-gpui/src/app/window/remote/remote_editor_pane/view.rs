@@ -12,8 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{ROTATE_CCW, SAVE, icon};
+use tterm_ui::components::icons::{ROTATE_CCW, SAVE};
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -67,7 +68,12 @@ impl RemoteFileEditorView {
             )
             .role(Role::Button)
             .aria_label(reload_label)
-            .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), ICON_SIZE));
+            .action_icon_if(
+                !reload_disabled,
+                ROTATE_CCW,
+                hsla(colors.foreground, 1.0),
+                ICON_SIZE,
+            );
         if !reload_disabled {
             reload = reload
                 .cursor_pointer()
@@ -94,7 +100,12 @@ impl RemoteFileEditorView {
                 hsla(colors.primary_foreground, 1.0),
             ));
         } else {
-            save = save.child(icon(SAVE, hsla(colors.primary_foreground, 1.0), ICON_SIZE));
+            save = save.action_icon_if(
+                save_allowed,
+                SAVE,
+                hsla(colors.primary_foreground, 1.0),
+                ICON_SIZE,
+            );
         }
         if save_allowed {
             save = save

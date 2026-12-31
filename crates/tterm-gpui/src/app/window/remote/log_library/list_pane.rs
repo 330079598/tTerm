@@ -7,6 +7,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{CHECK, SEARCH, icon};
@@ -187,7 +188,7 @@ fn toolbar_button(
     .aria_label(gpui_kit::SharedString::from(label.clone()))
     .on_click(cx.listener(move |library, _, _, cx| on_click(library, cx)));
     if let Some(leading) = leading {
-        view = view.child(icon(leading, hsla(theme.colors.foreground, 1.0), 12.0));
+        view = view.action_icon(leading, hsla(theme.colors.foreground, 1.0), 12.0);
     }
     view.child(label)
 }

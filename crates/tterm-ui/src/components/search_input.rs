@@ -1,7 +1,8 @@
 //! Reusable search field with an embedded magnifier, custom caret and optional
 //! trailing clear button.
 
-use crate::components::icons::{SEARCH, icon};
+use crate::components::animated_icon::AnimatedIconExt as _;
+use crate::components::icons::SEARCH;
 use crate::components::input::caret::caret_overlay;
 use crate::components::input::{InputClearButton, clear_button, field_fill};
 use crate::tokens::gpui::hsla;
@@ -120,11 +121,17 @@ pub fn search_input(
         .border_color(hsla(border, 1.0))
         .bg(field_fill(options.theme))
         .when(options.disabled, |row| row.opacity(0.5))
-        .child(div().flex_none().child(icon(
-            SEARCH,
-            hsla(colors.muted_foreground, 1.0),
-            options.icon_size,
-        )))
+        .child(
+            div()
+                .flex_none()
+                .id(("search-icon", state.entity_id()))
+                .action_icon_if(
+                    !options.disabled,
+                    SEARCH,
+                    hsla(colors.muted_foreground, 1.0),
+                    options.icon_size,
+                ),
+        )
         .child(middle);
 
     if let Some(clear) = clear.filter(|_| !options.disabled) {

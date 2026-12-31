@@ -6,8 +6,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{SEND, X, icon};
+use tterm_ui::components::icons::{SEND, X};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -264,7 +265,12 @@ impl CommandComposerView {
         .aria_label(label.clone())
         .mb(px(2.0))
         .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx)))
-        .child(icon(SEND, hsla(theme.colors.primary_foreground, 1.0), 12.0))
+        .action_icon_if(
+            self.can_submit(),
+            SEND,
+            hsla(theme.colors.primary_foreground, 1.0),
+            12.0,
+        )
         .child(label)
     }
 
@@ -285,7 +291,7 @@ impl CommandComposerView {
         .aria_label(label)
         .mb(px(2.0))
         .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
-        .child(icon(X, hsla(theme.colors.muted_foreground, 1.0), 12.0))
+        .action_icon(X, hsla(theme.colors.muted_foreground, 1.0), 12.0)
     }
 
     /// The confirmation a guarded command asks before it is sent.

@@ -13,10 +13,9 @@ use gpui_kit::{
 use tterm_core::events::tunnel::TunnelState;
 use tterm_core::i18n::keys;
 use tterm_core::tunnel::types::{TunnelKind, TunnelRule};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{
-    COPY, EXTERNAL_LINK, PENCIL, PLAY, ROTATE_CCW, SQUARE, TRASH_2, icon,
-};
+use tterm_ui::components::icons::{COPY, EXTERNAL_LINK, PENCIL, PLAY, ROTATE_CCW, SQUARE, TRASH_2};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -113,7 +112,7 @@ impl TunnelPageView {
         let glyph = if active { SQUARE } else { PLAY };
         let glyph_color = if active { WHITE } else { colors.primary };
         toggle = toggle
-            .child(icon(glyph, hsla(glyph_color, 1.0), 12.0))
+            .action_icon_if(!disabled, glyph, hsla(glyph_color, 1.0), 12.0)
             .child(label);
         if !disabled {
             toggle = toggle.on_click(cx.listener(move |this, _, window, cx| {
@@ -224,7 +223,7 @@ impl TunnelPageView {
         .role(Role::Button)
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), 14.0));
+        .action_icon_if(!disabled, ROTATE_CCW, hsla(colors.foreground, 1.0), 14.0);
         if !disabled {
             reset = reset
                 .hover(move |style| style.bg(hsla(colors.accent, 1.0)))
@@ -264,7 +263,7 @@ impl TunnelPageView {
         .role(Role::Button)
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .child(icon(TRASH_2, hsla(colors.foreground, 1.0), 16.0));
+        .action_icon_if(!disabled, TRASH_2, hsla(colors.foreground, 1.0), 16.0);
         if !disabled {
             delete = delete
                 .hover(move |style| style.bg(hsla(colors.destructive, 0.1)))
@@ -302,7 +301,7 @@ impl TunnelPageView {
         .role(Role::Button)
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .child(icon(icon_data, hsla(colors.foreground, 1.0), 16.0));
+        .action_icon_if(!disabled, icon_data, hsla(colors.foreground, 1.0), 16.0);
         if !disabled {
             action = action
                 .hover(move |style| style.bg(hsla(colors.accent, 1.0)))

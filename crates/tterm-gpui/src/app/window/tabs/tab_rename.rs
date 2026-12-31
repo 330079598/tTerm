@@ -17,6 +17,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::workspace::tab::{Tab, TabType, is_session_tab};
 use tterm_core::workspace::tab_icons::{TabIconConfig, TabIconStyle, inherited_tab_icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{PENCIL, X, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
@@ -358,7 +359,7 @@ impl Prototype {
         .role(Role::Button)
         .aria_label(close_label)
         .on_click(cx.listener(|this, _, window, cx| this.close_tab_rename(window, cx)))
-        .child(icon(X, hsla(colors.muted_foreground, 1.0), 16.0));
+        .action_icon(X, hsla(colors.muted_foreground, 1.0), 16.0);
         let card = div()
             .id(RENAME_DIALOG_ID)
             .debug_selector(|| RENAME_DIALOG_ID.to_string())

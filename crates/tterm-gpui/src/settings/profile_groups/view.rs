@@ -5,8 +5,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{FOLDER_TREE, TRASH_2, icon};
+use tterm_ui::components::icons::{FOLDER_TREE, TRASH_2};
 use tterm_ui::components::settings_layout::{SettingsSectionSpec, settings_section};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -123,18 +124,14 @@ fn selection_bar(
     )
     .debug_selector(|| DELETE_SELECTED_ID.to_string())
     .aria_label(delete_label.clone())
-    .child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(icon(
-                TRASH_2,
-                hsla(colors.destructive_foreground, 1.0),
-                14.0,
-            ))
-            .child(delete_label),
-    );
+    .gap(px(6.0))
+    .action_icon_if(
+        !busy,
+        TRASH_2,
+        hsla(colors.destructive_foreground, 1.0),
+        14.0,
+    )
+    .child(delete_label);
     if !busy {
         delete = delete.on_click(cx.listener(|this, _, _, cx| this.request_delete_selected(cx)));
     }

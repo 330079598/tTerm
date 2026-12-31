@@ -2,7 +2,8 @@
 
 pub mod caret;
 
-use crate::components::icons::{X, icon};
+use crate::components::animated_icon::AnimatedIconExt as _;
+use crate::components::icons::X;
 use crate::components::surface::{css_backdrop_color, css_color, css_opacity, shadow_xs, surface};
 use crate::tokens::gpui::hsla;
 use crate::tokens::theme::Theme;
@@ -135,7 +136,7 @@ pub fn clear_button(clear: InputClearButton, theme: Theme) -> Stateful<Div> {
         .rounded_full()
         .bg(hsla(colors.input, 1.0))
         .hover(move |style| style.bg(hsla(colors.accent, 0.8)))
-        .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0))
+        .action_icon(X, hsla(colors.muted_foreground, 1.0), 10.0)
 }
 
 /// Creates an editable single-line input from a gpui-component state entity.

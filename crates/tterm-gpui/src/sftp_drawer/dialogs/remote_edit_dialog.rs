@@ -11,8 +11,9 @@ use gpui_kit::{
     AnyElement, Context, Div, FontWeight, KeyDownEvent, Role, Stateful, div, px, relative,
 };
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{ROTATE_CCW, SAVE, X, icon};
+use tterm_ui::components::icons::{ROTATE_CCW, SAVE, X};
 use tterm_ui::components::surface::{
     MODAL_MAX_HEIGHT_RATIO, MODAL_MAX_WIDTH_RATIO, modal_border, modal_foreground, modal_scrim,
     modal_shadow, modal_surface,
@@ -243,7 +244,12 @@ fn reload_button(
     )
     .role(Role::Button)
     .aria_label(label)
-    .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), ICON_SIZE));
+    .action_icon_if(
+        !loading,
+        ROTATE_CCW,
+        hsla(colors.foreground, 1.0),
+        ICON_SIZE,
+    );
     if loading {
         return reload;
     }
@@ -271,7 +277,12 @@ fn save_button(
     )
     .role(Role::Button)
     .aria_label(label)
-    .child(icon(SAVE, hsla(colors.primary_foreground, 1.0), ICON_SIZE));
+    .action_icon_if(
+        save_allowed,
+        SAVE,
+        hsla(colors.primary_foreground, 1.0),
+        ICON_SIZE,
+    );
     if !save_allowed {
         return save;
     }
@@ -292,7 +303,7 @@ fn close_button(view: &SftpDrawerView, cx: &mut Context<SftpDrawerView>) -> Stat
         .on_click(cx.listener(|this, _, window, cx| {
             this.request_close_remote_file_edit(window, cx);
         }))
-        .child(icon(X, hsla(colors.foreground, 1.0), ICON_SIZE))
+        .action_icon(X, hsla(colors.foreground, 1.0), ICON_SIZE)
 }
 
 /// One header button, faded while it does nothing.

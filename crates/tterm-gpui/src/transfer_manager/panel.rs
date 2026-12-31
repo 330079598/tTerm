@@ -12,9 +12,10 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::sftp::view::transfer::TransferDirectionPreference;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{
-    ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, PAUSE, PLAY, X, icon,
+    ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, PAUSE, PLAY, X,
 };
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
@@ -165,7 +166,7 @@ impl TransferManagerView {
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.close(window, cx);
                 }))
-                .child(icon(X, hsla(colors.foreground, 1.0), 12.0)),
+                .action_icon(X, hsla(colors.foreground, 1.0), 12.0),
         );
         div()
             .flex_none()
@@ -222,7 +223,7 @@ impl TransferManagerView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.cycle_direction_preference(cx);
             }))
-            .child(icon(glyph, hsla(tint, 1.0), 12.0))
+            .action_icon(glyph, hsla(tint, 1.0), 12.0)
     }
 
     /// Pauses all active SFTP transfers.
@@ -245,7 +246,7 @@ impl TransferManagerView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.pause_all_transfers(cx);
             }))
-            .child(icon(PAUSE, hsla(colors.foreground, 1.0), 12.0))
+            .action_icon(PAUSE, hsla(colors.foreground, 1.0), 12.0)
     }
 
     /// Resumes all paused SFTP transfers.
@@ -268,7 +269,7 @@ impl TransferManagerView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.resume_all_transfers(cx);
             }))
-            .child(icon(PLAY, hsla(colors.primary, 1.0), 12.0))
+            .action_icon(PLAY, hsla(colors.primary, 1.0), 12.0)
     }
 
     /// The small ghost button that drops the finished rows.

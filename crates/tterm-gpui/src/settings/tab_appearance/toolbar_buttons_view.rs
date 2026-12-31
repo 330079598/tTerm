@@ -11,6 +11,7 @@ use tterm_core::config::titlebar_buttons::{
     TitleBarButtonId, TitleBarButtonZone, buttons_in_zone, default_titlebar_buttons,
 };
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     ARROW_DOWN, ARROW_UP, CHECK, GRIP_VERTICAL, LOCK, PANELS_TOP_LEFT, ROTATE_CCW, icon,
@@ -390,16 +391,18 @@ impl TabAppearanceSetting {
         let colors = self.theme.colors;
         let (body_size, body_line) = typography.sm();
         div()
+            .id("titlebar-action-preview")
             .flex()
             .flex_1()
             .min_w_0()
             .items_center()
             .gap(px(8.0))
-            .child(div().flex_shrink_0().child(icon(
+            .action_icon_if(
+                !self.saving,
                 glyph,
                 hsla(colors.muted_foreground, 1.0),
                 ROW_ICON_SIZE,
-            )))
+            )
             .child(
                 div()
                     .flex()
@@ -610,7 +613,8 @@ impl TabAppearanceSetting {
         .role(Role::Button)
         .aria_label(aria_label)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             glyph,
             hsla(
                 if disabled {
@@ -621,7 +625,7 @@ impl TabAppearanceSetting {
                 1.0,
             ),
             MOVE_ICON_SIZE,
-        ))
+        )
         .text_size(typography.xs().0);
         if !disabled {
             control = control
@@ -657,7 +661,8 @@ impl TabAppearanceSetting {
         .debug_selector(|| TITLEBAR_BUTTONS_RESET_ID.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             ROTATE_CCW,
             hsla(
                 if disabled {
@@ -668,7 +673,7 @@ impl TabAppearanceSetting {
                 1.0,
             ),
             MOVE_ICON_SIZE,
-        ))
+        )
         .child(label)
         .text_size(typography.xs().0)
         .test_support();

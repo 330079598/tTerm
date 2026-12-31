@@ -4,8 +4,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PLUS, X, icon};
+use tterm_ui::components::icons::{PLUS, X};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 
@@ -70,7 +71,7 @@ pub(super) fn tags_section(
                     cx.notify();
                 }))
                 .child(tag.clone())
-                .child(icon(X, hsla(colors.muted_foreground, 1.0), 10.0)),
+                .action_icon(X, hsla(colors.muted_foreground, 1.0), 10.0),
         );
     }
     let mut available_rows = div().flex().flex_wrap().gap(px(4.0));
@@ -99,7 +100,7 @@ pub(super) fn tags_section(
                     }
                     cx.notify();
                 }))
-                .child(icon(PLUS, hsla(colors.muted_foreground, 1.0), 10.0))
+                .action_icon(PLUS, hsla(colors.muted_foreground, 1.0), 10.0)
                 .child(tag.clone()),
         );
     }

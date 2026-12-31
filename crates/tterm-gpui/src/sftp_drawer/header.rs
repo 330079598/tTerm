@@ -13,10 +13,11 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_LEFT, ARROW_RIGHT, ARROW_UP, EYE, EYE_OFF, FILE_UP, FOLDER_PLUS,
     FOLDER_SYNC, FOLDER_UP, LIST_CHECKS, LIST_X, ROTATE_CCW, SHIELD, SHIELD_ALERT, SQUARE_TERMINAL,
-    TRASH_2, X, icon,
+    TRASH_2, X,
 };
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
@@ -231,11 +232,12 @@ impl SftpDrawerView {
                     style.bg(hsla(tint, 0.25))
                 })
             })
-            .child(icon(
+            .action_icon_if(
+                !disabled,
                 if enabled { SHIELD_ALERT } else { SHIELD },
                 foreground,
                 COMPACT_ICON,
-            ))
+            )
             .child(
                 div()
                     .text_size(px(11.0))
@@ -333,15 +335,18 @@ impl SftpDrawerView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.toggle_follow_terminal(cx);
             }))
-            .child(icon(
+            .action_icon(
                 FOLDER_SYNC,
-                if follows {
-                    hsla(colors.foreground, 1.0)
-                } else {
-                    hsla(colors.muted_foreground, 1.0)
-                },
+                hsla(
+                    if follows {
+                        colors.foreground
+                    } else {
+                        colors.muted_foreground
+                    },
+                    1.0,
+                ),
                 BUTTON_ICON,
-            ))
+            )
             .when(waiting, |button| {
                 button.child(
                     div()
@@ -692,8 +697,8 @@ impl SftpDrawerView {
                 button.cursor_pointer().hover(move |style| {
                     style.bg(hsla(if active { colors.accent } else { colors.muted }, 1.0))
                 })
-            })
-            .child(icon(data, foreground, BUTTON_ICON));
+            });
+        let button = button.action_icon_if(enabled, data, foreground, BUTTON_ICON);
         if active {
             button.bg(hsla(colors.muted, 1.0))
         } else {

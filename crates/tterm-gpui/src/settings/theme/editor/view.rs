@@ -12,8 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, FontWeight, Render, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PALETTE, SAVE, TERMINAL, X, icon};
+use tterm_ui::components::icons::{PALETTE, SAVE, TERMINAL, X};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::{
@@ -123,7 +124,7 @@ impl ThemeEditor {
                     .text_size(title_size)
                     .line_height(title_line)
                     .font_weight(FontWeight(600.0))
-                    .child(icon(PALETTE, hsla(colors.foreground, 1.0), TITLE_GLYPH))
+                    .action_icon(PALETTE, hsla(colors.foreground, 1.0), TITLE_GLYPH)
                     .child(title),
             )
             .child(self.close_button(self.page_theme, close_label, cx))
@@ -144,7 +145,7 @@ impl ThemeEditor {
             .hover(move |style| style.bg(modal_close_hover(theme)))
             .role(Role::Button)
             .aria_label(label)
-            .child(icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH))
+            .action_icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH)
             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
     }
 
@@ -466,7 +467,12 @@ impl ThemeEditor {
                 .debug_selector(move || button_id.to_string())
                 .role(Role::Button)
                 .aria_label(label)
-                .child(icon(glyph, hsla(colors.foreground, 1.0), ACTION_GLYPH))
+                .action_icon_if(
+                    !self.is_saving(),
+                    glyph,
+                    hsla(colors.foreground, 1.0),
+                    ACTION_GLYPH,
+                )
                 .on_click(cx.listener(move |this, _, window, cx| action(this, window, cx))),
             )
     }
@@ -549,11 +555,12 @@ impl ThemeEditor {
         .debug_selector(|| EDITOR_SAVE_ID.to_string())
         .role(Role::Button)
         .aria_label(save)
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             SAVE,
             hsla(colors.primary_foreground, 1.0),
             ACTION_GLYPH,
-        ));
+        );
         if !disabled {
             save_button =
                 save_button.on_click(cx.listener(|this, _, window, cx| this.save(window, cx)));

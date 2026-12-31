@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
@@ -463,7 +464,7 @@ fn confirmation_close_button(
                 this.cancel_confirmation(cx);
             }
         }))
-        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+        .action_icon_if(!busy, X, hsla(colors.foreground, 1.0), 16.0)
 }
 
 /// Focuses the confirmation card when it mounts so Escape and Enter reach the

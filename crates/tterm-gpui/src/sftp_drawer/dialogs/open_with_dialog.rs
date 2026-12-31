@@ -8,8 +8,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Stateful, Toggled, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::Variant;
-use tterm_ui::components::icons::{APP_WINDOW, icon};
+use tterm_ui::components::icons::APP_WINDOW;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -153,7 +154,7 @@ fn app_row(
         .on_click(cx.listener(move |this, _, window, cx| {
             this.pick_open_with_app(program.clone(), window, cx);
         }))
-        .child(icon(APP_WINDOW, hsla(colors.muted_foreground, 1.0), 16.0))
+        .action_icon(APP_WINDOW, hsla(colors.muted_foreground, 1.0), 16.0)
         .child(
             div()
                 .flex_1()

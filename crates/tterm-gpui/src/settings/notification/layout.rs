@@ -11,6 +11,7 @@ use gpui_kit::{
     div, px,
 };
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, icon};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
@@ -78,11 +79,13 @@ impl NotificationSetting {
             .flex()
             .items_start()
             .gap(px(8.0))
-            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                glyph,
-                hsla(colors.muted_foreground, 1.0),
-                16.0,
-            )))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .mt(px(1.0))
+                    .id("settings-icon")
+                    .action_icon(glyph, hsla(colors.muted_foreground, 1.0), 16.0),
+            )
             .child(column)
     }
 
@@ -138,11 +141,13 @@ impl NotificationSetting {
             .items_start()
             .gap(px(8.0))
             .min_w_0()
-            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                glyph,
-                hsla(colors.muted_foreground, 1.0),
-                16.0,
-            )))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .mt(px(1.0))
+                    .id("settings-icon")
+                    .action_icon(glyph, hsla(colors.muted_foreground, 1.0), 16.0),
+            )
             .child(column);
         div()
             .id(format!("{switch_id}-row"))

@@ -4,6 +4,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{KEYBOARD, PAUSE, PLAY, SQUARE, icon};
 use tterm_ui::tokens::gpui::hsla;
@@ -179,7 +180,7 @@ impl BroadcastManagerView {
         .aria_label(label.clone())
         .gap(px(6.0))
         .rounded(px(BUTTON_RADIUS))
-        .child(icon(icon_data, hsla(foreground, 1.0), ICON_SIZE))
+        .action_icon(icon_data, hsla(foreground, 1.0), ICON_SIZE)
         .child(
             div()
                 .text_size(px(12.0))

@@ -1,9 +1,10 @@
 //! The card listing backups on the WebDAV server and the actions on each row.
 
-use gpui_kit::{AnyElement, Context, Div, FontWeight, Role, Stateful, div, px};
+use gpui_kit::{Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::backup::remote::RemoteBackupEntry;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::IconMotion;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{ARROW_DOWN, ROTATE_CCW, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -100,7 +101,7 @@ impl DataMigrationSetting {
         let description = self.text(cx, keys::DATA_MIGRATION_WEBDAV_REMOTE_DESCRIPTION);
         let refresh_label = self.text(cx, keys::DATA_MIGRATION_WEBDAV_REFRESH);
         let refreshing = self.busy == Some(BusyAction::ListWebDav);
-        let mut refresh = button(
+        let refresh = button(
             REMOTE_REFRESH_ID,
             "",
             Variant::Ghost,
@@ -113,8 +114,13 @@ impl DataMigrationSetting {
         )
         .debug_selector(|| REMOTE_REFRESH_ID.to_string())
         .role(Role::Button)
-        .aria_label(refresh_label)
-        .child(row_icon(self.theme, ROTATE_CCW, refreshing));
+        .aria_label(refresh_label);
+        let glyph = if refreshing {
+            BackupIcon::Busy
+        } else {
+            BackupIcon::Refresh
+        };
+        let mut refresh = glyph.attach(refresh, self.theme, refresh_disabled);
         if !refresh_disabled {
             refresh = refresh
                 .on_click(cx.listener(|this, _, window, cx| this.load_remote_backups(window, cx)));
@@ -187,7 +193,7 @@ impl DataMigrationSetting {
         .role(Role::Button)
         .aria_label(delete_label.clone())
         .text_color(destructive)
-        .child(icon(X, destructive, 14.0))
+        .action_icon_if(!delete_disabled, X, destructive, 14.0)
         .child(delete_label);
         if !delete_disabled {
             delete_selected = delete_selected
@@ -329,7 +335,11 @@ impl DataMigrationSetting {
             self.theme,
             format!("{REMOTE_DOWNLOAD_PREFIX}{file_name}"),
             download_label,
-            row_icon(self.theme, ARROW_DOWN, download_active),
+            if download_active {
+                BackupIcon::Busy
+            } else {
+                BackupIcon::Download
+            },
             busy,
             cx,
             move |this, window, cx| {
@@ -350,7 +360,11 @@ impl DataMigrationSetting {
             self.theme,
             format!("{REMOTE_RESTORE_PREFIX}{file_name}"),
             restore_label,
-            row_icon(self.theme, ROTATE_CCW, restore_active),
+            if restore_active {
+                BackupIcon::Busy
+            } else {
+                BackupIcon::Restore
+            },
             busy,
             cx,
             move |this, window, cx| {
@@ -368,7 +382,7 @@ impl DataMigrationSetting {
             self.theme,
             format!("{REMOTE_DELETE_PREFIX}{file_name}"),
             delete_label,
-            row_icon(self.theme, X, false),
+            BackupIcon::Delete,
             busy,
             cx,
             move |this, _, cx| this.request_delete_remote(delete_name.clone(), cx),
@@ -441,7 +455,7 @@ fn remote_icon_action(
     theme: Theme,
     selector: String,
     label: String,
-    content: AnyElement,
+    glyph: BackupIcon,
     disabled: bool,
     cx: &mut Context<DataMigrationSetting>,
     on_click: impl Fn(
@@ -451,7 +465,7 @@ fn remote_icon_action(
     ) + 'static,
 ) -> Stateful<Div> {
     let debug_selector = selector.clone();
-    button(
+    let action = button(
         selector,
         "",
         Variant::Ghost,
@@ -464,24 +478,41 @@ fn remote_icon_action(
     )
     .debug_selector(move || debug_selector.clone())
     .role(Role::Button)
-    .aria_label(label)
-    .child(content)
-    .on_click(cx.listener(move |this, _, window, cx| {
-        if !disabled {
-            on_click(this, window, cx);
-        }
-    }))
+    .aria_label(label);
+    glyph
+        .attach(action, theme, disabled)
+        .on_click(cx.listener(move |this, _, window, cx| {
+            if !disabled {
+                on_click(this, window, cx);
+            }
+        }))
 }
 
-fn row_icon(theme: Theme, data: &'static [u8], active: bool) -> AnyElement {
-    if active {
-        div()
-            .text_size(px(14.0))
-            .line_height(px(14.0))
-            .child("…")
-            .into_any_element()
-    } else {
-        icon(data, hsla(theme.colors.foreground, 1.0), 14.0).into_any_element()
+/// Refresh and restore share the same arrow but have different gestures.
+enum BackupIcon {
+    Refresh,
+    Restore,
+    Download,
+    Delete,
+    Busy,
+}
+
+impl BackupIcon {
+    fn attach(self, button: Stateful<Div>, theme: Theme, disabled: bool) -> Stateful<Div> {
+        let color = hsla(theme.colors.foreground, 1.0);
+        let data = match self {
+            Self::Busy => {
+                return button.child(div().text_size(px(14.0)).line_height(px(14.0)).child("…"));
+            }
+            Self::Restore if !disabled => {
+                return button
+                    .animated_icon(icon(ROTATE_CCW, color, 14.0), IconMotion::Tilt(-40.0));
+            }
+            Self::Refresh | Self::Restore => ROTATE_CCW,
+            Self::Download => ARROW_DOWN,
+            Self::Delete => X,
+        };
+        button.action_icon_if(!disabled, data, color, 14.0)
     }
 }
 

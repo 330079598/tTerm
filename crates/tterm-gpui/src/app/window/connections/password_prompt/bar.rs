@@ -15,6 +15,7 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::keymap::chord::format_chord;
 use tterm_core::saved_password_prompts::{SavedPasswordPromptState, SudoPasswordSource};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{KEY_ROUND, TRIANGLE_ALERT, X, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -338,5 +339,5 @@ fn dismiss_button(label: &str, theme: Theme) -> Stateful<Div> {
         .aria_label(label.to_string())
         .hover(move |style| style.bg(hsla(theme.colors.muted, 1.0)))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-        .child(icon(X, hsla(theme.colors.muted_foreground, 1.0), 14.0))
+        .action_icon(X, hsla(theme.colors.muted_foreground, 1.0), 14.0)
 }

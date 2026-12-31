@@ -13,6 +13,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::profiles::launch::SavedProfileSummary;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{COPY, PENCIL, PLUG_ZAP, SERVER, TRASH_2, USB, icon};
 use tterm_ui::tokens::gpui::hsla;
@@ -157,11 +158,7 @@ impl SavedConnectionsUi {
         .role(Role::Button)
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-        .child(icon(
-            PLUG_ZAP,
-            hsla(self.theme.colors.foreground, 1.0),
-            13.0,
-        ))
+        .action_icon(PLUG_ZAP, hsla(self.theme.colors.foreground, 1.0), 13.0)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -195,7 +192,7 @@ impl SavedConnectionsUi {
         .role(Role::Button)
         .aria_label(aria_label)
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-        .child(icon(PENCIL, hsla(self.theme.colors.foreground, 1.0), 13.0))
+        .action_icon(PENCIL, hsla(self.theme.colors.foreground, 1.0), 13.0)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -227,7 +224,7 @@ impl SavedConnectionsUi {
         .role(Role::Button)
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-        .child(icon(COPY, hsla(self.theme.colors.foreground, 1.0), 13.0))
+        .action_icon(COPY, hsla(self.theme.colors.foreground, 1.0), 13.0)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
@@ -264,7 +261,7 @@ impl SavedConnectionsUi {
         .aria_label(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
         .hover(move |style| style.bg(hsla(colors.accent, 1.0)))
-        .child(
+        .action_glyph(
             svg()
                 .data(TRASH_2)
                 .size(px(13.0))
@@ -272,6 +269,7 @@ impl SavedConnectionsUi {
                 .group_hover(icon_group, move |style| {
                     style.text_color(hsla(colors.destructive, 1.0))
                 }),
+            TRASH_2,
         )
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(cx.listener(move |this, _, _, cx| {

@@ -13,10 +13,11 @@ use tterm_core::command_library::recent::RecentCommand;
 use tterm_core::command_library::variables::{active_variables, format_placeholder};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
-    BRACES, COPY, FILE_CODE_2, LIBRARY, PENCIL, STAR, TRASH_2, icon,
+    BRACES, COMMAND_CARDS, COPY, FILE_CODE_2, PENCIL, STAR, TRASH_2, icon,
 };
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
@@ -61,7 +62,11 @@ pub(super) fn render(
             .px(px(24.0))
             .py(px(48.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
-            .child(icon(LIBRARY, hsla(colors.muted_foreground, 1.0), 24.0))
+            .child(icon(
+                COMMAND_CARDS,
+                hsla(colors.muted_foreground, 1.0),
+                24.0,
+            ))
             .child(
                 div()
                     .text_size(px(12.0))
@@ -319,11 +324,12 @@ fn actions(
                         this.insert_saved(&command, window, cx);
                         this.inserting = false;
                     }))
-                    .child(icon(
+                    .action_icon_if(
+                        can_insert && !inserting,
                         FILE_CODE_2,
                         hsla(theme.colors.primary_foreground, 1.0),
                         13.0,
-                    ))
+                    )
                     .child(insert_label),
                 )
                 .children(has_composer.then(|| {
@@ -344,7 +350,7 @@ fn actions(
                         let command = composer_command.clone();
                         this.load_in_composer_saved(&command, window, cx);
                     }))
-                    .child(icon(PENCIL, hsla(theme.colors.foreground, 1.0), 13.0))
+                    .action_icon_if(!inserting, PENCIL, hsla(theme.colors.foreground, 1.0), 13.0)
                     .child(composer_label)
                 }))
                 .child(icon_button(
@@ -505,7 +511,7 @@ fn icon_button(
         this.hover(move |this| this.text_color(hsla(theme.colors.destructive, 1.0)))
     })
     .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-    .child(icon(leading, hsla(color, 1.0), 14.0))
+    .action_icon(leading, hsla(color, 1.0), 14.0)
 }
 
 /// The catalogue key of one variable type's label.
@@ -670,11 +676,12 @@ fn recent_actions(
                     }
                     this.inserting = false;
                 }))
-                .child(icon(
+                .action_icon_if(
+                    can_insert && !inserting,
                     FILE_CODE_2,
                     hsla(theme.colors.primary_foreground, 1.0),
                     13.0,
-                ))
+                )
                 .child(insert_label),
             )
             .child(
@@ -693,7 +700,7 @@ fn recent_actions(
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.load_in_composer(composer_text.clone(), false, window, cx);
                 }))
-                .child(icon(PENCIL, hsla(theme.colors.foreground, 1.0), 13.0))
+                .action_icon_if(!inserting, PENCIL, hsla(theme.colors.foreground, 1.0), 13.0)
                 .child(composer_label),
             )
             .children((!can_insert).then(|| {

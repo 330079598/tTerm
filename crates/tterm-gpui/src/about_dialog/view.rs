@@ -13,6 +13,7 @@ use gpui_kit::{
     div, img, px,
 };
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{ARROW_UP_RIGHT, FOLDER_OPEN, GITHUB, TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -147,7 +148,7 @@ impl AboutDialog {
                 let _ = this.update(cx, |dialog, cx| dialog.close(window, cx));
             }
         })
-        .child(icon(X, hsla(colors.muted_foreground, 1.0), 14.0))
+        .action_icon(X, hsla(colors.muted_foreground, 1.0), 14.0)
         .test_support();
         div()
             .flex()
@@ -364,7 +365,7 @@ impl AboutDialog {
                                 });
                             }
                         })
-                        .child(icon(GITHUB, hsla(colors.foreground, 1.0), 16.0))
+                        .action_icon(GITHUB, hsla(colors.foreground, 1.0), 16.0)
                         .child("GitHub")
                         .test_support(),
                     )
@@ -391,7 +392,7 @@ impl AboutDialog {
                                 });
                             }
                         })
-                        .child(icon(FOLDER_OPEN, hsla(colors.foreground, 1.0), 16.0))
+                        .action_icon(FOLDER_OPEN, hsla(colors.foreground, 1.0), 16.0)
                         .child(crash_reports)
                         .test_support(),
                     ),

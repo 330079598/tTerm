@@ -18,6 +18,7 @@ use gpui_kit::{
 };
 use std::collections::HashSet;
 use std::rc::Rc;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
@@ -238,7 +239,7 @@ impl SftpDrawerView {
             )
             .when(sorted, move |button| {
                 let arrow = if ascending { ARROW_UP } else { ARROW_DOWN };
-                button.child(icon(arrow, hsla(colors.foreground, 1.0), 11.0))
+                button.action_icon(arrow, hsla(colors.foreground, 1.0), 11.0)
             })
     }
 
@@ -597,7 +598,7 @@ impl SftpDrawerView {
             .aria_label(label.clone())
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .on_click(cx.listener(|this, _, _, cx| this.refresh(cx)))
-            .child(icon(ROTATE_CCW, hsla(colors.muted_foreground, 1.0), 12.0))
+            .action_icon(ROTATE_CCW, hsla(colors.muted_foreground, 1.0), 12.0)
             .child(
                 div()
                     .text_size(px(CELL_TEXT))

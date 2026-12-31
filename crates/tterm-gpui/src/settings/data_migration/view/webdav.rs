@@ -157,7 +157,8 @@ impl DataMigrationSetting {
         )
         .text_color(muted)
         .aria_label(self.text(cx, keys::DATA_MIGRATION_TOGGLE_PASSWORD))
-        .child(icon(
+        .action_icon_if(
+            !busy,
             if self.webdav_passwords_visible {
                 EYE_OFF
             } else {
@@ -165,7 +166,7 @@ impl DataMigrationSetting {
             },
             muted,
             16.0,
-        ));
+        );
         let toggle = if busy {
             toggle
         } else {

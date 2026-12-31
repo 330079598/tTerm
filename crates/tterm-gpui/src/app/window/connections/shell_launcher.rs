@@ -6,7 +6,7 @@ pub(in crate::app::window) mod search;
 use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Window, px};
+use gpui_kit::{Context, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::workspace::local_shells::connections::local_shell_connection;
@@ -14,7 +14,8 @@ use tterm_core::workspace::local_shells::default_shell::{default_shell_choice, d
 use tterm_core::workspace::local_shells::saved::own_shell_choice;
 use tterm_core::workspace::local_shells::types::{LocalShellChoice, ShellConfig};
 use tterm_core::workspace::tab::{Tab, TabType};
-use tterm_ui::components::icons::{PLUS, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::PLUS;
 use tterm_ui::tokens::gpui::hsla;
 
 use crate::config_state::ConfigState;
@@ -107,18 +108,25 @@ impl Prototype {
         Button::new("new-session-tab")
             .ghost()
             .compact()
-            // React draws a 28 by 28 .tab-action with a 16 px Lucide plus in
+            // React draws a 28 by 28 .tab-action with a 16 px plus in
             // the muted foreground; the stock ghost label was the component
             // theme's dark text and measured larger than the reference.
             .w(px(28.))
             .h(px(28.))
+            .px_0()
             .tooltip(hint)
             .accessibility_label(label)
-            .child(icon(
-                PLUS,
-                hsla(self.ui.theme.colors.muted_foreground, 1.0),
-                16.0,
-            ))
+            // The managed tooltip owns Button's hover listener. A full-size
+            // child gives the plus its own listener over the same hit area.
+            .child(
+                div()
+                    .id("new-session-tab-icon")
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .action_icon(PLUS, hsla(self.ui.theme.colors.muted_foreground, 1.0), 16.0),
+            )
             .dropdown_menu(move |mut menu, window, cx| {
                 let rows = {
                     let state = config.read(cx);

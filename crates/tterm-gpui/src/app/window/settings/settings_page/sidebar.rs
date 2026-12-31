@@ -10,7 +10,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, Div, FontWeight, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::icons::icon;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -308,7 +308,7 @@ fn sidebar_tab(
                 window.prevent_default();
             }),
         )
-        .child(icon(tab.icon(), hsla(foreground, 1.0), TAB_ICON))
+        .action_icon_if(!selected, tab.icon(), hsla(foreground, 1.0), TAB_ICON)
         .child(div().min_w(px(0.0)).truncate().child(label));
     if key_focused {
         tab_view = tab_view

@@ -9,6 +9,7 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::{FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card_row_surface;
 use tterm_ui::components::icons::{
@@ -260,7 +261,7 @@ impl PaneAppearanceSetting {
         .debug_selector(move || delete_selector.clone())
         .aria_label(delete_label)
         .flex_none()
-        .child(icon(TRASH_2, hsla(colors.foreground, 1.0), 14.0))
+        .action_icon_if(!self.saving, TRASH_2, hsla(colors.foreground, 1.0), 14.0)
         .on_click(move |_, _, app| {
             let _ = entity.update(app, |this, cx| this.delete_template(&template_id, cx));
         })

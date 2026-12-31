@@ -23,6 +23,7 @@ use tterm_core::mcp::{
 use tterm_core::services::AppServices;
 use tterm_mcp::endpoint::activity::McpActivitySnapshot;
 use tterm_mcp::tools::registry::tool_class;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{BOT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -508,7 +509,7 @@ impl Prototype {
                 this.mcp_indicator.popover_open = false;
                 cx.notify();
             }))
-            .child(icon(X, hsla(colors.popover_foreground, 0.85), 12.0));
+            .action_icon(X, hsla(colors.popover_foreground, 0.85), 12.0);
         div()
             .flex_none()
             .flex()

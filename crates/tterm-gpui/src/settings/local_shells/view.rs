@@ -7,6 +7,7 @@ use tterm_core::config::local_shells::LocalShell;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::workspace::local_shells::types::{ShellEntry, ShellEntryKind};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     ARROW_DOWN, ARROW_UP, EYE, EYE_OFF, PLUS, TRIANGLE_ALERT, X, icon,
@@ -614,7 +615,7 @@ fn icon_action(
     .debug_selector(move || selector.clone())
     .role(Role::Button)
     .aria_label(label)
-    .child(icon(data, color, 14.0))
+    .action_icon_if(!state.disabled, data, color, 14.0)
 }
 
 /// A saved shell's path is known to lead nowhere here.

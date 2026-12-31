@@ -18,6 +18,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::theme::catalog::{THEME_CATALOG_SOURCE, load_theme_catalog};
 use tterm_core::theme::types::{CustomTheme, PRESET_THEME_IDS};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
@@ -769,5 +770,5 @@ fn close_button(
         .hover(move |style| style.opacity(1.0).bg(modal_close_hover(theme)))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .on_click(on_click)
-        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+        .action_icon(X, hsla(colors.foreground, 1.0), 16.0)
 }

@@ -17,7 +17,7 @@ use tterm_core::config::terminal_font::first_installed_font;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{EYE, SQUARE_TERMINAL, icon};
+use tterm_ui::components::icons::{EYE, SQUARE_TERMINAL};
 use tterm_ui::components::input::{InputClearButton, InputOptions, input, input_with_clear};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;

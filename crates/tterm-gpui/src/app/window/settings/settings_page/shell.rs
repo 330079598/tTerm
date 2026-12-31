@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::settings::search::SettingsSearchResult;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     CHEVRON_RIGHT, SEARCH, SEARCH_X, SETTINGS, SQUARE_TERMINAL, icon,
@@ -141,7 +142,7 @@ fn header(
                 .text_size(title_size)
                 .line_height(title_size)
                 .font_weight(FontWeight(600.0))
-                .child(icon(SETTINGS, hsla(colors.foreground, 1.0), TITLE_ICON))
+                .action_icon(SETTINGS, hsla(colors.foreground, 1.0), TITLE_ICON)
                 .child(title),
         )
         .child(search_field(page, window, cx))
@@ -560,12 +561,12 @@ fn result_row(
         .aria_selected(active)
         .on_mouse_move(move_listener)
         .on_click(open_listener)
-        .child(icon(
+        .action_icon(
             SettingsTab::from_value(&result.tab)
                 .map(SettingsTab::icon)
                 .unwrap_or(SQUARE_TERMINAL),
             hsla(colors.muted_foreground, 1.0),
             16.0,
-        ))
+        )
         .child(details)
 }

@@ -7,8 +7,9 @@ use gpui_kit::{App, Context, Div, Entity, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::ssh::key_vault::VaultKeySummary;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PLUS, icon};
+use tterm_ui::components::icons::PLUS;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -57,7 +58,7 @@ pub(super) fn render(
     .debug_selector(|| SSH_KEYS_IMPORT_ID.to_string())
     .role(gpui_kit::Role::Button)
     .aria_label(import)
-    .child(icon(PLUS, hsla(colors.foreground, 1.0), 14.0))
+    .action_icon_if(usable && !busy, PLUS, hsla(colors.foreground, 1.0), 14.0)
     .when(usable && !busy, |button| {
         button.on_click(cx.listener(|this, _, window, cx| {
             this.open_import_key(window, cx);

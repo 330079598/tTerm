@@ -22,7 +22,6 @@ use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::keymap::chord::format_chord;
 use tterm_core::keymap::config::with_shortcut;
 use tterm_core::services::AppServices;
-use tterm_ui::components::icons::LIBRARY;
 use tterm_ui::components::spinner::WorkingStyle;
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::theme::Theme;
@@ -42,6 +41,7 @@ use crate::command_library::{
     InsertCommandHook, LibraryCloseHook, LibraryToastHook, LoadInComposerHook,
 };
 use crate::locale::Locale;
+use tterm_ui::components::icons::COMMAND_CARDS;
 
 /// The title-bar button that opens the command library.
 pub(in crate::app::window) const COMMAND_LIBRARY_BUTTON_ID: &str = "command-library-open";
@@ -243,11 +243,15 @@ impl Prototype {
     ) -> Stateful<Div> {
         let label = self.command_tools_text(cx, keys::command_library::TITLE);
         let hint = self.shortcut_hint(&label, KeymapActionId::CommandLibraryOpen);
-        action_button(COMMAND_LIBRARY_BUTTON_ID, hint, LIBRARY, self.ui.theme).on_click(
-            cx.listener(|this, _, window, cx| {
-                this.toggle_command_library(window, cx);
-            }),
+        action_button(
+            COMMAND_LIBRARY_BUTTON_ID,
+            hint,
+            COMMAND_CARDS,
+            self.ui.theme,
         )
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.toggle_command_library(window, cx);
+        }))
     }
 
     /// One label with the chord the window binds to `action`, as the

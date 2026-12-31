@@ -6,6 +6,7 @@ use gpui_kit::{Context, Div, FontWeight, MouseButton, Role, Stateful, deferred, 
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::mcp::McpAccessLevel;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, icon};
 use tterm_ui::components::surface::shadow_xs;
 use tterm_ui::components::switch::{SwitchState, switch};
@@ -93,7 +94,12 @@ pub(super) fn level_dropdown(
             1.0,
         ))
         .child(div().whitespace_nowrap().child(label))
-        .child(icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 12.0));
+        .action_icon_if(
+            !disabled,
+            CHEVRON_DOWN,
+            hsla(colors.muted_foreground, 1.0),
+            12.0,
+        );
     if !disabled {
         trigger = trigger.on_click(cx.listener(move |this, _, _, cx| {
             this.state.grants_ui.toggle_level_menu(target.clone());
@@ -214,7 +220,7 @@ pub(super) fn collapse_button(
             this.state.grants_ui.toggle_collapsed(&key);
             cx.notify();
         }))
-        .child(icon(
+        .action_icon(
             if collapsed {
                 CHEVRON_RIGHT
             } else {
@@ -222,7 +228,7 @@ pub(super) fn collapse_button(
             },
             hsla(colors.muted_foreground, 1.0),
             14.0,
-        ))
+        )
 }
 
 /// A 14px tri-state checkbox controlling all visible hosts in one group.

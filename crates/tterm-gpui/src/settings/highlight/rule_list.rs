@@ -13,6 +13,7 @@ use tterm_terminal::keyword_highlight::{
     HighlightPalette, HighlightRule, highlight_pattern_error, resolve_highlight_color,
 };
 use tterm_terminal_view::view::highlight::palette_to_highlight_palette;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{ARROW_DOWN, ARROW_UP, CHECK, TRASH_2, icon};
 use tterm_ui::tokens::gpui::hsla;
@@ -317,11 +318,7 @@ impl HighlightSetting {
         .debug_selector(move || selector.clone())
         .role(Role::Button)
         .aria_label(label)
-        .child(
-            div()
-                .flex_none()
-                .child(icon(glyph, hsla(colors.foreground, 1.0), 12.0)),
-        )
+        .action_icon_if(!disabled, glyph, hsla(colors.foreground, 1.0), 12.0)
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .test_support()
     }

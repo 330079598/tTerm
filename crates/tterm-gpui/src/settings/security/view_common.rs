@@ -12,8 +12,8 @@ use gpui_kit::{
     div, px,
 };
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::icon;
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::password_input::{PasswordOptions, password_input};
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
@@ -356,11 +356,12 @@ pub(crate) fn icon_button(
     .debug_selector(move || selector.clone())
     .role(Role::Button)
     .aria_label(label_text)
-    .child(icon(
+    .action_icon_if(
+        !disabled,
         icon_bytes,
         hsla(theme.colors.foreground, 1.0),
         ICON_SIZE,
-    ));
+    );
     if disabled {
         return button;
     }

@@ -11,6 +11,7 @@ use gpui_kit::{
     AnyElement, Context, Div, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, Role,
     Stateful, Window, div, px,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -337,7 +338,7 @@ fn close_button(
                 on_close(this, window, cx);
             }
         }))
-        .child(icon(X, icon_color, 16.0))
+        .action_icon(X, icon_color, 16.0)
 }
 
 /// One text field over a gpui-component input state.

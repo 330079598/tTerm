@@ -14,7 +14,8 @@ use gpui_kit::{
 use tterm_core::events::sftp::external::{EditStatus, ExternalEdit};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
-use tterm_ui::components::icons::{EXTERNAL_LINK, FILE_PEN, FOLDER_OPEN, UPLOAD, X, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::{EXTERNAL_LINK, FILE_PEN, FOLDER_OPEN, UPLOAD, X};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -134,7 +135,7 @@ impl SftpDrawerView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle_external_edits_menu(cx);
                 }))
-                .child(icon(FILE_PEN, hsla(colors.foreground, 1.0), 14.0))
+                .action_icon(FILE_PEN, hsla(colors.foreground, 1.0), 14.0)
                 .child(
                     div()
                         .absolute()
@@ -335,11 +336,12 @@ impl SftpDrawerView {
             .role(Role::Button)
             .aria_label(label)
             .opacity(if enabled { 1.0 } else { 0.4 })
-            .child(icon(
+            .action_icon_if(
+                enabled,
                 action.icon(),
                 hsla(self.theme.colors.muted_foreground, 1.0),
                 13.0,
-            ));
+            );
         if !enabled {
             return button;
         }

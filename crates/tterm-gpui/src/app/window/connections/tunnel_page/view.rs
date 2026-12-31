@@ -19,6 +19,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{PLUS, WAYPOINTS, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -332,11 +333,12 @@ impl TunnelPageView {
         .debug_selector(move || id.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .child(icon(
+        .action_icon_if(
+            enabled,
             PLUS,
             hsla(self.theme.colors.primary_foreground, 1.0),
             16.0,
-        ))
+        )
         .child(label);
         if enabled {
             add = add.on_click(cx.listener(|this, _, window, cx| {

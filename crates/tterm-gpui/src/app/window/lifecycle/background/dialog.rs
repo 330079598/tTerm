@@ -10,6 +10,7 @@ use gpui_kit::{
 use tterm_core::events::background::QuitBlockers;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
@@ -97,7 +98,7 @@ fn close_button(
         .aria_label(aria)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-        .child(icon(X, icon_color, 16.0))
+        .action_icon(X, icon_color, 16.0)
 }
 
 fn dialog_title(theme: Theme, title: String, destructive: bool) -> Div {

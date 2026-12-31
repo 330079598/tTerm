@@ -12,6 +12,7 @@ use gpui_kit::{AnyElement, App, Context, Div, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_core::sftp::view::paths::is_permission_denied;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{FOLDER_TREE, SHIELD_ALERT, SQUARE, TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::spinner::spinner;
 use tterm_ui::tokens::gpui::hsla;
@@ -110,7 +111,7 @@ impl SftpDrawerView {
             .on_click(cx.listener(|this, _, _, cx| {
                 this.open_as_root(cx);
             }))
-            .child(icon(SHIELD_ALERT, hsla(colors.destructive, 1.0), 12.0))
+            .action_icon(SHIELD_ALERT, hsla(colors.destructive, 1.0), 12.0)
             .child(
                 div()
                     .text_size(px(11.0))
@@ -314,7 +315,7 @@ impl SftpDrawerView {
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.stop_recursive_search(cx);
                 }))
-                .child(icon(SQUARE, hsla(colors.muted_foreground, 1.0), 11.0))
+                .action_icon(SQUARE, hsla(colors.muted_foreground, 1.0), 11.0)
                 .child(
                     div()
                         .text_size(px(11.0))

@@ -5,8 +5,9 @@ use gpui_kit::{ClickEvent, Div, FontWeight, MouseButton, Role, Stateful, div, px
 use tterm_core::i18n::keys;
 use tterm_core::theme::types::CatalogTheme;
 use tterm_terminal::theme::PaletteText;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{COPY, ROTATE_CCW, STAR, icon};
+use tterm_ui::components::icons::{COPY, ROTATE_CCW, STAR};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
@@ -205,7 +206,7 @@ impl ThemeSetting {
                             self.theme,
                         )
                         .debug_selector(|| LIBRARY_RETRY_ID.to_string())
-                        .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), 12.0))
+                        .action_icon(ROTATE_CCW, hsla(colors.foreground, 1.0), 12.0)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.retry_library(window, cx)),
                         ),
@@ -391,7 +392,7 @@ impl ThemeSetting {
                         this.toggle_favorite(theme.id.clone(), cx);
                     }))
                     .hover(|style| style.bg(hsla(colors.muted, 1.0)))
-                    .child(icon(STAR, hsla(star_color, 1.0), 14.0)),
+                    .action_icon(STAR, hsla(star_color, 1.0), 14.0),
             )
     }
 
@@ -466,7 +467,7 @@ impl ThemeSetting {
                         .debug_selector(|| LIBRARY_COPY_ID.to_string())
                         .role(Role::Button)
                         .aria_label(copy.clone())
-                        .child(icon(COPY, hsla(colors.foreground, 1.0), 14.0))
+                        .action_icon_if(apply_enabled, COPY, hsla(colors.foreground, 1.0), 14.0)
                         .child(copy)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.copy_library_selection(window, cx);

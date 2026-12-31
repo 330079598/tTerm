@@ -11,7 +11,8 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, FontWeight, Role, div, px};
 use tterm_core::i18n::keys;
-use tterm_ui::components::icons::{RADIO_TOWER, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::RADIO_TOWER;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::BroadcastManagerView;
@@ -59,8 +60,8 @@ impl BroadcastManagerView {
             .aria_label(label)
             .aria_expanded(open)
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)))
-            .child(icon(RADIO_TOWER, hsla(icon_color, 1.0), ICON_SIZE));
+            .on_click(cx.listener(|this, _, window, cx| this.toggle_panel(window, cx)));
+        trigger = trigger.action_icon_if(!live, RADIO_TOWER, hsla(icon_color, 1.0), ICON_SIZE);
         if let Some(background) = background {
             trigger = trigger.bg(background);
         } else {

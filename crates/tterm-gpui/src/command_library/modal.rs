@@ -7,8 +7,9 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{LIBRARY, PLUS, TAGS, X, icon};
+use tterm_ui::components::icons::{COMMAND_CARDS, PLUS, TAGS, X, icon};
 use tterm_ui::components::surface::{
     modal_border, modal_foreground, modal_panel_size, modal_recessed_surface, modal_shadow,
     modal_surface,
@@ -78,7 +79,7 @@ impl CommandLibraryView {
                     .gap(px(10.0))
                     .min_w(px(0.0))
                     .child(icon(
-                        LIBRARY,
+                        COMMAND_CARDS,
                         hsla(theme.colors.muted_foreground, 1.0),
                         16.0,
                     ))
@@ -191,7 +192,7 @@ impl CommandLibraryView {
         .aria_label(SharedString::from(label.clone()))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)));
         if let Some(leading) = leading {
-            view = view.child(icon(leading, self.header_icon_color(variant), 14.0));
+            view = view.action_icon(leading, self.header_icon_color(variant), 14.0);
         }
         view.child(label)
     }
@@ -218,7 +219,7 @@ impl CommandLibraryView {
         .role(Role::Button)
         .aria_label(SharedString::from(label))
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-        .child(icon(leading, self.header_icon_color(variant), 14.0))
+        .action_icon(leading, self.header_icon_color(variant), 14.0)
     }
 
     /// The colour a header button's icon draws in.

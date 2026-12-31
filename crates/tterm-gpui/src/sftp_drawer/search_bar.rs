@@ -14,6 +14,7 @@ use gpui_kit::{
     App, Context, Div, Entity, Focusable, KeyDownEvent, Role, Stateful, Window, div, px,
 };
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{FOLDER_TREE, REGEX, SEARCH, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
@@ -184,7 +185,7 @@ impl SftpDrawerView {
             .cursor_pointer()
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .when(active, |button| button.bg(hsla(colors.secondary, 1.0)))
-            .child(icon(data, foreground, 12.0));
+            .action_icon(data, foreground, 12.0);
         match id {
             SEARCH_RECURSIVE_ID => button.on_click(cx.listener(|this, _, window, cx| {
                 this.toggle_search_recursive(window, cx);

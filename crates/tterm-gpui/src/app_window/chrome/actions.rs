@@ -2,21 +2,23 @@
 //!
 //! React draws these with `tab-action` and `settings-button`; `layout.css`
 //! gives them a 28 by 28 hit area, the `--radius` corners, a muted 16 px
-//! Lucide icon and a muted background under the pointer. The localized label
+//! icon and a muted background under the pointer. The localized label
 //! stays in the accessible name and the hover tooltip, so no action widens
 //! with its translation.
 
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::{
     Div, Hsla, InteractiveElement, ParentElement, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div, px, svg,
+    StatefulInteractiveElement, Styled, div, px,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::icon;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 /// The hit area React gives one title-bar action in `layout.css`.
 pub(crate) const ACTION_SIZE: f32 = 28.0;
-/// The size React passes to the Lucide component inside the action.
+/// The logical size of a title-bar glyph.
 pub(crate) const ACTION_ICON_SIZE: f32 = 16.0;
 /// React's `--radius`, shared by `.tab-action` and `.settings-button`.
 const ACTION_RADIUS: f32 = 4.0;
@@ -30,34 +32,7 @@ pub(crate) fn action_button(
     icon_data: &'static [u8],
     theme: Theme,
 ) -> Stateful<Div> {
-    let label: SharedString = label.into();
-    let tooltip_label = label.clone();
-    let muted: Hsla = hsla(theme.colors.muted_foreground, 1.0);
-    let foreground: Hsla = hsla(theme.colors.foreground, 1.0);
-    let group = SharedString::from(id);
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .group(group.clone())
-        .flex()
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .size(px(ACTION_SIZE))
-        .rounded(px(ACTION_RADIUS))
-        .cursor_pointer()
-        .hover(move |style| style.bg(hsla(theme.colors.muted, 1.0)))
-        .role(Role::Button)
-        .aria_label(label.clone())
-        .aria_description(label)
-        .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-        .child(
-            svg()
-                .data(icon_data)
-                .size(px(ACTION_ICON_SIZE))
-                .text_color(muted)
-                .group_hover(group, move |style| style.text_color(foreground)),
-        )
+    action_button_with_state(id, label, icon_data, theme, ActionButtonState::default())
 }
 
 /// The visual state of a title-bar action.
@@ -105,10 +80,7 @@ pub(crate) fn action_button_with_state(
         .aria_label(label.clone())
         .aria_description(label)
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx));
-    let glyph = svg()
-        .data(icon_data)
-        .size(px(ACTION_ICON_SIZE))
-        .text_color(icon_color);
+    let glyph = icon(icon_data, icon_color, ACTION_ICON_SIZE);
     if state.disabled {
         button = button.opacity(0.4).child(glyph);
         return button;
@@ -118,41 +90,60 @@ pub(crate) fn action_button_with_state(
     } else {
         button = button.hover(move |style| style.bg(hsla(theme.colors.muted, 1.0)));
     }
-    button
-        .cursor_pointer()
-        .child(glyph.group_hover(group, move |style| style.text_color(foreground)))
+    let glyph = glyph.group_hover(group, move |style| style.text_color(foreground));
+    button.cursor_pointer().action_glyph(glyph, icon_data)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
         Context, IntoElement, ParentElement, Pixels, Render, Size, Styled, TestAppContext,
         VisualTestContext, Window, div, px,
     };
-    use tterm_ui::components::icons::{SETTINGS, WAYPOINTS};
+    use tterm_ui::components::icons::{COMMAND_CARDS, SERVER, SETTINGS, WAYPOINTS};
 
-    use super::{ACTION_SIZE, action_button};
+    use super::{ACTION_SIZE, ActionButtonState, action_button, action_button_with_state};
     use crate::app_window::config::MIN_WIDTH;
     use crate::app_window::theme::default_theme;
 
-    /// The tools Tauri keeps on the right side of the title bar.
-    const ACTIONS: [(&str, &[u8]); 2] = [
+    /// Title-bar actions with different durations and hit areas.
+    const ACTIONS: [(&str, &[u8]); 4] = [
         ("titlebar-action-tunnels", WAYPOINTS),
         ("titlebar-action-settings", SETTINGS),
+        ("saved-connections-open", SERVER),
+        ("command-library-open", COMMAND_CARDS),
     ];
     /// The gap `Prototype::render` puts between the title-bar tools.
     const GAP: f32 = 4.0;
 
-    struct Row;
+    #[derive(Default)]
+    struct Row {
+        renders: Rc<Cell<usize>>,
+    }
 
     impl Render for Row {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
             let theme = default_theme().ui;
             div()
                 .w_full()
                 .flex()
                 .items_center()
+                .child(action_button_with_state(
+                    "unavailable",
+                    "Unavailable",
+                    WAYPOINTS,
+                    theme,
+                    ActionButtonState {
+                        active: false,
+                        disabled: true,
+                    },
+                ))
                 .child(div().flex_1())
                 .child(
                     div().flex().items_center().gap(px(GAP)).children(
@@ -189,10 +180,51 @@ mod tests {
 
     #[gpui_kit::test]
     fn the_actions_keep_the_layout_css_hit_size_at_the_minimum_width(cx: &mut TestAppContext) {
-        let (_, visual) = cx.add_window_view(|_, _| Row);
+        let (_, visual) = cx.add_window_view(|_, _| Row::default());
         visual.update(|window, cx| window.render_frame(cx));
         let window_width = visual.update(|window, _| window.bounds().size.width);
         layout_at(visual, window_width);
         layout_at(visual, px(MIN_WIDTH));
+    }
+
+    #[gpui_kit::test]
+    fn only_enabled_actions_start_their_own_hover_animation(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let row = Row::default();
+        let renders = row.renders.clone();
+        let (_, visual) = cx.add_window_view(|_, _| row);
+        visual.run_until_parked();
+        let hover = |visual: &mut VisualTestContext, id: &'static str| {
+            let center = visual.debug_bounds(id).unwrap().center();
+            visual.simulate_mouse_move(center, None, Default::default());
+        };
+        let repaints = |visual: &mut VisualTestContext, ms| {
+            let before = renders.get();
+            visual.executor().advance_clock(Duration::from_millis(ms));
+            visual.run_until_parked();
+            renders.get() > before
+        };
+        hover(visual, "unavailable");
+        assert!(!repaints(visual, 40));
+        hover(visual, ACTIONS[0].0);
+        assert!(repaints(visual, 30));
+        hover(visual, ACTIONS[1].0);
+        // The gear must still be turning after the first button settles.
+        assert!(repaints(visual, 295));
+        assert!(repaints(visual, 30));
+        hover(visual, ACTIONS[0].0);
+        hover(visual, ACTIONS[1].0);
+        hover(visual, "unavailable");
+        repaints(visual, 400);
+        assert!(!repaints(visual, 50));
+        for id in ["saved-connections-open", "command-library-open"] {
+            let bounds = visual.debug_bounds(id).unwrap();
+            hover(visual, id);
+            assert!(repaints(visual, 40));
+            assert_eq!(visual.debug_bounds(id).unwrap(), bounds);
+            hover(visual, "unavailable");
+            repaints(visual, 340);
+            assert!(!repaints(visual, 50));
+        }
     }
 }

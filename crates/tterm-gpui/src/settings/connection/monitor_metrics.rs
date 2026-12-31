@@ -15,6 +15,7 @@ use tterm_core::config::monitor_metrics::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     ACTIVITY, ARROW_DOWN, ARROW_UP, CHECK, CLOCK_3, CPU, GAUGE, HARD_DRIVE, MEMORY_STICK, NETWORK,
@@ -221,11 +222,12 @@ impl ConnectionSetting {
             .py(px(6.0))
             .role(Role::ListItem)
             .child(checkbox)
-            .child(div().flex_shrink_0().child(icon(
+            .action_icon_if(
+                !self.saving,
                 metric_glyph(metric),
                 hsla(colors.muted_foreground, 1.0),
                 15.0,
-            )))
+            )
             .child(
                 div()
                     .id(label_id(metric))
@@ -346,7 +348,8 @@ impl ConnectionSetting {
             view.cursor_pointer()
                 .on_click(cx.listener(move |this, _, _, cx| this.move_metric(metric, offset, cx)))
         })
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             glyph,
             hsla(
                 if disabled {
@@ -357,7 +360,7 @@ impl ConnectionSetting {
                 1.0,
             ),
             14.0,
-        ))
+        )
         .text_size(typography.px(12.0))
         .test_support()
     }
@@ -388,7 +391,8 @@ impl ConnectionSetting {
         .debug_selector(|| RESET_ID.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             ROTATE_CCW,
             hsla(
                 if disabled {
@@ -399,7 +403,7 @@ impl ConnectionSetting {
                 1.0,
             ),
             14.0,
-        ))
+        )
         .child(label)
         .test_support();
         if !disabled {

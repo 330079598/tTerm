@@ -13,6 +13,7 @@ use gpui_kit::{Context, Div, FontWeight, Stateful, div, px, relative, transparen
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::updater::state::{UpdateChannel, UpdateStatus};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card;
@@ -187,11 +188,13 @@ impl UpdatesSetting {
                         .items_start()
                         .gap(px(8.0))
                         .min_w(px(0.0))
-                        .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                            DOWNLOAD,
-                            hsla(colors.muted_foreground, 1.0),
-                            16.0,
-                        )))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .mt(px(1.0))
+                                .id("settings-icon")
+                                .action_icon(DOWNLOAD, hsla(colors.muted_foreground, 1.0), 16.0),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -239,11 +242,13 @@ impl UpdatesSetting {
                         .items_start()
                         .gap(px(8.0))
                         .min_w(px(0.0))
-                        .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                            CLOCK,
-                            hsla(colors.muted_foreground, 1.0),
-                            16.0,
-                        )))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .mt(px(1.0))
+                                .id("settings-icon")
+                                .action_icon(CLOCK, hsla(colors.muted_foreground, 1.0), 16.0),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -284,11 +289,13 @@ impl UpdatesSetting {
                         .items_start()
                         .gap(px(8.0))
                         .min_w(px(0.0))
-                        .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                            REFRESH_CW,
-                            hsla(colors.muted_foreground, 1.0),
-                            16.0,
-                        )))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .mt(px(1.0))
+                                .id("settings-icon")
+                                .action_icon(REFRESH_CW, hsla(colors.muted_foreground, 1.0), 16.0),
+                        )
                         .child(
                             div()
                                 .flex()
@@ -553,7 +560,7 @@ impl UpdatesSetting {
                 hsla(foreground, 1.0),
             ));
         } else if let Some(glyph) = spec.glyph {
-            view = view.child(icon(glyph, hsla(foreground, 1.0), 14.0));
+            view = view.action_icon_if(!spec.disabled, glyph, hsla(foreground, 1.0), 14.0);
         }
         view = view.child(label);
         if !spec.disabled {
@@ -616,11 +623,13 @@ impl UpdatesSetting {
             .items_start()
             .gap(px(8.0))
             .min_w(px(0.0))
-            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                glyph,
-                hsla(colors.muted_foreground, 1.0),
-                16.0,
-            )))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .mt(px(1.0))
+                    .id("settings-icon")
+                    .action_icon(glyph, hsla(colors.muted_foreground, 1.0), 16.0),
+            )
             .child(column)
     }
 

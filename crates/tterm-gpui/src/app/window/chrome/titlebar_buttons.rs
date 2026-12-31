@@ -18,8 +18,8 @@ use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::updater::state::UpdateStatus;
 use tterm_core::workspace::tab::TabType;
 use tterm_ui::components::icons::{
-    CIRCLE_FADING_ARROW_UP, CODE, FILE, LAYERS, LAYOUT_TEMPLATE, ROTATE_CCW, SEARCH, SPLIT_DOWN,
-    SPLIT_RIGHT,
+    CIRCLE_FADING_ARROW_UP, CODE, LAYERS, LAYOUT_TEMPLATE, LOG_LINES, ROTATE_CCW, SEARCH,
+    SPLIT_DOWN, SPLIT_RIGHT,
 };
 use tterm_ui::tokens::gpui::hsla;
 
@@ -126,7 +126,7 @@ impl Prototype {
             active: self.log_library.is_some(),
             disabled: false,
         };
-        action_button_with_state(LOG_LIBRARY_BUTTON_ID, hint, FILE, self.ui.theme, state)
+        action_button_with_state(LOG_LIBRARY_BUTTON_ID, hint, LOG_LINES, self.ui.theme, state)
             .on_click(cx.listener(|this, _, _window, cx| this.open_log_library(None, cx)))
             .into_any_element()
     }

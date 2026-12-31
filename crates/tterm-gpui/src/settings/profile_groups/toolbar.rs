@@ -5,8 +5,9 @@ use gpui_kit::component::Size;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, ClickEvent, Context, Div, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{CHECK_CHECK, PLUS, icon};
+use tterm_ui::components::icons::{CHECK_CHECK, PLUS};
 use tterm_ui::components::input::{InputClearButton, InputOptions, input_with_clear};
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
@@ -127,18 +128,14 @@ fn add_button(
     .debug_selector(|| ADD_GROUP_ID.to_string())
     .role(Role::Button)
     .aria_label(aria)
-    .child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(icon(
-                PLUS,
-                hsla(page.theme.colors.primary_foreground, 1.0),
-                14.0,
-            ))
-            .child(label),
-    );
+    .gap(px(6.0))
+    .action_icon_if(
+        !disabled,
+        PLUS,
+        hsla(page.theme.colors.primary_foreground, 1.0),
+        14.0,
+    )
+    .child(label);
     if !disabled {
         view = view.on_click(cx.listener(|this, _, window, cx| {
             this.commit_new_group(window, cx);
@@ -209,18 +206,14 @@ fn select_matches_button(
     .debug_selector(|| SELECT_MATCHES_ID.to_string())
     .role(Role::Button)
     .aria_label(aria)
-    .child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(icon(
-                CHECK_CHECK,
-                hsla(page.theme.colors.foreground, 1.0),
-                14.0,
-            ))
-            .child(label),
-    );
+    .gap(px(6.0))
+    .action_icon_if(
+        !disabled,
+        CHECK_CHECK,
+        hsla(page.theme.colors.foreground, 1.0),
+        14.0,
+    )
+    .child(label);
     if !disabled {
         view = view.on_click(cx.listener(|this, _, _, cx| {
             let ids = this.state.unselected_match_ids();

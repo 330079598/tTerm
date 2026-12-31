@@ -5,6 +5,7 @@
 //! the Send or Stop action, and the file-transfer controls at the end.
 
 use std::time::Duration;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::tooltip::Tooltip;
@@ -516,12 +517,7 @@ impl SerialTabBar {
             })
             .hover(move |toggle| toggle.bg(hsla(colors.muted, 1.0)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(
-                gpui_kit::svg()
-                    .data(LIST_CHECKS)
-                    .size(px(14.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0)),
-            )
+            .action_icon(LIST_CHECKS, hsla(colors.muted_foreground, 1.0), 14.0)
             .on_click(cx.listener(|bar, _, _, cx| {
                 bar.state.history_menu_open = !bar.state.history_menu_open;
                 bar.state.confirming_clear = false;

@@ -6,8 +6,9 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::proxy::ProxyServerEntry;
 use tterm_core::proxy::forms::proxy_summary;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PLUS, SQUARE_TERMINAL, icon};
+use tterm_ui::components::icons::{PLUS, SQUARE_TERMINAL};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -47,11 +48,8 @@ pub(super) fn render(page: &mut ProxySetting, cx: &mut Context<ProxySetting>) ->
                         .text_size(px(14.0))
                         .line_height(px(18.0))
                         .font_weight(FontWeight(600.0))
-                        .child(icon(
-                            SQUARE_TERMINAL,
-                            hsla(colors.foreground, 1.0),
-                            HEADER_ICON,
-                        ))
+                        .id("settings-icon")
+                        .action_icon(SQUARE_TERMINAL, hsla(colors.foreground, 1.0), HEADER_ICON)
                         .child(title),
                 )
                 .child(
@@ -209,11 +207,11 @@ fn list_card(page: &mut ProxySetting, cx: &mut Context<ProxySetting>) -> Statefu
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.start_editor(None, window, cx);
                     }))
-                    .child(icon(
+                    .action_icon(
                         PLUS,
                         hsla(theme.colors.foreground, 1.0),
                         14.0,
-                    )),
+                    ),
                 ),
         );
     if let Some(error) = page.state.load_error.clone() {

@@ -22,6 +22,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::services::AppServices;
 use tterm_platform::process::ProcessControl;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card_row_surface;
 use tterm_ui::components::icons::{INFO, TRASH_2, TRIANGLE_ALERT, WRENCH, icon};
@@ -549,7 +550,8 @@ fn row(spec: MaintenanceRow, action: AnyElement) -> impl IntoElement {
                     div()
                         .flex_none()
                         .mt(px(2.0))
-                        .child(icon(glyph, glyph_color, 16.0)),
+                        .id("settings-icon")
+                        .action_icon(glyph, glyph_color, 16.0),
                 )
                 .child(
                     div()

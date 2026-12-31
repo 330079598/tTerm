@@ -14,6 +14,7 @@ use tterm_core::config::connection_file::ConnectionSettingsEdit;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
 use tterm_terminal::sudo_prompt::is_valid_prompt_pattern;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_UP, KEY_ROUND, TRIANGLE_ALERT, icon};
 use tterm_ui::components::settings_layout::{
@@ -261,7 +262,7 @@ impl ConnectionSetting {
         .aria_label(label)
         .cursor_pointer()
         .on_click(cx.listener(|this, _, window, cx| this.toggle_patterns(window, cx)))
-        .child(icon(glyph, hsla(self.theme.colors.foreground, 1.0), 14.0))
+        .action_icon(glyph, hsla(self.theme.colors.foreground, 1.0), 14.0)
         .test_support()
     }
 

@@ -1,6 +1,7 @@
 //! Rendering for the Terminal font editor: inputs, picker and preview.
 
 use gpui_kit::{ClickEvent, ScrollEvent, canvas, uniform_list};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::scrollbar::vertical_scrollbar;
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 
@@ -83,11 +84,7 @@ impl FontSetting {
                     .text_size(px(14.0))
                     .line_height(px(14.0))
                     .font_weight(FontWeight(500.0))
-                    .child(icon(
-                        SQUARE_TERMINAL,
-                        hsla(colors.muted_foreground, 1.0),
-                        16.0,
-                    ))
+                    .action_icon(SQUARE_TERMINAL, hsla(colors.muted_foreground, 1.0), 16.0)
                     .child(self.text(cx, keys::FONT_SETTINGS_TEXT_RENDERING)),
             )
             .child(
@@ -288,7 +285,8 @@ impl FontSetting {
                     .gap(px(8.0))
                     .text_size(px(14.0))
                     .font_weight(FontWeight(500.0))
-                    .child(icon(EYE, hsla(colors.muted_foreground, 1.0), 16.0))
+                    .id("settings-icon")
+                    .action_icon(EYE, hsla(colors.muted_foreground, 1.0), 16.0)
                     .child(self.text(cx, keys::FONT_SETTINGS_PREVIEW)),
             )
             .child(

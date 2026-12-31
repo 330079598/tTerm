@@ -8,7 +8,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, Entity, MouseButton, Pixels, ScrollHandle, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -130,11 +131,7 @@ impl TabViewport {
                         .tooltip(move |window, cx| {
                             Tooltip::new(tooltip_label.clone()).build(window, cx)
                         })
-                        .child(icon(
-                            CHEVRON_DOWN,
-                            hsla(theme.colors.muted_foreground, 1.),
-                            15.0,
-                        ))
+                        .action_icon(CHEVRON_DOWN, hsla(theme.colors.muted_foreground, 1.), 15.0)
                         .on_click(cx.listener(|this, _, window, cx| this.open_picker(window, cx))),
                 );
             }
@@ -187,11 +184,12 @@ impl TabViewport {
                         cx.notify();
                     }))
             })
-            .child(icon(
+            .action_icon_if(
+                enabled,
                 icon_data,
                 hsla(theme.colors.muted_foreground, 1.),
                 15.0,
-            ))
+            )
             .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
     }
 

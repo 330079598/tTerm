@@ -8,10 +8,11 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Role, SharedString, Stateful, TestSupportExt as _,
-    Window, div, px, svg,
+    Window, div, px,
 };
 use tterm_core::i18n::keys;
 use tterm_core::serial::history::SerialSendMode;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::TRASH_2;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::gpui::hsla;
@@ -136,12 +137,7 @@ impl SerialTabBar {
                     .tooltip(move |window, cx| {
                         Tooltip::new(delete_tooltip.clone()).build(window, cx)
                     })
-                    .child(
-                        svg()
-                            .data(TRASH_2)
-                            .size(px(12.0))
-                            .text_color(hsla(colors.muted_foreground, 1.0)),
-                    )
+                    .action_icon(TRASH_2, hsla(colors.muted_foreground, 1.0), 12.0)
                     .on_click(cx.listener(move |bar, _, _, cx| {
                         // Deleting one send must not also pick the row it
                         // sits in, which would close the menu.
@@ -225,12 +221,7 @@ impl SerialTabBar {
                 .text_size(px(11.0))
                 .text_color(hsla(colors.destructive, 1.0))
                 .hover(move |action| action.bg(hsla(colors.muted, 1.0)))
-                .child(
-                    svg()
-                        .data(TRASH_2)
-                        .size(px(12.0))
-                        .text_color(hsla(colors.destructive, 1.0)),
-                )
+                .action_icon(TRASH_2, hsla(colors.destructive, 1.0), 12.0)
                 .child(label)
                 .on_click(cx.listener(|bar, _, _, cx| {
                     bar.state.confirming_clear = true;

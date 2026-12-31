@@ -18,6 +18,7 @@ use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_core::theme::catalog::load_theme_catalog;
 use tterm_core::theme::types::{CatalogTheme, CustomTheme, PRESET_THEME_IDS};
 use tterm_terminal::theme::PaletteText;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::card::card;
@@ -153,11 +154,11 @@ impl ThemeSetting {
         .role(Role::Button)
         .aria_label(label.clone())
         .aria_expanded(self.show_all_presets)
-        .child(icon(
+        .action_icon(
             chevron,
             hsla(theme.colors.muted_foreground, 1.0),
             ACTION_ICON,
-        ))
+        )
         .child(
             div()
                 .text_size(typography.px(13.0))
@@ -518,7 +519,7 @@ impl ThemeSetting {
                 .debug_selector(|| LIBRARY_OPEN_ID.to_string())
                 .role(Role::Button)
                 .aria_label(browse.clone())
-                .child(icon(LIBRARY, hsla(colors.foreground, 1.0), 16.0))
+                .action_icon_if(!self.saving, LIBRARY, hsla(colors.foreground, 1.0), 16.0)
                 .child(browse)
                 .on_click(cx.listener(|this, _, window, cx| this.open_library(window, cx))),
             )
@@ -674,7 +675,7 @@ impl ThemeSetting {
         .debug_selector(move || selector.clone())
         .role(Role::Button)
         .aria_label(label)
-        .child(icon(icon_bytes, hsla(color, 1.0), ACTION_ICON))
+        .action_icon_if(!self.saving, icon_bytes, hsla(color, 1.0), ACTION_ICON)
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
     }
 }
@@ -705,7 +706,7 @@ fn wide_action(
     .debug_selector(move || id.to_string())
     .role(Role::Button)
     .aria_label(label.clone())
-    .child(icon(icon_bytes, hsla(colors.foreground, 1.0), 16.0))
+    .action_icon_if(!disabled, icon_bytes, hsla(colors.foreground, 1.0), 16.0)
     .child(label)
     .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
 }

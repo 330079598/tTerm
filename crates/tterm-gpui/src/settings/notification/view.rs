@@ -13,6 +13,7 @@ use tterm_core::config::notification_file::NotificationSettingsEdit;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::notification::NotificationPermission;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     BELL, BELL_RING, CIRCLE_ALERT, LAYERS, MESSAGE_SQUARE_TEXT, SEND, TIMER, icon,
@@ -136,11 +137,13 @@ impl NotificationSetting {
                     .items_start()
                     .gap(px(8.0))
                     .min_w_0()
-                    .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                        LAYERS,
-                        hsla(colors.muted_foreground, 1.0),
-                        16.0,
-                    )))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .mt(px(1.0))
+                            .id("settings-icon")
+                            .action_icon(LAYERS, hsla(colors.muted_foreground, 1.0), 16.0),
+                    )
                     .child(
                         div()
                             .flex()
@@ -185,11 +188,13 @@ impl NotificationSetting {
                     .items_start()
                     .gap(px(8.0))
                     .min_w_0()
-                    .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                        SEND,
-                        hsla(colors.muted_foreground, 1.0),
-                        16.0,
-                    )))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .mt(px(1.0))
+                            .id("settings-icon")
+                            .action_icon(SEND, hsla(colors.muted_foreground, 1.0), 16.0),
+                    )
                     .child(
                         div()
                             .flex()
@@ -442,11 +447,13 @@ impl NotificationSetting {
                             .items_start()
                             .gap(px(8.0))
                             .min_w_0()
-                            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                                BELL,
-                                hsla(colors.muted_foreground, 1.0),
-                                16.0,
-                            )))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .mt(px(1.0))
+                                    .id("settings-icon")
+                                    .action_icon(BELL, hsla(colors.muted_foreground, 1.0), 16.0),
+                            )
                             .child(
                                 div()
                                     .flex()

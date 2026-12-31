@@ -15,6 +15,7 @@ use tterm_core::keymap::actions::{
 };
 use tterm_core::keymap::chord::format_chord;
 use tterm_core::keymap::config::{EffectiveKeymap, get_cli_conflict_hint};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{KEYBOARD, ROTATE_CCW, TRASH_2, TRIANGLE_ALERT, icon};
 use tterm_ui::components::settings_layout::{SettingsSectionSpec, settings_section};
@@ -101,11 +102,7 @@ impl KeymapSetting {
         .debug_selector(|| KEYMAP_RESET_ALL_ID.to_string())
         .role(Role::Button)
         .aria_label(reset_label.clone())
-        .child(
-            div()
-                .flex_shrink_0()
-                .child(icon(ROTATE_CCW, hsla(colors.foreground, 1.0), 14.0)),
-        )
+        .action_icon_if(!self.saving, ROTATE_CCW, hsla(colors.foreground, 1.0), 14.0)
         .child(
             div()
                 .text_size(px(12.0))
@@ -429,7 +426,7 @@ fn icon_action(
     .role(Role::Button)
     .aria_label(label)
     .flex_shrink_0()
-    .child(icon(glyph, hsla(theme.colors.foreground, 1.0), 14.0))
+    .action_icon_if(!disabled, glyph, hsla(theme.colors.foreground, 1.0), 14.0)
     .test_support();
     if disabled {
         return button;

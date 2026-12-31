@@ -2,7 +2,7 @@
 
 use gpui_kit::prelude::*;
 use gpui_kit::{CursorStyle, Div, FontWeight, Role, Stateful, div, px};
-use tterm_ui::components::icons::icon;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -58,7 +58,7 @@ pub(super) fn panel_button(
         button = button.hover(move |style| style.bg(hsla(colors.destructive, 0.88)));
     }
     button
-        .child(icon(icon_data, hsla(foreground, 1.0), icon_size))
+        .action_icon_if(!disabled, icon_data, hsla(foreground, 1.0), icon_size)
         .child(
             div()
                 .text_size(px(13.0))

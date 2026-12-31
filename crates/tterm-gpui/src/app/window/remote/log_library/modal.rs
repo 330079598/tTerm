@@ -11,8 +11,9 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::ArgumentValue;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{FILE, ROTATE_CCW, TRIANGLE_ALERT, X, icon};
+use tterm_ui::components::icons::{LOG_LINES, ROTATE_CCW, TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::surface::{
     modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground,
     modal_panel_size, modal_scrim, modal_shadow, modal_surface, modal_viewport_frame,
@@ -115,7 +116,11 @@ fn header(library: &LogLibrary, cx: &mut Context<LogLibrary>) -> Div {
                 .items_center()
                 .gap(px(10.0))
                 .min_w(px(0.0))
-                .child(icon(FILE, hsla(theme.colors.muted_foreground, 1.0), 16.0))
+                .child(icon(
+                    LOG_LINES,
+                    hsla(theme.colors.muted_foreground, 1.0),
+                    16.0,
+                ))
                 .child(
                     div()
                         .flex()
@@ -186,7 +191,7 @@ fn labeled_button(
     .aria_label(SharedString::from(label.clone()))
     .on_click(cx.listener(move |library, _, window, cx| on_click(library, window, cx)));
     if let Some(leading) = leading {
-        view = view.child(icon(leading, button_icon_color(variant, theme), 14.0));
+        view = view.action_icon(leading, button_icon_color(variant, theme), 14.0);
     }
     view.child(label)
 }
@@ -213,7 +218,7 @@ fn icon_button(
     .role(Role::Button)
     .aria_label(SharedString::from(label))
     .on_click(cx.listener(move |library, _, window, cx| on_click(library, window, cx)))
-    .child(icon(leading, button_icon_color(variant, theme), 14.0))
+    .action_icon(leading, button_icon_color(variant, theme), 14.0)
 }
 
 /// The colour an icon draws in for a button variant.
@@ -433,5 +438,5 @@ fn confirm_close_button(
         .aria_label(aria)
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .on_click(cx.listener(|library, _, _, cx| library.cancel_delete(cx)))
-        .child(icon(X, icon_color, 16.0))
+        .action_icon(X, icon_color, 16.0)
 }

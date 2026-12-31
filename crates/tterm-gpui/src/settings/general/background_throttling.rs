@@ -14,8 +14,9 @@ use gpui_kit::{App, Context, Div, Role, div, px};
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{REFRESH_CW, icon};
+use tterm_ui::components::icons::REFRESH_CW;
 use tterm_ui::tokens::gpui::hsla;
 
 use super::choice_row::{Choice, ChoiceOption, ControlRow};
@@ -118,11 +119,7 @@ impl GeneralSetting {
         .role(Role::Button)
         .aria_label(restart.clone())
         .on_click(cx.listener(|this, _, _, cx| this.restart_now(cx)))
-        .child(icon(
-            REFRESH_CW,
-            hsla(self.theme.colors.foreground, 1.0),
-            14.0,
-        ))
+        .action_icon(REFRESH_CW, hsla(self.theme.colors.foreground, 1.0), 14.0)
         .child(restart)
         .test_support();
         let error = self.background_restart_error.as_deref().map(|message| {

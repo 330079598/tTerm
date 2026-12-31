@@ -4,8 +4,9 @@ use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{DOWNLOAD, FILE_DOWN, FOLDER_OPEN, TRASH_2, icon};
+use tterm_ui::components::icons::{DOWNLOAD, FILE_DOWN, FOLDER_OPEN, TRASH_2};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -361,7 +362,7 @@ fn detail_button(
     .role(Role::Button)
     .aria_label(gpui_kit::SharedString::from(label.clone()))
     .on_click(cx.listener(move |library, _, window, cx| on_click(library, window, cx)))
-    .child(icon(leading, hsla(theme.colors.foreground, 1.0), 14.0))
+    .action_icon_if(!disabled, leading, hsla(theme.colors.foreground, 1.0), 14.0)
     .child(label)
 }
 

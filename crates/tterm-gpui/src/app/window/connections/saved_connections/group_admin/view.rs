@@ -13,6 +13,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::profiles::groups::group_paths;
 use tterm_core::profiles::types::ProfileGroup;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
@@ -652,7 +653,7 @@ impl SavedConnectionsUi {
             .hover(move |style| style.bg(hover).opacity(1.0))
             .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, _, cx| this.cancel_group_delete(cx)))
-            .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+            .action_icon(X, hsla(colors.foreground, 1.0), 16.0)
     }
 
     fn group_admin_action_button(

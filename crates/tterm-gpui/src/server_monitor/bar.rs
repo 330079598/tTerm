@@ -17,6 +17,7 @@ use tterm_core::monitor::compute::{
     percent_severity, select_most_used_disk, unsupported_os_name,
 };
 use tterm_core::monitor::types::ServerMetricsSnapshot;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{
     ACTIVITY, CHEVRON_DOWN, CHEVRON_UP, CLOCK_3, CPU, DOWNLOAD, GAUGE, HARD_DRIVE, MEMORY_STICK,
     NETWORK, REFRESH_CCW, SERVER, UPLOAD, icon,
@@ -197,7 +198,7 @@ impl ServerMonitorBar<'_> {
                     .aria_label(retry_label)
                     .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
                     .on_click(cx.listener(|this, _, _, cx| this.retry(cx)))
-                    .child(icon(REFRESH_CCW, hsla(colors.muted_foreground, 1.0), 12.0)),
+                    .action_icon(REFRESH_CCW, hsla(colors.muted_foreground, 1.0), 12.0),
             )
             .into_any_element()
     }
@@ -610,7 +611,12 @@ impl ServerMonitorBar<'_> {
             button = button.opacity(0.38);
         }
         button
-            .child(icon(data, hsla(colors.muted_foreground, 1.0), 14.0))
+            .action_icon_if(
+                view.can_expand(),
+                data,
+                hsla(colors.muted_foreground, 1.0),
+                14.0,
+            )
             .into_any_element()
     }
 }

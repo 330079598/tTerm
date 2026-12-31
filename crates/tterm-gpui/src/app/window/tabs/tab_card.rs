@@ -12,6 +12,7 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{MAXIMIZE_2, X, icon};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -158,7 +159,7 @@ pub(in crate::app::window) fn tab_close_button(
         .role(Role::Button)
         .aria_label(label.clone())
         .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-        .child(icon(X, hsla(theme.colors.muted_foreground, 1.), 12.))
+        .action_icon(X, hsla(theme.colors.muted_foreground, 1.), 12.)
         .on_mouse_down(MouseButton::Left, |_, window, cx| {
             window.prevent_default();
             cx.stop_propagation();

@@ -22,6 +22,7 @@ use tterm_core::keyword_highlight::{
     restore_builtin_rules,
 };
 use tterm_terminal::keyword_highlight::HighlightSet;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::input::{InputOptions, input as text_input};
@@ -578,7 +579,7 @@ fn close_button(
         .hover(move |style| style.opacity(1.0).bg(modal_close_hover(theme)))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .on_click(on_click)
-        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+        .action_icon(X, hsla(colors.foreground, 1.0), 16.0)
 }
 
 /// A modal the page renders above its sections.

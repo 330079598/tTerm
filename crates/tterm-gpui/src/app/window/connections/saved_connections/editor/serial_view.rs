@@ -16,8 +16,9 @@ use tterm_core::serial::settings::{
 use tterm_core::serial::{
     SerialFlowControl, SerialLineEnding, SerialParity, SerialPortEntry, SerialReceiveNewline,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{REFRESH_CW, icon};
+use tterm_ui::components::icons::REFRESH_CW;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -192,7 +193,12 @@ impl SavedConnectionsUi {
         .debug_selector(|| EDITOR_SERIAL_PORT_REFRESH_ID.to_string())
         .role(Role::Button)
         .aria_label(refresh_label)
-        .child(icon(REFRESH_CW, hsla(colors.foreground, 1.0), 14.0))
+        .action_icon_if(
+            !refresh_disabled,
+            REFRESH_CW,
+            hsla(colors.foreground, 1.0),
+            14.0,
+        )
         .when(!refresh_disabled, |refresh| {
             refresh.on_click(cx.listener(|this, _, window, cx| {
                 this.load_editor_serial_ports(window, cx);

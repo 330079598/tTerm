@@ -12,6 +12,7 @@ use tterm_core::command_library::models::SavedCommand;
 use tterm_core::command_library::recent::RecentCommand;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{CLOCK, FILE_CODE_2, PLUS, STAR, icon};
@@ -420,7 +421,8 @@ fn saved_row(
                         this.toggle_favorite(&star_command_id, cx);
                     }))
                 })
-                .child(icon(
+                .action_icon_if(
+                    !pending,
                     STAR,
                     if favorite {
                         hsla(colors.warning, 1.0)
@@ -428,7 +430,7 @@ fn saved_row(
                         hsla(colors.muted_foreground, 1.0)
                     },
                     14.0,
-                )),
+                ),
         )
 }
 
@@ -546,7 +548,8 @@ fn recent_row(
                         this.toggle_recent_favorite(&star_command_id, cx);
                     }))
                 })
-                .child(icon(
+                .action_icon_if(
+                    !pending,
                     STAR,
                     if favorite {
                         hsla(colors.warning, 1.0)
@@ -554,7 +557,7 @@ fn recent_row(
                         hsla(colors.muted_foreground, 1.0)
                     },
                     14.0,
-                )),
+                ),
         )
 }
 
@@ -636,7 +639,7 @@ fn empty_state(
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.open_editor(None, window, cx);
                 }))
-                .child(icon(PLUS, hsla(theme.colors.foreground, 1.0), 13.0))
+                .action_icon(PLUS, hsla(theme.colors.foreground, 1.0), 13.0)
                 .child(label),
             ),
         );

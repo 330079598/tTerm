@@ -1,6 +1,7 @@
 //! The shared widgets the interface draws with.
 
 pub mod agent_badge;
+pub mod animated_icon;
 pub mod badge;
 pub mod button;
 pub mod card;

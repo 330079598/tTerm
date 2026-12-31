@@ -13,8 +13,9 @@ use tterm_core::config::limits::NOTIFICATION_SOUND_NAMES;
 use tterm_core::config::notification_file::NotificationSettingsEdit;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PLAY, VOLUME_2, icon};
+use tterm_ui::components::icons::{PLAY, VOLUME_2};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 
@@ -126,7 +127,7 @@ impl NotificationSoundRow {
         )
         .debug_selector(|| SOUND_PREVIEW_ID.to_string())
         .aria_label(preview_label)
-        .child(icon(PLAY, hsla(colors.foreground, 1.0), 14.0))
+        .action_icon_if(!preview_disabled, PLAY, hsla(colors.foreground, 1.0), 14.0)
         .on_click(cx.listener(|this, _, _, cx| this.preview_sound(cx)))
         .test_support();
         let mut details = div().mt(px(8.0)).flex().flex_col().gap(px(8.0)).child(
@@ -154,11 +155,13 @@ impl NotificationSoundRow {
                     .items_start()
                     .gap(px(8.0))
                     .min_w_0()
-                    .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                        VOLUME_2,
-                        hsla(colors.muted_foreground, 1.0),
-                        16.0,
-                    )))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .mt(px(1.0))
+                            .id("settings-icon")
+                            .action_icon(VOLUME_2, hsla(colors.muted_foreground, 1.0), 16.0),
+                    )
                     .child(
                         div()
                             .flex()

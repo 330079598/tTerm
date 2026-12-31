@@ -16,8 +16,8 @@ use tterm_core::keymap::actions::KeymapActionId;
 use tterm_core::keymap::chord::format_chord;
 use tterm_core::keymap::config::{KeymapConfig as ResolvedKeymapConfig, resolve_effective_keymap};
 use tterm_ui::components::icons::{
-    ARROW_DOWN_UP, BOOK_MARKED, CIRCLE_FADING_ARROW_UP, CODE, FILE, LAYERS, LAYOUT_TEMPLATE,
-    LIBRARY, RADIO_TOWER, ROTATE_CCW, SEARCH, SETTINGS, SPLIT_DOWN, SPLIT_RIGHT, WAYPOINTS,
+    ARROW_DOWN_UP, CIRCLE_FADING_ARROW_UP, CODE, COMMAND_CARDS, LAYERS, LAYOUT_TEMPLATE, LOG_LINES,
+    RADIO_TOWER, ROTATE_CCW, SEARCH, SERVER, SETTINGS, SPLIT_DOWN, SPLIT_RIGHT, WAYPOINTS,
 };
 
 use super::TabAppearanceSetting;
@@ -80,12 +80,12 @@ pub(super) fn titlebar_button_meta(id: TitleBarButtonId) -> TitlebarButtonMeta {
     match id {
         TitleBarButtonId::SavedConnections => TitlebarButtonMeta {
             label: keys::tab_appearance::TITLEBAR_BUTTON_SAVED_CONNECTIONS,
-            icon: BOOK_MARKED,
+            icon: SERVER,
             action: Some(KeymapActionId::SavedConnectionsOpen),
         },
         TitleBarButtonId::CommandLibrary => TitlebarButtonMeta {
             label: keys::tab_appearance::TITLEBAR_BUTTON_COMMAND_LIBRARY,
-            icon: LIBRARY,
+            icon: COMMAND_CARDS,
             action: Some(KeymapActionId::CommandLibraryOpen),
         },
         TitleBarButtonId::Tunnels => TitlebarButtonMeta {
@@ -105,7 +105,7 @@ pub(super) fn titlebar_button_meta(id: TitleBarButtonId) -> TitlebarButtonMeta {
         },
         TitleBarButtonId::LogLibrary => TitlebarButtonMeta {
             label: keys::tab_appearance::TITLEBAR_BUTTON_LOG_LIBRARY,
-            icon: FILE,
+            icon: LOG_LINES,
             action: Some(KeymapActionId::LogLibraryOpen),
         },
         TitleBarButtonId::LayoutTemplates => TitlebarButtonMeta {

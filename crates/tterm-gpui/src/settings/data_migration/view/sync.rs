@@ -402,14 +402,9 @@ impl DataMigrationSetting {
         )
         .aria_label(label.clone())
         .debug_selector(|| SYNC_NOW_BUTTON_ID.to_string())
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon(ROTATE_CCW, muted, 14.0))
-                .child(label),
-        );
+        .gap(px(6.0))
+        .action_icon_if(!busy, ROTATE_CCW, muted, 14.0)
+        .child(label);
         let now = if busy {
             now
         } else {

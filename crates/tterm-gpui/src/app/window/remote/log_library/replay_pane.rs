@@ -5,8 +5,9 @@ use gpui_kit::{Context, Div, FontWeight, Hsla, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::session_log::replay::ReplayBox;
 use tterm_terminal::palette::Rgba;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{COPY, PAUSE, PLAY, ROTATE_CCW, icon};
+use tterm_ui::components::icons::{COPY, PAUSE, PLAY, ROTATE_CCW};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::slider::{SliderSpec, immediate_slider};
 use tterm_ui::components::surface::modal_panel_size;
@@ -467,7 +468,7 @@ fn icon_labeled_button(
     .role(Role::Button)
     .aria_label(label.clone())
     .on_click(cx.listener(move |library, _, _, cx| on_click(library, cx)))
-    .child(icon(leading, hsla(theme.colors.foreground, 1.0), 14.0))
+    .action_icon(leading, hsla(theme.colors.foreground, 1.0), 14.0)
     .child(label)
 }
 

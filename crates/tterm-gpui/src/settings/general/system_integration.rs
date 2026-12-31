@@ -16,8 +16,9 @@ use gpui_kit::{AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight, W
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{FOLDER_OPEN, SQUARE_TERMINAL, icon};
+use tterm_ui::components::icons::{FOLDER_OPEN, SQUARE_TERMINAL};
 use tterm_ui::components::switch::{SwitchState, switch};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -551,11 +552,13 @@ impl SystemIntegration {
             .flex()
             .items_start()
             .gap(px(8.0))
-            .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                SQUARE_TERMINAL,
-                hsla(colors.muted_foreground, 1.0),
-                16.0,
-            )))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .mt(px(1.0))
+                    .id("settings-icon")
+                    .action_icon(SQUARE_TERMINAL, hsla(colors.muted_foreground, 1.0), 16.0),
+            )
             .child(
                 div()
                     .flex()
@@ -675,11 +678,13 @@ impl SystemIntegration {
                     .items_start()
                     .gap(px(8.0))
                     .min_w_0()
-                    .child(div().flex_shrink_0().mt(px(1.0)).child(icon(
-                        glyph,
-                        hsla(colors.muted_foreground, 1.0),
-                        16.0,
-                    )))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .mt(px(1.0))
+                            .id(("integration-icon", kind as usize))
+                            .action_icon(glyph, hsla(colors.muted_foreground, 1.0), 16.0),
+                    )
                     .child(
                         div()
                             .flex()

@@ -9,6 +9,7 @@ use gpui_kit::{Context, Div, Entity, FontWeight, Role, Stateful, Window, div, px
 use tterm_core::connections::profile_groups::{GroupNode, GroupTree};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     CHECK, CHEVRON_DOWN, CHEVRON_RIGHT, FOLDER_PLUS, FOLDER_TREE, GRIP_VERTICAL, PENCIL, TRASH_2,
@@ -673,7 +674,7 @@ pub(super) fn icon_button(
     .debug_selector(move || selector.clone())
     .role(Role::Button)
     .aria_label(label)
-    .child(icon(data, hsla(theme.colors.foreground, 1.0), 14.0));
+    .action_icon_if(!disabled, data, hsla(theme.colors.foreground, 1.0), 14.0);
     if !disabled {
         view = view.on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)));
     }

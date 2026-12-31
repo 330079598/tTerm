@@ -2,8 +2,9 @@
 
 use gpui_kit::{Div, FontWeight, MouseButton, Role, div, px};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{STAR, icon};
+use tterm_ui::components::icons::STAR;
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -112,7 +113,7 @@ impl ThemeSetting {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_favorite(favorite_theme_id.clone(), cx);
                 }))
-                .child(icon(STAR, hsla(star_color, 1.0), 14.0)),
+                .action_icon(STAR, hsla(star_color, 1.0), 14.0),
             );
         let preview = div()
             .id(LIBRARY_PREVIEW_ID)

@@ -17,6 +17,7 @@ use gpui_kit::{
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{PENCIL, ROUTE, WAYPOINTS, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::modal_shadow;
@@ -115,12 +116,13 @@ impl Prototype {
                     .text_color(palette.foreground)
             })
             .tooltip(move |window, cx| Tooltip::new(route_tooltip.clone()).build(window, cx))
-            .child(
+            .action_glyph(
                 svg()
                     .data(ROUTE)
                     .size(px(13.0))
                     .text_color(icon_color)
                     .group_hover(ROUTE_ID, move |style| style.text_color(palette.foreground)),
+                ROUTE,
             )
             .child(
                 div()
@@ -417,7 +419,7 @@ impl Prototype {
                     .border_color(hsla(colors.border, 1.0))
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(icon(icon_data, hsla(colors.popover_foreground, 0.85), 12.0));
+            .action_icon(icon_data, hsla(colors.popover_foreground, 0.85), 12.0);
         if let Some(label) = label {
             button = button.child(label);
         }

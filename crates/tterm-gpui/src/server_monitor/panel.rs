@@ -13,6 +13,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::monitor::compute::format_bytes;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{CHEVRON_DOWN, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::tabs::{self, TriggerState};
@@ -218,7 +219,7 @@ impl ServerMonitorPanel<'_> {
             .aria_label(label)
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .on_click(cx.listener(|this, _, _, cx| this.set_panel_expanded(false, cx)))
-            .child(icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 15.0))
+            .action_icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 15.0)
             .into_any_element()
     }
 

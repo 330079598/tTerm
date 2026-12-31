@@ -8,6 +8,7 @@ use gpui_kit::TestSupportExt as _;
 use gpui_kit::{App, Div, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{APP_WINDOW, MONITOR_COG, ROTATE_CCW, TRIANGLE_ALERT, icon};
 use tterm_ui::components::settings_layout::{
@@ -149,11 +150,12 @@ impl WindowAppearanceSetting {
         .debug_selector(|| UI_SCALE_RESET_ID.to_string())
         .aria_label(label.clone())
         .flex_none()
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             ROTATE_CCW,
             hsla(self.theme.colors.foreground, 1.0),
             14.0,
-        ))
+        )
         .child(label)
         .on_click(move |_, _, app| {
             let _ = entity.update(app, |this, cx| {

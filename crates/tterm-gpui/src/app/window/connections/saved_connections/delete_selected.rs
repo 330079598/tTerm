@@ -19,6 +19,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
 use tterm_core::profiles::service::delete_profiles;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::surface::{
@@ -459,7 +460,7 @@ impl SavedConnectionsUi {
             .text_color(hsla(colors.foreground, 1.0))
             .opacity(if busy { 0.5 } else { 0.7 })
             .tooltip(move |window, cx| Tooltip::new(tooltip_label.clone()).build(window, cx))
-            .child(icon(X, hsla(colors.foreground, 1.0), 16.0));
+            .action_icon_if(!busy, X, hsla(colors.foreground, 1.0), 16.0);
         if !busy {
             close = close
                 .cursor_pointer()

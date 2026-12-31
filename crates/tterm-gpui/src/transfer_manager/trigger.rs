@@ -18,6 +18,7 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationRequest;
 use tterm_core::sftp::view::transfer::{TransferKind, TransferSummary};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::badge::{BadgeVariant, badge};
 use tterm_ui::components::icons::{
     ARROW_DOWN_TO_LINE, ARROW_DOWN_UP, ARROW_UP_FROM_LINE, CHEVRON_DOWN, CHEVRON_UP, FILE_ARCHIVE,
@@ -144,11 +145,9 @@ impl TransferManagerView {
                 .text_color(hsla(amber, 1.0));
         }
         trigger = trigger.child(count_badge);
-        trigger = trigger.child(icon(
-            if self.open { CHEVRON_UP } else { CHEVRON_DOWN },
-            hsla(colors.muted_foreground, 1.0),
-            12.0,
-        ));
+        // Keep the progress ring and its status glyph steady.
+        let chevron = if self.open { CHEVRON_UP } else { CHEVRON_DOWN };
+        trigger = trigger.action_icon(chevron, hsla(colors.muted_foreground, 1.0), 12.0);
         let view = cx.entity().downgrade();
         let measured = Rc::clone(&self.trigger_bounds);
         Some(

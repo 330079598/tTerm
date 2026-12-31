@@ -5,8 +5,9 @@ use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, MouseButton, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PLUS, X, icon};
+use tterm_ui::components::icons::{PLUS, X};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::{
     modal_border, modal_foreground, modal_scrim, modal_shadow, modal_surface,
@@ -96,7 +97,7 @@ impl SavedConnectionsUi {
         .role(Role::Button)
         .aria_label(close_label)
         .tooltip(move |window, cx| Tooltip::new(close_tooltip.clone()).build(window, cx))
-        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+        .action_icon_if(!self.opening, X, hsla(colors.foreground, 1.0), 16.0)
         .when(!self.opening, |close| {
             close.on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
         });
@@ -334,7 +335,7 @@ impl SavedConnectionsUi {
         .debug_selector(move || id.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .child(icon(PLUS, hsla(icon_color, 1.0), 14.0))
+        .action_icon_if(!self.opening, PLUS, hsla(icon_color, 1.0), 14.0)
         .child(label)
         .when(!self.opening, |new_button| {
             new_button.on_click(cx.listener(|this, _, window, cx| this.open_new_editor(window, cx)))

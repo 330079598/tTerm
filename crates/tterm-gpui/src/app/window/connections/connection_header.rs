@@ -22,7 +22,8 @@ use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequ
 use tterm_core::keymap::actions::KeymapActionId;
 use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal_view::view::scrollbar::SCROLLBAR_WIDTH;
-use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::{ACTIVITY, GLOBE, PIN, PIN_OFF, ROTATE_CCW};
 use tterm_ui::components::spinner::{WorkingStyle, spinner};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
@@ -253,7 +254,7 @@ impl Prototype {
                         .text_color(palette.foreground)
                         .border_color(palette.foreground.alpha(0.38))
                 })
-                .child(icon(PIN, palette.foreground.alpha(0.72), 14.0))
+                .action_icon(PIN, palette.foreground.alpha(0.72), 14.0)
                 .child(label)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     cx.stop_propagation();
@@ -651,12 +652,13 @@ impl Prototype {
                     .text_color(palette.foreground)
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
-            .child(
+            .action_glyph(
                 svg()
                     .data(data)
                     .size(px(ACTION_ICON_SIZE))
                     .text_color(icon_color)
                     .group_hover(id, move |style| style.text_color(palette.foreground)),
+                data,
             )
             .child(
                 div()

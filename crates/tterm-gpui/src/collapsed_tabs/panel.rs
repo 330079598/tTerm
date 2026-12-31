@@ -18,8 +18,9 @@ use tterm_core::workspace::collapsed_tabs::{
     filter_collapsed_sets_by_query, filter_pinned_collapsed_sets, has_pinned_collapsed_items,
     has_unpinned_collapsed_sets,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::card::card;
-use tterm_ui::components::icons::{SEARCH, STAR, X, icon};
+use tterm_ui::components::icons::{SEARCH, STAR, X};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
@@ -303,11 +304,12 @@ impl CollapsedTabsView {
                 1.0,
             ))
             .opacity(if enabled { 1.0 } else { 0.5 })
-            .child(icon(
+            .action_icon_if(
+                enabled,
                 COLLAPSED_TABS_ICON,
                 hsla(colors.muted_foreground, 1.0),
                 12.0,
-            ))
+            )
             .child(label);
         if !enabled {
             return button;
@@ -342,7 +344,7 @@ impl CollapsedTabsView {
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
-            .child(icon(X, hsla(colors.foreground, 1.0), 12.0))
+            .action_icon(X, hsla(colors.foreground, 1.0), 12.0)
     }
 
     /// The body under the header: the filter tabs, the inline search bar and
@@ -494,7 +496,7 @@ impl CollapsedTabsView {
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .on_click(cx.listener(|this, _, window, cx| this.toggle_search(window, cx)))
-            .child(icon(SEARCH, hsla(icon_color, 1.0), 12.0))
+            .action_icon(SEARCH, hsla(icon_color, 1.0), 12.0)
             .test_support()
     }
 
@@ -535,7 +537,7 @@ impl CollapsedTabsView {
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
             .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)));
         if show_star {
-            button = button.child(icon(STAR, hsla(text_color, 1.0), 10.0));
+            button = button.action_icon(STAR, hsla(text_color, 1.0), 10.0);
         }
         button.child(label).test_support()
     }

@@ -16,6 +16,7 @@ use tterm_core::i18n::keys;
 use tterm_core::keyword_highlight::{
     BUILTIN_HIGHLIGHT_SET_ID, KeywordHighlightConfig, MAX_HIGHLIGHT_RULES,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
     CHEVRON_DOWN, COPY, LIST_CHECKS, PENCIL, PLUS, ROTATE_CCW, TRASH_2, icon,
@@ -159,10 +160,11 @@ impl HighlightSetting {
         .debug_selector(|| HIGHLIGHT_ADD_RULE_ID.to_string())
         .role(Role::Button)
         .aria_label(label.clone())
-        .child(
-            div()
-                .flex_none()
-                .child(icon(PLUS, hsla(colors.foreground, 1.0), 14.0)),
+        .action_icon_if(
+            rule_count < MAX_HIGHLIGHT_RULES && !self.saving,
+            PLUS,
+            hsla(colors.foreground, 1.0),
+            14.0,
         )
         .child(label)
         .on_click(cx.listener(|this, _, _, cx| this.add_rule(cx)))
@@ -256,11 +258,7 @@ impl HighlightSetting {
         .debug_selector(move || id.to_string())
         .role(Role::Button)
         .aria_label(label)
-        .child(
-            div()
-                .flex_none()
-                .child(icon(glyph, hsla(colors.foreground, 1.0), 14.0)),
-        )
+        .action_icon_if(!disabled, glyph, hsla(colors.foreground, 1.0), 14.0)
         .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
         .test_support()
         .into_any_element()

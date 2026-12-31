@@ -17,6 +17,7 @@ use tterm_core::sftp::view::transfer::{
     TransferDirection, TransferPriority, TransferStatus, format_duration_ms, format_eta_secs,
     format_transfer_bytes, format_transfer_speed, is_remote_operation,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::card::card;
 use tterm_ui::components::icons::{
     ARROW_UP, CHEVRON_DOWN, CHEVRON_RIGHT, PAUSE, PLAY, ROTATE_CCW, X, icon,
@@ -141,7 +142,7 @@ impl TransferManagerView {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_expanded(&target, cx);
             }))
-            .child(icon(
+            .action_icon(
                 if expanded {
                     CHEVRON_DOWN
                 } else {
@@ -149,7 +150,7 @@ impl TransferManagerView {
                 },
                 hsla(colors.muted_foreground, 1.0),
                 12.0,
-            ))
+            )
     }
 
     /// The tinted direction badge with the status on its corner.
@@ -688,7 +689,7 @@ fn icon_action(
         .hover(move |style| style.bg(hsla(color, 0.12)))
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .on_click(on_click)
-        .child(icon(icon_data, hsla(color, 1.0), 12.0))
+        .action_icon(icon_data, hsla(color, 1.0), 12.0)
 }
 
 /// A thin track with a filled portion, or an indeterminate bar when the total is

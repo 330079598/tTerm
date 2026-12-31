@@ -16,6 +16,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::serial::SerialLine;
 use tterm_core::serial::settings::{format_usb_id, serial_summary};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{
     BRACES, CLOCK, MESSAGE_SQUARE_TEXT, PLUG_ZAP, REFRESH_CW, ROTATE_CCW, SEND,
 };
@@ -387,7 +388,7 @@ impl SerialTabBar {
             })
             .tooltip(move |window, cx| Tooltip::new(hint.clone()).build(window, cx));
         if let Some(icon) = icon {
-            action = action.child(
+            action = action.action_glyph(
                 svg()
                     .data(icon)
                     .size(px(ACTION_ICON_SIZE))
@@ -395,6 +396,7 @@ impl SerialTabBar {
                     .group_hover(id, move |style| {
                         style.text_color(hsla(colors.foreground, 1.0))
                     }),
+                icon,
             );
         }
         action = action.child(

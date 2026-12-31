@@ -21,6 +21,7 @@ use tterm_core::workspace::tab_icons::{
     TabIconConfig, TabIconStyle, has_local_badge, resolve_tab_icon,
 };
 use tterm_core::workspace::tabs_state::reopen::history::ClosedTab;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{CHECK, PENCIL, ROTATE_CCW, STAR, TRASH_2, X, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::tab_icons::{TabIconGlyphProps, tab_icon_glyph};
@@ -194,11 +195,7 @@ impl CollapsedTabsView {
                     .aria_label(cancel_label)
                     .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_rename(window, cx)))
-                    .child(icon(
-                        X,
-                        hsla(colors.muted_foreground, 1.0),
-                        ACTION_ICON_SIZE,
-                    )),
+                    .action_icon(X, hsla(colors.muted_foreground, 1.0), ACTION_ICON_SIZE),
             )
     }
 
@@ -237,7 +234,7 @@ impl CollapsedTabsView {
                 let hook = this.hooks.on_toggle_pin_set.clone();
                 hook(set_id.clone(), window, cx);
             }))
-            .child(icon(STAR, hsla(color, 1.0), ACTION_ICON_SIZE))
+            .action_icon(STAR, hsla(color, 1.0), ACTION_ICON_SIZE)
     }
 
     /// The pencil button that opens the set's inline rename field.
@@ -264,11 +261,7 @@ impl CollapsedTabsView {
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.start_rename(&set_id, window, cx);
             }))
-            .child(icon(
-                PENCIL,
-                hsla(colors.muted_foreground, 1.0),
-                ACTION_ICON_SIZE,
-            ))
+            .action_icon(PENCIL, hsla(colors.muted_foreground, 1.0), ACTION_ICON_SIZE)
     }
 
     /// The ghost button that opens every group of one set.
@@ -298,11 +291,11 @@ impl CollapsedTabsView {
                 let hook = this.hooks.on_restore_set.clone();
                 hook(target.clone(), window, cx);
             }))
-            .child(icon(
+            .action_icon(
                 ROTATE_CCW,
                 hsla(colors.muted_foreground, 1.0),
                 ACTION_ICON_SIZE,
-            ))
+            )
             .child(label)
     }
 
@@ -331,11 +324,11 @@ impl CollapsedTabsView {
                 let hook = this.hooks.on_delete_set.clone();
                 hook(set_id.clone(), window, cx);
             }))
-            .child(icon(
+            .action_icon(
                 TRASH_2,
                 hsla(colors.muted_foreground, 1.0),
                 ACTION_ICON_SIZE,
-            ))
+            )
     }
 
     /// One group's row: its icon, titles, destination and pane count, then the
@@ -491,7 +484,7 @@ impl CollapsedTabsView {
                 let hook = this.hooks.on_toggle_pin_group.clone();
                 hook(set_id.clone(), group_id.clone(), window, cx);
             }))
-            .child(icon(STAR, hsla(color, 1.0), ACTION_ICON_SIZE))
+            .action_icon(STAR, hsla(color, 1.0), ACTION_ICON_SIZE)
             .test_support()
     }
 
@@ -526,11 +519,7 @@ impl CollapsedTabsView {
                 let hook = this.hooks.on_delete_group.clone();
                 hook(set_id.clone(), group_id.clone(), window, cx);
             }))
-            .child(icon(
-                X,
-                hsla(colors.muted_foreground, 1.0),
-                ACTION_ICON_SIZE,
-            ))
+            .action_icon(X, hsla(colors.muted_foreground, 1.0), ACTION_ICON_SIZE)
     }
 }
 

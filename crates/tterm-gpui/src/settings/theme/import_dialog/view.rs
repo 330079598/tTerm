@@ -12,8 +12,9 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, Div, FontWeight, Render, Role, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::theme::import::ThemeFileFormat;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{DOWNLOAD, FILE_UP, X, icon};
+use tterm_ui::components::icons::{DOWNLOAD, FILE_UP, X};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::{
@@ -126,7 +127,7 @@ impl ThemeImportDialog {
                     .text_size(title_size)
                     .line_height(title_line)
                     .font_weight(FontWeight(600.0))
-                    .child(icon(DOWNLOAD, hsla(colors.foreground, 1.0), TITLE_GLYPH))
+                    .action_icon(DOWNLOAD, hsla(colors.foreground, 1.0), TITLE_GLYPH)
                     .child(title),
             )
             .child(
@@ -143,7 +144,7 @@ impl ThemeImportDialog {
                     .hover(move |style| style.bg(modal_close_hover(theme)))
                     .role(Role::Button)
                     .aria_label(close_label)
-                    .child(icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH))
+                    .action_icon(X, hsla(colors.muted_foreground, 1.0), CLOSE_GLYPH)
                     .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx))),
             )
     }
@@ -233,7 +234,12 @@ impl ThemeImportDialog {
         .debug_selector(|| IMPORT_CHOOSE_FILE_ID.to_string())
         .role(Role::Button)
         .aria_label(label)
-        .child(icon(FILE_UP, hsla(colors.foreground, 1.0), ACTION_GLYPH));
+        .action_icon_if(
+            !self.saving && !self.is_picking(),
+            FILE_UP,
+            hsla(colors.foreground, 1.0),
+            ACTION_GLYPH,
+        );
         let mut row =
             div()
                 .flex()
@@ -527,11 +533,12 @@ impl ThemeImportDialog {
         .debug_selector(|| IMPORT_CONFIRM_ID.to_string())
         .role(Role::Button)
         .aria_label(label)
-        .child(icon(
+        .action_icon_if(
+            !disabled,
             DOWNLOAD,
             hsla(colors.primary_foreground, 1.0),
             ACTION_GLYPH,
-        ));
+        );
         if !disabled {
             confirm_button =
                 confirm_button.on_click(cx.listener(|this, _, window, cx| this.import(window, cx)));

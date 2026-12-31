@@ -5,7 +5,8 @@ use gpui_kit::{ClickEvent, Context, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::connections::profile_groups::GroupNode;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
-use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_RIGHT, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::{CHEVRON_DOWN, CHEVRON_RIGHT};
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::tokens::gpui::hsla;
 
@@ -358,7 +359,7 @@ impl SavedConnectionsUi {
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.toggle_group_in_place(&key, cx);
             }))
-            .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 12.0))
+            .action_icon(icon_data, hsla(colors.muted_foreground, 1.0), 12.0)
             .child(
                 div()
                     .min_w_0()

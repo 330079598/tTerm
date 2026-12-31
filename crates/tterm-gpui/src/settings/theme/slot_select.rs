@@ -12,7 +12,7 @@ use gpui_kit::{App, Context, Div, Entity, SharedString, Subscription, div, px};
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::theme::catalog::load_theme_catalog;
 use tterm_core::theme::types::PRESET_THEME_IDS;
-use tterm_ui::components::icons::icon;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::select::{Select, SelectChanged};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -243,11 +243,11 @@ impl ThemeSetting {
                 .text_size(px(13.0))
                 .line_height(px(18.0))
                 .text_color(hsla(colors.foreground, 1.0))
-                .child(icon(
-                    icon_bytes,
-                    hsla(colors.muted_foreground, 1.0),
-                    ICON_SIZE,
-                ))
+                .id(match slot {
+                    ThemeSlot::Dark => "dark-slot-icon",
+                    _ => "light-slot-icon",
+                })
+                .action_icon(icon_bytes, hsla(colors.muted_foreground, 1.0), ICON_SIZE)
                 .child(label),
         );
         if let Some(select) = self.slot_selects.entity(slot) {

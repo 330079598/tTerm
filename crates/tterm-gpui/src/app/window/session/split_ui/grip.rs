@@ -10,8 +10,9 @@ use gpui_kit::{
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{
-    MAXIMIZE_2, MINIMIZE_2, PANELS_TOP_LEFT, SPLIT_DOWN, SPLIT_RIGHT, X, icon,
+    MAXIMIZE_2, MINIMIZE_2, PANELS_TOP_LEFT, SPLIT_DOWN, SPLIT_RIGHT, X,
 };
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
@@ -460,9 +461,5 @@ fn action_button(
             window.prevent_default();
             cx.stop_propagation();
         })
-        .child(icon(
-            glyph,
-            hsla(theme.colors.foreground, 0.82),
-            ACTION_ICON_SIZE,
-        ))
+        .action_icon(glyph, hsla(theme.colors.foreground, 0.82), ACTION_ICON_SIZE)
 }

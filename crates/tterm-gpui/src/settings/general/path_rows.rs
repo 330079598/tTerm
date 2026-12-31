@@ -16,8 +16,9 @@ use gpui_kit::{Context, Div, PathPromptOptions, Role, Window, div, px};
 use tterm_core::config::general_file::GeneralSettingsEdit;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{FOLDER_OPEN, X, icon};
+use tterm_ui::components::icons::{FOLDER_OPEN, X};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -256,11 +257,12 @@ impl GeneralSetting {
         .role(Role::Button)
         .aria_label(label.clone())
         .on_click(cx.listener(move |this, _, window, cx| this.pick_path(field, window, cx)))
-        .child(icon(
+        .action_icon_if(
+            !self.saving,
             FOLDER_OPEN,
             hsla(self.theme.colors.foreground, 1.0),
             14.0,
-        ))
+        )
         .child(label)
         .test_support()
     }
@@ -284,7 +286,12 @@ impl GeneralSetting {
         .role(Role::Button)
         .aria_label(label)
         .on_click(cx.listener(move |this, _, _, cx| this.save_path(field, String::new(), cx)))
-        .child(icon(X, hsla(self.theme.colors.muted_foreground, 1.0), 14.0))
+        .action_icon_if(
+            !self.saving,
+            X,
+            hsla(self.theme.colors.muted_foreground, 1.0),
+            14.0,
+        )
         .test_support()
     }
 

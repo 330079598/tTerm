@@ -7,6 +7,7 @@ use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
     Role, Stateful, Window, div, px,
 };
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{TRIANGLE_ALERT, X, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::surface::{
@@ -249,5 +250,5 @@ fn close_button(
         .hover(move |style| style.opacity(1.0).bg(modal_close_hover(theme)))
         .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
         .on_click(on_click)
-        .child(icon(X, hsla(colors.foreground, 1.0), 16.0))
+        .action_icon(X, hsla(colors.foreground, 1.0), 16.0)
 }

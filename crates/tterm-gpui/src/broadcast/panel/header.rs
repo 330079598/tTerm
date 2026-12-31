@@ -4,7 +4,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::{Context, CursorStyle, Div, FontWeight, Role, Stateful, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
-use tterm_ui::components::icons::{REFRESH_CW, X, icon};
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
+use tterm_ui::components::icons::{REFRESH_CW, X};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::BroadcastManagerView;
@@ -53,7 +54,7 @@ impl BroadcastManagerView {
                 .aria_label(close_label)
                 .hover(move |style| style.bg(hsla(colors.muted, 0.7)))
                 .on_click(cx.listener(|this, _, window, cx| this.close_panel(window, cx)))
-                .child(icon(X, hsla(colors.muted_foreground, 1.0), 14.0)),
+                .action_icon(X, hsla(colors.muted_foreground, 1.0), 14.0),
         );
         div()
             .id(BROADCAST_HEADER_ID)
@@ -306,7 +307,8 @@ impl BroadcastManagerView {
             shell = shell.hover(move |style| style.text_color(hover_color));
         }
         if let Some(leading) = leading {
-            shell = shell.child(icon(leading, hsla(colors.muted_foreground, 1.0), 12.0));
+            shell =
+                shell.action_icon_if(!disabled, leading, hsla(colors.muted_foreground, 1.0), 12.0);
         }
         shell.child(label)
     }

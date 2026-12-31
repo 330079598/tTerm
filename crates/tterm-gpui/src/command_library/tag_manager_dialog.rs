@@ -11,8 +11,9 @@ use gpui_kit::{
     AnyElement, Context, Entity, KeyDownEvent, Role, Stateful, Subscription, Window, div, px,
 };
 use tterm_core::i18n::keys;
+use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::icons::{PENCIL, PLUS, TRASH_2, X, icon};
+use tterm_ui::components::icons::{PENCIL, PLUS, TRASH_2, X};
 use tterm_ui::components::toast::ToastVariant;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -190,11 +191,12 @@ fn body(view: &mut CommandLibraryView, cx: &mut Context<CommandLibraryView>) -> 
                     )
                     .debug_selector(|| TAG_MANAGER_SAVE_ID.to_string())
                     .on_click(cx.listener(|this, _, window, cx| commit(this, window, cx)))
-                    .child(icon(
+                    .action_icon_if(
+                        !draft.is_empty() && !pending,
                         if editing.is_some() { PENCIL } else { PLUS },
                         hsla(theme.colors.primary_foreground, 1.0),
                         12.0,
-                    ))
+                    )
                     .child(action_label),
                 )
                 .children(editing.is_some().then(|| {
@@ -217,7 +219,7 @@ fn body(view: &mut CommandLibraryView, cx: &mut Context<CommandLibraryView>) -> 
                         }
                         cx.notify();
                     }))
-                    .child(icon(X, hsla(theme.colors.muted_foreground, 1.0), 12.0))
+                    .action_icon(X, hsla(theme.colors.muted_foreground, 1.0), 12.0)
                     .child(cancel_label)
                 })),
         )
@@ -316,7 +318,7 @@ fn tag_row(
                         start_rename(this, &editing, window, cx);
                     }))
                 })
-                .child(icon(PENCIL, hsla(colors.muted_foreground, 1.0), 12.0)),
+                .action_icon_if(!pending, PENCIL, hsla(colors.muted_foreground, 1.0), 12.0),
         )
         .child(
             div()
@@ -335,7 +337,7 @@ fn tag_row(
                         remove(this, &deleting, cx);
                     }))
                 })
-                .child(icon(TRASH_2, hsla(colors.destructive, 1.0), 12.0)),
+                .action_icon_if(!pending, TRASH_2, hsla(colors.destructive, 1.0), 12.0),
         )
 }
 

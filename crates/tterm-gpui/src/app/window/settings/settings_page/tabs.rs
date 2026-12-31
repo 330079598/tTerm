@@ -4,8 +4,8 @@
 //! so a new page or section cannot leave them disagreeing.
 
 use tterm_ui::components::icons::{
-    BELL, BOT, FILE, FOLDER_TREE, HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, INFO, KEYBOARD, NETWORK,
-    PALETTE, PLUG, REFRESH_CW, SHIELD, SQUARE_TERMINAL, TERMINAL,
+    BELL, BOT, FOLDER_TREE, HARD_DRIVE_DOWNLOAD, HIGHLIGHTER, KEYBOARD, LOG_LINES, NETWORK,
+    PALETTE, PLUG, REFRESH_CW, SHIELD, SLIDERS, SQUARE_TERMINAL, TERMINAL,
 };
 
 use super::search::{
@@ -121,7 +121,7 @@ impl SettingsTab {
         }
     }
 
-    /// The Lucide icon the Tauri settings sidebar gives this tab.
+    /// The same glyph identifies a page in the sidebar and search results.
     pub(super) fn icon(self) -> &'static [u8] {
         match self {
             Self::ProfileGroups => FOLDER_TREE,
@@ -133,11 +133,11 @@ impl SettingsTab {
             Self::Highlight => HIGHLIGHTER,
             Self::Notifications => BELL,
             Self::Keymap => KEYBOARD,
-            Self::Logging => FILE,
+            Self::Logging => LOG_LINES,
             Self::DataMigration => HARD_DRIVE_DOWNLOAD,
             Self::Security => SHIELD,
             Self::Mcp => BOT,
-            Self::General => INFO,
+            Self::General => SLIDERS,
             Self::Updates => REFRESH_CW,
         }
     }
