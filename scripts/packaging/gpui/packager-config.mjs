@@ -19,6 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { LINUX_ICON_SIZES } from "../../app-icon/art.mjs"
 
 /** The cargo-packager release whose JSON schema and NSIS template this emits. */
 export const PACKAGER_VERSION = "0.11.8"
@@ -436,8 +437,8 @@ export function buildPackagerConfig({
       infoPlistPath: plistPath,
     }
   } else {
-    const icons = join(root, "crates", "tterm-gpui", "resources", "icons")
-    config.icons = ["32x32.png", "128x128.png", "128x128@2x.png"].map((file) => join(icons, file))
+    const icons = join(root, "crates", "tterm-gpui", "resources", "icons", "linux")
+    config.icons = LINUX_ICON_SIZES.map((size) => join(icons, `${size}x${size}.png`))
     config.resources = [thirdPartyNoticesResource(staging)]
     if (selectedFormats.includes("deb")) {
       config.deb = { depends: [...LINUX_DEB_DEPENDS] }

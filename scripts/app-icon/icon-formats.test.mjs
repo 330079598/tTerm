@@ -14,6 +14,15 @@ function fakePng(payload) {
   return Buffer.concat([PNG_SIGNATURE, Buffer.from(payload)])
 }
 
+test("the full-size Linux PNGs shared with macOS match the bundled ICNS frames byte for byte", () => {
+  const icons = new URL("../../crates/tterm-gpui/resources/icons/", import.meta.url)
+  const icns = readFileSync(new URL("icon.icns", icons))
+  for (const size of [64, 128, 256, 512]) {
+    const png = readFileSync(new URL(`linux/${size}x${size}.png`, icons))
+    assert.ok(icns.includes(png), `${size} px differs from the macOS image`)
+  }
+})
+
 test("the bundled ICO has native taskbar frames at 100% through 200% scaling", () => {
   const ico = readFileSync(new URL("../../crates/tterm-gpui/resources/icons/icon.ico", import.meta.url))
   const sizes = new Set()

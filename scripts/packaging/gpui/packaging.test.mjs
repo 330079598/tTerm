@@ -107,6 +107,31 @@ test("packager-config keeps the channel identity and target triple for all four 
   }
 })
 
+test("AppImage, deb and RPM ship native PNGs for every hicolor application size", () => {
+  const sizes = [16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256, 512]
+  for (const channel of CHANNEL_NAMES) {
+    const config = createConfig({ platform: "linux", arch: "x86_64" }, channel)
+    const rpm = createRpmPlan({
+      version: config.version,
+      channel,
+      stageDir: STAGE_DIR,
+      outDir: OUT_DIR,
+      workDir: OUT_DIR,
+    })
+    assert.deepEqual(rpm.icons.map((icon) => icon.src), config.icons)
+    assert.deepEqual(
+      rpm.icons.map((icon) => icon.installPath),
+      sizes.map((size) => `/usr/share/icons/hicolor/${size}x${size}/apps/${config.name}.png`)
+    )
+    for (const [index, path] of config.icons.entries()) {
+      const png = readFileSync(path)
+      assert.equal(png.readUInt32BE(16), sizes[index], path)
+      assert.equal(png.readUInt32BE(20), sizes[index], path)
+      assert.equal(png[25], 6, `${path} must use RGBA`)
+    }
+  }
+})
+
 test("production and gpui-dev never share a name or identifier", () => {
   assert.notEqual(CHANNELS.production.name, CHANNELS["gpui-dev"].name)
   assert.notEqual(CHANNELS.production.productName, CHANNELS["gpui-dev"].productName)

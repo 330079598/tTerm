@@ -1,6 +1,23 @@
 import assert from "node:assert/strict"
 import test from "node:test"
-import { appIcon, logoDrawing, macIcon, windowsIcon } from "./art.mjs"
+import { LINUX_ICON_SIZES, appIcon, linuxIcon, logoDrawing, macIcon, windowsIcon } from "./art.mjs"
+
+test("Linux launchers use the full macOS artwork from 48 px up", () => {
+  for (const size of LINUX_ICON_SIZES.filter((size) => size >= 48)) {
+    assert.equal(linuxIcon(size), macIcon("full"), `${size} px`)
+  }
+})
+
+test("small Linux launchers keep two pupils, two legs per side and the prompt", () => {
+  for (const size of LINUX_ICON_SIZES.filter((size) => size < 48)) {
+    const svg = linuxIcon(size)
+    const label = `${size} px`
+    assert.equal(svg.match(/<circle [^>]*fill="#000000"/g)?.length, 2, label)
+    // Each stalk shares a path with the two legs on that side.
+    assert.equal(svg.match(/<path d="M[^"]+ M[^"]+ M[^"]+"/g)?.length, 2, label)
+    assert.match(svg, /<path d="M[^"]+ L[^"]+ L[^"]+ M[^"]+ H[^"]+" fill="none" stroke="#000000"/, label)
+  }
+})
 
 test("logoDrawing picks the full logo from 48 px, the small one from 20 px and the tiny one below", () => {
   assert.equal(logoDrawing(1024), "full")

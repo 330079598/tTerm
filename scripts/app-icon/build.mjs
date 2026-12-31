@@ -3,7 +3,7 @@
 // app-icon.svg and app-icon.png, the mascot as mascot.svg and mascot.png (the
 // README), and the bundle icons in crates/tterm-gpui/resources/icons. Each
 // bundle size is rendered from the logo drawing art.mjs picks for it, so the
-// small sizes get the simplified crab rather than a scaled-down full one.
+// small sizes have strokes and cut-outs suited to their pixel grid.
 //
 //   node scripts/app-icon/build.mjs
 //
@@ -17,6 +17,7 @@
 import { execFileSync } from "node:child_process"
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -25,7 +26,15 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { appIcon, logoDrawing, macIcon, mascotIcon, windowsIcon } from "./art.mjs"
+import {
+  LINUX_ICON_SIZES,
+  appIcon,
+  linuxIcon,
+  logoDrawing,
+  macIcon,
+  mascotIcon,
+  windowsIcon,
+} from "./art.mjs"
 import { packIcns } from "./icns.mjs"
 import { packIco } from "./ico.mjs"
 import { cropTopLeft } from "./png.mjs"
@@ -156,12 +165,11 @@ function writeSvg(workDir, name, svg, size) {
   return svgPath
 }
 
-// Renders every size from the logo drawing that size uses, `draw(drawing)`
-// giving the SVG of one drawing.
+// Render each physical size once even when several bundle entries use it.
 function renderSizes(browser, draw, sizes, workDir, prefix) {
   const rendered = new Map()
   for (const size of [...new Set(sizes)].sort((a, b) => a - b)) {
-    const svgPath = writeSvg(workDir, `${prefix}-${size}`, draw(logoDrawing(size)), size)
+    const svgPath = writeSvg(workDir, `${prefix}-${size}`, draw(size), size)
     const pngPath = join(workDir, `${prefix}-${size}.png`)
     rendered.set(size, renderPng(browser, svgPath, pngPath, workDir, size))
   }
@@ -174,9 +182,15 @@ function build(workDir) {
 
   const appSizes = [...Object.values(APP_PNG_SIZES), ROOT_ICON_SIZE]
   const macSizes = MAC_ICNS_BLOCKS.map((block) => block.size)
-  const appRendered = renderSizes(browser, appIcon, appSizes, workDir, "app")
-  const icoRendered = renderSizes(browser, windowsIcon, ICO_SIZES, workDir, "ico")
-  const macRendered = renderSizes(browser, macIcon, macSizes, workDir, "mac")
+  const byDrawing = (draw) => (size) => draw(logoDrawing(size))
+  const appRendered = renderSizes(browser, byDrawing(appIcon), appSizes, workDir, "app")
+  const icoRendered = renderSizes(browser, byDrawing(windowsIcon), ICO_SIZES, workDir, "ico")
+  const macRendered = renderSizes(browser, byDrawing(macIcon), macSizes, workDir, "mac")
+  // Use the exact .icns pixels where both launchers use the full drawing.
+  const linuxSizes = LINUX_ICON_SIZES.filter(
+    (size) => !macRendered.has(size) || logoDrawing(size) !== "full"
+  )
+  const linuxRendered = renderSizes(browser, linuxIcon, linuxSizes, workDir, "linux")
   const mascotPng = renderPng(
     browser,
     writeSvg(workDir, "mascot", mascot, ROOT_ICON_SIZE),
@@ -187,6 +201,11 @@ function build(workDir) {
 
   for (const [file, size] of Object.entries(APP_PNG_SIZES)) {
     writeFileSync(join(ICONS_DIR, file), appRendered.get(size))
+  }
+  const linuxDir = join(ICONS_DIR, "linux")
+  mkdirSync(linuxDir, { recursive: true })
+  for (const size of LINUX_ICON_SIZES) {
+    writeFileSync(join(linuxDir, `${size}x${size}.png`), linuxRendered.get(size) ?? macRendered.get(size))
   }
   writeFileSync(
     join(ICONS_DIR, "icon.ico"),

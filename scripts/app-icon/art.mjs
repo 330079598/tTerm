@@ -105,6 +105,12 @@ const FULL_FROM = 48
 /** The smallest size, in px, the small logo is drawn at; below it the tiny one is. */
 const SMALL_FROM = 20
 
+// Match the application icon directories in the hicolor theme.
+export const LINUX_ICON_SIZES = [16, 22, 24, 32, 36, 48, 64, 72, 96, 128, 192, 256, 512]
+
+// The macOS and Linux launchers share the same silhouette at full size.
+const LAUNCHER_INSET = 100
+
 /** A pie slice from `from` to `to` degrees, clockwise from three o'clock. */
 function sector(cx, cy, r, from, to) {
   const point = (degrees) => {
@@ -170,6 +176,30 @@ function tinyLogo(ink, hole) {
     </g>`
 }
 
+// At small launcher sizes the full logo's eye stalks and legs shrink below a
+// pixel. Draw in tile pixels so the pupils and prompt still have clear gaps.
+function launcherLogo({ grid, eye, claw, arm, legs, body, prompt, stroke }) {
+  function draw(ink, hole) {
+    const [x, y, radius, pupil] = eye
+    const [cx, cy, r] = claw
+    const [left, top, height, corner] = body
+    const side = `
+      <path d="M${x} ${y} V${top + 1} ${legs}"/>
+      <circle cx="${x}" cy="${y}" r="${radius}" stroke="none"/>
+      <circle cx="${x}" cy="${y}" r="${pupil}" fill="${hole}" stroke="none"/>
+      <path d="M${cx} ${cy} ${arm}" stroke-width="${stroke * 1.5}"/>
+      <path d="${sector(cx, cy, r, -65, 215)}" stroke="none"/>`
+    return `
+    <g transform="scale(${1024 / grid})" fill="${ink}" stroke="${ink}" stroke-width="${stroke}" stroke-linecap="round">
+      <g>${side}</g>
+      <g transform="translate(${grid} 0) scale(-1 1)">${side}</g>
+      <rect x="${left}" y="${top}" width="${grid - left * 2}" height="${height}" rx="${corner}" stroke="none"/>
+      <path d="${prompt}" fill="none" stroke="${hole}" stroke-width="${stroke * 1.25}" stroke-linejoin="round"/>
+    </g>`
+  }
+  return { draw, box: null }
+}
+
 // The Windows taskbar has little vertical room. A taller terminal and
 // thicker strokes keep the prompt legible at small sizes.
 function taskbarLogo(ink, hole) {
@@ -199,13 +229,33 @@ function tinyTaskbarLogo(ink, hole) {
 
 /**
  * Every drawing with the box its ink covers, `[left, top, right, bottom]` in
- * drawing units, which `crab` scales to fill the tile. The tiny and taskbar
- * drawings already fit their tiles, so they need no scaling box.
+ * drawing units, which `crab` scales to fill the tile. A null box means the
+ * drawing already fits its tile.
  */
 const DRAWINGS = {
   full: { draw: fullLogo, box: [182, 274, 842, 803] },
   small: { draw: smallLogo, box: [132, 240, 892, 760] },
   tiny: { draw: tinyLogo, box: null },
+  launcher16: launcherLogo({
+    grid: 14, eye: [4.5, 3.5, 1.45, 0.62], claw: [2, 6.75, 1.6], arm: "L4.5 8.5",
+    legs: "M5 10 L3.5 12 M6 10 L5.5 12", body: [4, 6, 5, 1],
+    prompt: "M5.4 7.5 L6.5 8.5 L5.4 9.5 M7.55 9.5 H8.5", stroke: 0.9,
+  }),
+  launcher22: launcherLogo({
+    grid: 18, eye: [6.5, 4.5, 1.55, 0.65], claw: [3.5, 7.5, 2.1], arm: "L5.5 10.5",
+    legs: "M6.5 13 L4.75 15.5 M7.75 13 L7.5 15.75", body: [5, 7, 7, 2],
+    prompt: "M6.75 9.25 L8.25 10.5 L6.75 11.75 M9.75 11.5 H11.25", stroke: 1,
+  }),
+  launcher24: launcherLogo({
+    grid: 20, eye: [7.5, 4.5, 1.7, 0.73], claw: [3.75, 8.5, 2.3], arm: "L6.25 11.5",
+    legs: "M7 14.5 L5.5 16.5 M8.75 15 L8.5 17", body: [5.5, 8, 7, 2],
+    prompt: "M7.5 10 L9.25 11.5 L7.5 13 M10.75 12.75 H12.5", stroke: 1.1,
+  }),
+  launcher32: launcherLogo({
+    grid: 26, eye: [10.5, 6.5, 2, 0.87], claw: [5, 10.5, 2.75], arm: "L8 14.5",
+    legs: "M9 18.5 L7.5 21 M11 19 L10.5 21.5", body: [7, 10, 9.5, 2.75],
+    prompt: "M9.75 13 L11.75 14.75 L9.75 16.5 M13.75 16.5 H16.25", stroke: 1.3,
+  }),
   taskbar: { draw: taskbarLogo, box: null },
   tinyTaskbar: { draw: tinyTaskbarLogo, box: null },
 }
@@ -277,5 +327,14 @@ export function windowsIcon(drawing = "full") {
 
 /** The app icon for macOS, whose template leaves a 100 px margin around the tile. */
 export function macIcon(drawing = "full") {
-  return tiled(drawing, 100)
+  return tiled(drawing, LAUNCHER_INSET)
+}
+
+/** Linux panels can show the launcher at 1× even when the icon is very small. */
+export function linuxIcon(size) {
+  if (size >= FULL_FROM) return macIcon("full")
+  const base = [32, 24, 22].find((grid) => size >= grid) ?? 16
+  // Snap the tile to whole pixels, leaving 14 px for the smallest crab.
+  const inset = size === 16 ? 1 : Math.round((size * LAUNCHER_INSET) / 1024)
+  return tiled(`launcher${base}`, (inset * 1024) / size)
 }
