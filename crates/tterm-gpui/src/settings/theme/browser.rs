@@ -9,6 +9,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::*;
 use gpui_kit::{App, Context, KeyDownEvent, Window};
 use tterm_core::i18n::keys;
+use tterm_ui::components::tabs::segmented::SegmentedControl;
 
 use super::library::ThemeFilter;
 use super::{ThemePreviewRequested, ThemeSetting};
@@ -101,7 +102,7 @@ impl ThemeSetting {
         }
         let handled = match event.keystroke.key.as_str() {
             "escape" if !event.prefer_character_input => self.close_library(window, cx),
-            "enter" => {
+            "enter" if !SegmentedControl::has_focus(window) => {
                 self.apply_library(window, cx);
                 true
             }

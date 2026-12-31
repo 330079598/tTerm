@@ -348,108 +348,33 @@ pub(super) fn category_chip(
         )
 }
 
-pub(super) fn frequency_chips(
-    theme: Theme,
-    selected: &str,
-    labels: [(&'static str, String); 3],
-    cx: &mut Context<DataMigrationSetting>,
-    on_select: impl Fn(&mut DataMigrationSetting, &'static str, &mut Context<DataMigrationSetting>)
-    + Clone
-    + 'static,
-) -> AnyElement {
-    let colors = theme.colors;
-    let mut row = div().flex().gap(px(4.0));
-    for (value, label) in labels {
-        let checked = selected == value;
-        let id = format!("settings-data-migration-frequency-{value}");
-        row = row.child(
-            div()
-                .id(id.clone())
-                .debug_selector(move || id.clone())
-                .h(px(30.0))
-                .px(px(9.0))
-                .flex()
-                .items_center()
-                .rounded(px(6.0))
-                .border(px(1.0))
-                .border_color(hsla(if checked { colors.ring } else { colors.border }, 1.0))
-                .when(checked, |chip| chip.bg(hsla(colors.primary, 0.1)))
-                .cursor_pointer()
-                .role(Role::Button)
-                .aria_selected(checked)
-                .on_click({
-                    let on_select = on_select.clone();
-                    cx.listener(move |this, _, _, cx| on_select(this, value, cx))
-                })
-                .child(label),
-        );
+impl DataMigrationSetting {
+    /// Both schedules offer the same choices but update independent drafts.
+    pub(super) fn frequency_control(
+        &self,
+        id: &'static str,
+        selected: &str,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+        on_select: fn(&mut Self, &'static str, &mut Context<Self>),
+    ) -> AnyElement {
+        let mut row = SegmentedControl::compact(id, self.theme, typography);
+        for (value, key) in [
+            ("off", keys::DATA_MIGRATION_FREQUENCY_OFF),
+            ("daily", keys::DATA_MIGRATION_FREQUENCY_DAILY),
+            ("weekly", keys::DATA_MIGRATION_FREQUENCY_WEEKLY),
+        ] {
+            let segment = Segment::new(
+                format!("{id}-{value}"),
+                self.text(cx, key),
+                selected == value,
+            )
+            .disabled(self.busy.is_some());
+            row = row.option(
+                segment,
+                cx.listener(move |this, _, _, cx| on_select(this, value, cx)),
+            );
+        }
+        row.into_any_element()
     }
-    row.into_any_element()
-}
-
-fn choice_chip_shell(
-    theme: Theme,
-    id: &'static str,
-    label: String,
-    checked: bool,
-    disabled: bool,
-) -> Stateful<Div> {
-    let colors = theme.colors;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .h(px(30.0))
-        .px(px(10.0))
-        .flex()
-        .items_center()
-        .rounded(px(6.0))
-        .border(px(1.0))
-        .border_color(hsla(if checked { colors.ring } else { colors.border }, 1.0))
-        .when(checked, |chip| chip.bg(hsla(colors.primary, 0.1)))
-        .when(disabled, |chip| chip.opacity(0.5))
-        .cursor_pointer()
-        .role(Role::Button)
-        .aria_selected(checked)
-        .aria_label(label.clone())
-        .child(label)
-}
-
-pub(super) fn choice_chip(
-    theme: Theme,
-    id: &'static str,
-    label: String,
-    checked: bool,
-    disabled: bool,
-    cx: &mut Context<DataMigrationSetting>,
-    on_click: impl Fn(&mut DataMigrationSetting, &mut Context<DataMigrationSetting>) + 'static,
-) -> AnyElement {
-    choice_chip_shell(theme, id, label, checked, disabled)
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if !disabled {
-                on_click(this, cx);
-            }
-        }))
-        .into_any_element()
-}
-
-pub(super) fn choice_chip_with_window(
-    theme: Theme,
-    id: &'static str,
-    label: String,
-    checked: bool,
-    disabled: bool,
-    cx: &mut Context<DataMigrationSetting>,
-    on_click: impl Fn(
-        &mut DataMigrationSetting,
-        &mut gpui_kit::Window,
-        &mut Context<DataMigrationSetting>,
-    ) + 'static,
-) -> AnyElement {
-    choice_chip_shell(theme, id, label, checked, disabled)
-        .on_click(cx.listener(move |this, _, window, cx| {
-            if !disabled {
-                on_click(this, window, cx);
-            }
-        }))
-        .into_any_element()
 }

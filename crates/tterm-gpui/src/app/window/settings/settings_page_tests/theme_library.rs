@@ -67,6 +67,13 @@ fn the_library_searches_filters_previews_and_cancels_without_saving(cx: &mut Tes
             && page.theme_library_ids(cx).iter().any(|id| id == &theme.id)
     });
 
+    harness.visual.update(|window, _| {
+        assert_eq!(window.find(LIBRARY_DARK_ID).focused(), Some(true));
+    });
+    press(harness.visual, "enter");
+    harness
+        .visual
+        .update(|_, cx| assert!(library_open(&root, cx)));
     click_id(harness.visual, &row_id(&theme.id));
     wait_for(&mut harness, "the transient preview", |cx| {
         library_open(&root, cx) && root.read(cx).ui.theme.id == theme.id

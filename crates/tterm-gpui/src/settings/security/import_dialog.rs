@@ -6,8 +6,10 @@ use gpui_kit::{AnyElement, Context, Div, KeyDownEvent, Role, Stateful, Window, d
 use tterm_core::i18n::keys;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::switch::{SwitchState, switch};
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::state::{ImportKeyDraft, ImportKeySource};
 use super::view_common::{alert, field, hint, password_field, text_input};
@@ -69,7 +71,7 @@ impl SecuritySetting {
                 cx.stop_propagation();
                 self.close_import_key(window, cx);
             }
-            "enter" => {
+            "enter" if !SegmentedControl::has_focus(window) => {
                 window.prevent_default();
                 cx.stop_propagation();
                 self.submit_typed_import(cx);
@@ -99,29 +101,22 @@ fn import_body(
     let certificate_label = page.text(cx, keys::security::IMPORT_KEY_CERTIFICATE);
     let certificate_hint = page.text(cx, keys::security::IMPORT_KEY_CERTIFICATE_HINT);
     let passphrase_text = page.input_text(cx, |inputs| &inputs.import_passphrase);
-    let mut body = div().flex().flex_col().gap(px(12.0)).child(
-        div()
-            .flex()
-            .gap(px(6.0))
-            .child(source_chip(
-                theme,
-                IMPORT_SOURCE_FILE_ID,
-                file_label.clone(),
-                !pasting,
-                submitting,
-                ImportKeySource::File,
-                cx,
-            ))
-            .child(source_chip(
-                theme,
-                IMPORT_SOURCE_PASTE_ID,
-                paste_chip,
-                pasting,
-                submitting,
-                ImportKeySource::Paste,
-                cx,
-            )),
-    );
+    let typography = UiTypography::for_scale(page.config.read(cx).config().ui_scale_percent);
+    let mut sources = SegmentedControl::compact("settings-security-key-sources", theme, typography);
+    for (id, label, source) in [
+        (
+            IMPORT_SOURCE_FILE_ID,
+            file_label.clone(),
+            ImportKeySource::File,
+        ),
+        (IMPORT_SOURCE_PASTE_ID, paste_chip, ImportKeySource::Paste),
+    ] {
+        sources = sources.option(
+            Segment::new(id, label, draft.source == source).disabled(submitting),
+            cx.listener(move |this, _, _, cx| this.set_import_source(source, cx)),
+        );
+    }
+    let mut body = div().flex().flex_col().gap(px(12.0)).child(sources);
     if pasting {
         if let Some(input) = page.input(|inputs| &inputs.import_pem) {
             body = body.child(field(
@@ -201,44 +196,6 @@ fn import_body(
         body = body.child(alert(theme, IMPORT_ERROR_ID, &error));
     }
     div().flex().flex_col().gap(px(10.0)).child(body)
-}
-
-/// One of the two key sources, drawn as a bordered chip.
-fn source_chip(
-    theme: Theme,
-    id: &'static str,
-    label: String,
-    selected: bool,
-    disabled: bool,
-    source: ImportKeySource,
-    cx: &mut Context<SecuritySetting>,
-) -> Stateful<Div> {
-    let colors = theme.colors;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .h(px(28.0))
-        .px(px(9.0))
-        .flex()
-        .items_center()
-        .rounded(px(6.0))
-        .border(px(1.0))
-        .border_color(hsla(
-            if selected { colors.ring } else { colors.border },
-            1.0,
-        ))
-        .when(selected, |chip| chip.bg(hsla(colors.primary, 0.1)))
-        .when(disabled, |chip| chip.opacity(0.5))
-        .cursor_pointer()
-        .role(Role::Button)
-        .aria_selected(selected)
-        .aria_label(label.clone())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if !disabled {
-                this.set_import_source(source, cx);
-            }
-        }))
-        .child(label)
 }
 
 /// The "keep the passphrase" switch, disabled until one is typed.

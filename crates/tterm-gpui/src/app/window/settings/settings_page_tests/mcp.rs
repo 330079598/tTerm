@@ -16,8 +16,8 @@ use crate::settings::mcp::operations::{
 };
 use crate::settings::mcp::{
     AUDIT_CLEAR_CANCEL_ID, AUDIT_CLEAR_DIALOG_ID, AUDIT_ROW_PREFIX, AUDIT_SECTION_ID,
-    MASTER_SWITCH_ID, MCP_TAB_AUDIT_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID, RISK_CONFIRM_ID,
-    RISK_DIALOG_ID,
+    MASTER_SWITCH_ID, MCP_TAB_AUDIT_ID, MCP_TAB_BAR_ID, MCP_TAB_GRANTS_ID, MCP_TAB_OVERVIEW_ID,
+    MCP_TAB_POLICY_ID, McpSetting, PAGE_ID, RISK_CANCEL_ID, RISK_CONFIRM_ID, RISK_DIALOG_ID,
 };
 use tterm_core::config::mcp_file::{
     McpGrants, McpSettings, load_mcp_grants_in, load_mcp_settings_in, save_mcp_settings_in,
@@ -111,6 +111,59 @@ fn audit_record(marker: &str) -> tterm_core::mcp::audit::AuditRecord {
         },
         0,
     )
+}
+
+#[gpui_kit::test]
+fn mcp_tabs_fit_the_page_at_default_and_large_text_sizes(cx: &mut TestAppContext) {
+    use gpui_kit::{px, size};
+
+    crate::app::window::connections::saved_connections_tests::ensure_storage();
+    for scale in [100, 200] {
+        let config = AppConfig {
+            ui_scale_percent: scale,
+            ..AppConfig::default()
+        };
+        let mut harness = harness(cx, config);
+        harness.visual.simulate_resize(size(px(800.0), px(1400.0)));
+        open_mcp_page(&mut harness);
+        for language in [Language::En, Language::Zh] {
+            harness.visual.update(|_, cx| {
+                let locale = harness.root.read(cx).ui.locale.clone();
+                locale.update(cx, |locale, cx| locale.set_language(language, cx));
+            });
+            let page = page_bounds(harness.visual, PAGE_ID);
+            let bar = page_bounds(harness.visual, MCP_TAB_BAR_ID);
+            assert_eq!(bar.left(), page.left());
+            assert!(bar.right() <= page.right());
+            if scale == 100 {
+                assert_eq!(bar.size.height, px(36.0));
+                assert!(bar.size.width < page.size.width);
+            } else if language == Language::En {
+                let first = page_bounds(harness.visual, MCP_TAB_OVERVIEW_ID);
+                let last = page_bounds(harness.visual, MCP_TAB_AUDIT_ID);
+                assert!(last.top() > first.bottom());
+            }
+            for id in [
+                MCP_TAB_OVERVIEW_ID,
+                MCP_TAB_POLICY_ID,
+                MCP_TAB_GRANTS_ID,
+                MCP_TAB_AUDIT_ID,
+            ] {
+                let tab = page_bounds(harness.visual, id);
+                assert!(
+                    tab.is_contained_within(&bar),
+                    "{id} must stay inside the bar"
+                );
+                if scale == 100 {
+                    assert_eq!(tab.size.height, px(30.0));
+                } else {
+                    assert!(tab.size.height > px(36.0));
+                }
+            }
+        }
+        click(harness.visual, MCP_TAB_AUDIT_ID);
+        page_bounds(harness.visual, AUDIT_SECTION_ID);
+    }
 }
 
 #[gpui_kit::test]

@@ -273,7 +273,8 @@ fn content(
         }
         SettingsTab::DataMigration => {
             if let Some(setting) = &page.data_migration {
-                let section = setting.update(cx, |setting, cx| setting.render(cx));
+                let typography = UiTypography::for_scale(page.ui_scale_percent(cx));
+                let section = setting.update(cx, |setting, cx| setting.render(typography, cx));
                 panel.child(section)
             } else {
                 panel.child(

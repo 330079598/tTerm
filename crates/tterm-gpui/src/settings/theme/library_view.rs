@@ -9,6 +9,7 @@ use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{COPY, ROTATE_CCW, STAR, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
@@ -125,10 +126,12 @@ impl ThemeSetting {
     }
 
     /// The tone filters, with a star and a count on the Favorites tab.
-    fn library_filters(&self, cx: &mut Context<Self>) -> Div {
-        let colors = self.theme.colors;
-        let favorites = self.library.favorites.len();
-        let mut row = div().flex().items_center().gap(px(4.0));
+    fn library_filters(&self, cx: &mut Context<Self>) -> SegmentedControl {
+        let mut row = SegmentedControl::compact(
+            "settings-theme-library-filters",
+            self.theme,
+            self.typography(cx),
+        );
         for filter in [
             ThemeFilter::All,
             ThemeFilter::Dark,
@@ -136,51 +139,15 @@ impl ThemeSetting {
             ThemeFilter::Favorites,
         ] {
             let label = self.text(cx, filter.label_key());
-            let variant = if self.library.filter == filter {
-                Variant::Secondary
-            } else {
-                Variant::Ghost
-            };
-            let mut tab = button(
-                filter.selector(),
-                "",
-                variant,
-                ButtonSize::Xs,
-                ButtonState {
-                    disabled: self.saving,
-                    ..ButtonState::default()
-                },
-                self.theme,
-            )
-            .debug_selector(move || filter.selector().to_string())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .px(px(8.0));
+            let mut item = Segment::new(filter.selector(), label, self.library.filter == filter)
+                .disabled(self.saving);
             if filter == ThemeFilter::Favorites {
-                let star = if filter == self.library.filter {
-                    colors.foreground
-                } else {
-                    colors.muted_foreground
-                };
-                tab = tab
-                    .child(icon(STAR, hsla(star, 1.0), 12.0))
-                    .child(label)
-                    .when(favorites > 0, |tab| {
-                        tab.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(10.0))
-                                .line_height(px(13.0))
-                                .text_color(hsla(colors.muted_foreground, 1.0))
-                                .child(favorites.to_string()),
-                        )
-                    });
-            } else {
-                tab = tab.child(label);
+                item = item.with_count(STAR, self.library.favorites.len());
             }
-            row = row.child(tab.on_click(cx.listener(move |this, _, _, cx| {
-                this.set_library_filter(filter, cx);
-            })));
+            row = row.option(
+                item,
+                cx.listener(move |this, _, _, cx| this.set_library_filter(filter, cx)),
+            );
         }
         row
     }

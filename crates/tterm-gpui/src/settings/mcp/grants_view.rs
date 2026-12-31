@@ -22,6 +22,7 @@ use tterm_ui::components::card::card;
 use tterm_ui::components::icons::FOLDER_TREE;
 use tterm_ui::components::search_input::{SearchClearButton, SearchInputOptions, search_input};
 use tterm_ui::components::settings_layout::{SettingsSectionSpec, settings_section};
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -32,7 +33,7 @@ use super::grants_state::{
     collect_tree_host_ids,
 };
 use super::state::{ACCESS_LEVELS, McpSubTab};
-use super::view::{level_key, option_chip};
+use super::view::level_key;
 use super::{
     GRANTS_BASELINE_EDIT_POLICY_ID, GRANTS_BASELINE_ID, GRANTS_BATCH_INHERIT_ID,
     GRANTS_BATCH_LEVEL_PREFIX, GRANTS_BATCH_LEVEL_TRIGGER_ID, GRANTS_BATCH_PROTECT_ID,
@@ -286,20 +287,15 @@ fn filter_row(page: &McpSetting, tree: &GrantTree, cx: &mut Context<McpSetting>)
     let theme = page.theme;
     let colors = theme.colors;
     let saving = page.state.saving;
-    let mut chips = div().flex().flex_wrap().items_center().gap(px(6.0));
+    let mut chips =
+        SegmentedControl::compact("settings-mcp-grants-filters", theme, page.typography(cx));
     for filter in GrantsFilter::ALL {
         let id = format!("{GRANTS_FILTER_PREFIX}{}", filter.as_str());
         let label = page.text(cx, filter_label_key(filter));
-        let selected = page.state.grants_ui.filter == filter;
-        chips = chips.child(option_chip(
-            theme,
-            id,
-            label,
-            selected,
-            saving,
-            cx,
-            move |this, _, cx| this.set_grants_filter(filter, cx),
-        ));
+        chips = chips.option(
+            Segment::new(id, label, page.state.grants_ui.filter == filter).disabled(saving),
+            cx.listener(move |this, _, _, cx| this.set_grants_filter(filter, cx)),
+        );
     }
     let shown = tree.matched_hosts.to_string();
     let total = tree.total_hosts.to_string();

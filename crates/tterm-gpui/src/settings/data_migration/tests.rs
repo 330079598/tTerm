@@ -188,7 +188,10 @@ mod confirmation_modal {
             div()
                 .relative()
                 .size_full()
-                .child(self.setting.update(cx, |setting, cx| setting.render(cx)))
+                .child(
+                    self.setting
+                        .update(cx, |setting, cx| setting.render(Default::default(), cx)),
+                )
                 .children(self.setting.update(cx, |setting, cx| setting.dialog(cx)))
         }
     }

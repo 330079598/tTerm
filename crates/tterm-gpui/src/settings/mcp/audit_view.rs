@@ -12,6 +12,7 @@ use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -148,31 +149,26 @@ fn filters(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Div {
     let result_label = page.text(cx, keys::mcp::AUDIT_FILTER_RESULT);
     let host_box = labeled_field(theme, host_label, host_field);
     let client_box = labeled_field(theme, client_label, client_field);
-    let mut chips = div().flex().flex_wrap().items_center().gap(px(6.0));
-    let all_label = page.text(cx, keys::mcp::AUDIT_FILTER_ALL);
-    chips = chips.child(option_chip(
-        theme,
-        format!("{AUDIT_RESULT_FILTER_PREFIX}all"),
-        all_label,
-        page.state.audit_result_filter.is_none(),
-        disabled,
-        cx,
-        move |this, _, cx| this.set_audit_result_filter(None, cx),
-    ));
-    for (result, key) in RESULTS {
-        let label = page.text(cx, key);
-        let selected = page.state.audit_result_filter == Some(result);
-        chips = chips.child(option_chip(
-            theme,
-            format!("{AUDIT_RESULT_FILTER_PREFIX}{}", result.as_str()),
-            label,
-            selected,
-            disabled,
-            cx,
-            move |this, _, cx| this.set_audit_result_filter(Some(result), cx),
-        ));
+    let mut chips =
+        SegmentedControl::compact("settings-mcp-audit-results", theme, page.typography(cx));
+    let all = (None, keys::mcp::AUDIT_FILTER_ALL);
+    for (result, key) in
+        std::iter::once(all).chain(RESULTS.map(|(result, key)| (Some(result), key)))
+    {
+        let value = result.map_or("all", |result| result.as_str());
+        let id = format!("{AUDIT_RESULT_FILTER_PREFIX}{value}");
+        chips = chips.option(
+            Segment::new(
+                id,
+                page.text(cx, key),
+                page.state.audit_result_filter == result,
+            )
+            .disabled(disabled),
+            cx.listener(move |this, _, _, cx| this.set_audit_result_filter(result, cx)),
+        );
     }
     let result_box = div()
+        .max_w_full()
         .flex()
         .flex_col()
         .gap(px(4.0))

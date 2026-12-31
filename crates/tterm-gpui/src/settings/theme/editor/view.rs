@@ -20,6 +20,7 @@ use tterm_ui::components::surface::{
     modal_border, modal_close_hover, modal_foreground, modal_max_height, modal_recessed_surface,
     modal_scrim, modal_shadow, modal_surface, modal_viewport_frame, modal_width,
 };
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -236,7 +237,7 @@ impl ThemeEditor {
             .flex_1()
             .min_w(px(0.0))
             .gap(px(10.0))
-            .child(self.tab_strip(cx))
+            .child(self.tab_strip(cx, typography))
             .child(
                 div()
                     .id(body_id.clone())
@@ -248,36 +249,15 @@ impl ThemeEditor {
             )
     }
 
-    fn tab_strip(&self, cx: &mut Context<Self>) -> Div {
-        let theme = self.page_theme;
-        let active = self.active_tab();
-        let disabled = self.is_saving();
-        let mut strip = div().flex().flex_wrap().gap(px(4.0));
+    fn tab_strip(&self, cx: &mut Context<Self>, typography: UiTypography) -> SegmentedControl {
+        let mut strip =
+            SegmentedControl::standard("settings-theme-editor-tabs", self.page_theme, typography);
         for tab in EditorTab::ALL {
-            let selector = tab.selector();
             let label = self.text(cx, tab.label());
-            let variant = if tab == active {
-                Variant::Default
-            } else {
-                Variant::Outline
-            };
-            strip = strip.child(
-                button(
-                    selector.clone(),
-                    label.clone(),
-                    variant,
-                    ButtonSize::Sm,
-                    ButtonState {
-                        disabled,
-                        ..ButtonState::default()
-                    },
-                    theme,
-                )
-                .debug_selector(move || selector.clone())
-                .role(Role::Button)
-                .aria_label(label)
-                .aria_selected(tab == active)
-                .on_click(cx.listener(move |this, _, _, cx| this.select_tab(tab, cx))),
+            strip = strip.option(
+                Segment::new(tab.selector(), label, tab == self.active_tab())
+                    .disabled(self.is_saving()),
+                cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)),
             );
         }
         strip

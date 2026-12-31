@@ -1,5 +1,7 @@
 //! Tabs presentation, with gpui-base Button supplying native activation and focus.
 
+pub mod segmented;
+
 use super::surface::{css_color, offset_ring, shadow_sm};
 use crate::tokens::theme::Theme;
 use gpui_kit::base::Button;

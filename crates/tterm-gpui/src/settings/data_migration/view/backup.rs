@@ -2,18 +2,22 @@ use super::common::*;
 use super::*;
 
 impl DataMigrationSetting {
-    pub(super) fn backup_view(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn backup_view(
+        &mut self,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let mut view = div()
             .id(BACKUP_VIEW_ID)
             .debug_selector(|| BACKUP_VIEW_ID.to_string())
             .flex()
             .flex_col()
             .gap(px(12.0));
-        view = view.child(self.automatic_card(cx));
+        view = view.child(self.automatic_card(typography, cx));
         view.child(self.export_card(cx))
     }
 
-    fn automatic_card(&mut self, cx: &mut Context<Self>) -> Div {
+    fn automatic_card(&mut self, typography: UiTypography, cx: &mut Context<Self>) -> Div {
         let title = self.text(cx, keys::DATA_MIGRATION_AUTOMATIC_TITLE);
         let description = self.text(cx, keys::DATA_MIGRATION_AUTOMATIC_DESCRIPTION);
         let mut card = card(self.theme)
@@ -30,14 +34,6 @@ impl DataMigrationSetting {
             .map(|inputs| inputs.automatic_retention.clone());
         let frequency = automatic.frequency.clone();
         let directory = automatic.directory.clone();
-        let frequency_labels = [
-            ("off", self.text(cx, keys::DATA_MIGRATION_FREQUENCY_OFF)),
-            ("daily", self.text(cx, keys::DATA_MIGRATION_FREQUENCY_DAILY)),
-            (
-                "weekly",
-                self.text(cx, keys::DATA_MIGRATION_FREQUENCY_WEEKLY),
-            ),
-        ];
         let mut fields = div()
             .grid()
             .grid_cols(2)
@@ -45,12 +41,12 @@ impl DataMigrationSetting {
             .child(field(
                 self.theme,
                 self.text(cx, keys::DATA_MIGRATION_AUTOMATIC_FREQUENCY),
-                frequency_chips(
-                    self.theme,
+                self.frequency_control(
+                    "settings-data-migration-frequency",
                     &frequency,
-                    frequency_labels,
+                    typography,
                     cx,
-                    |this, value, cx| this.set_automatic_frequency(value, cx),
+                    Self::set_automatic_frequency,
                 ),
             ))
             .child(field(

@@ -16,8 +16,10 @@ use tterm_ui::components::surface::{
     modal_border, modal_close_hover, modal_destructive_badge_bg, modal_foreground, modal_scrim,
     modal_shadow, modal_surface, modal_viewport_frame,
 };
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::{
     AUTO_SAVE_BUTTON_ID, BACKUP_NOW_BUTTON_ID, BACKUP_VIEW_ID, BackupCategory,
@@ -29,6 +31,7 @@ use super::{
 
 pub(super) fn render(
     page: &mut DataMigrationSetting,
+    typography: UiTypography,
     cx: &mut Context<DataMigrationSetting>,
 ) -> AnyElement {
     let colors = page.theme.colors;
@@ -36,9 +39,9 @@ pub(super) fn render(
     let description = page.text(cx, keys::DATA_MIGRATION_DESCRIPTION);
     let verification = page.verification_card(cx);
     let body = match page.active_view {
-        MigrationView::Backup => page.backup_view(cx).into_any_element(),
-        MigrationView::WebDav => page.webdav_view(cx).into_any_element(),
-        MigrationView::Import => page.import_view(cx).into_any_element(),
+        MigrationView::Backup => page.backup_view(typography, cx).into_any_element(),
+        MigrationView::WebDav => page.webdav_view(typography, cx).into_any_element(),
+        MigrationView::Import => page.import_view(typography, cx).into_any_element(),
         MigrationView::History => page.history_view(cx).into_any_element(),
     };
     let content = div()
@@ -68,7 +71,7 @@ pub(super) fn render(
                         .child(description),
                 ),
         )
-        .child(page.view_tabs(cx))
+        .child(page.view_tabs(typography, cx))
         .children(page.notice(cx))
         .children(verification)
         .child(body);
@@ -84,44 +87,14 @@ pub(super) fn dialog(
 }
 
 impl DataMigrationSetting {
-    fn view_tabs(&mut self, cx: &mut Context<Self>) -> Div {
-        let colors = self.theme.colors;
-        let mut tabs = div().flex().flex_wrap().gap(px(4.0));
+    fn view_tabs(&self, typography: UiTypography, cx: &mut Context<Self>) -> SegmentedControl {
+        let mut tabs =
+            SegmentedControl::standard("settings-data-migration-tabs", self.theme, typography);
         for view in MigrationView::ALL {
-            let selected = self.active_view == view;
             let label = self.text(cx, view.label_key());
-            let id = view.id();
-            tabs = tabs.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.to_string())
-                    .h(px(32.0))
-                    .px(px(12.0))
-                    .flex()
-                    .items_center()
-                    .rounded(px(6.0))
-                    .cursor_pointer()
-                    .role(Role::Tab)
-                    .aria_selected(selected)
-                    .aria_label(label.clone())
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight(if selected { 600.0 } else { 400.0 }))
-                    .text_color(hsla(
-                        if selected {
-                            colors.foreground
-                        } else {
-                            colors.muted_foreground
-                        },
-                        1.0,
-                    ))
-                    .when(selected, |tab| tab.bg(hsla(colors.muted, 1.0)))
-                    .when(!selected, |tab| {
-                        tab.hover(|style| style.bg(hsla(colors.muted, 0.6)))
-                    })
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.select_view(view, window, cx);
-                    }))
-                    .child(label),
+            tabs = tabs.option(
+                Segment::new(view.id(), label, self.active_view == view),
+                cx.listener(move |this, _, window, cx| this.select_view(view, window, cx)),
             );
         }
         tabs

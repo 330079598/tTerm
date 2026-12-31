@@ -29,6 +29,7 @@ use tterm_core::ssh::secret_store::types::SecretBackendStatus;
 use tterm_core::ssh::secret_store::verification::VerificationPurpose;
 use tterm_core::sync::SyncStatus;
 use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use crate::locale::Locale;
 
@@ -67,7 +68,7 @@ pub(crate) const WEBDAV_RETENTION_HINT_ID: &str = "settings-data-migration-webda
 pub(crate) const WEBDAV_LAST_FAILED_ID: &str = "settings-data-migration-webdav-last-failed";
 pub(crate) const WEBDAV_LAST_BACKUP_ID: &str = "settings-data-migration-webdav-last-backup";
 pub(crate) const WEBDAV_ENCRYPTION_ID: &str = "settings-data-migration-webdav-encryption";
-pub(crate) const WEBDAV_FREQUENCY_SELECT_ID: &str = "settings-data-migration-webdav-frequency";
+pub(crate) const WEBDAV_FREQUENCY_ID: &str = "settings-data-migration-webdav-frequency";
 pub(crate) const REMOTE_BACKUPS_CARD_ID: &str = "settings-data-migration-remote-card";
 pub(crate) const REMOTE_REFRESH_ID: &str = "settings-data-migration-remote-refresh";
 pub(crate) const REMOTE_UNCONFIGURED_ID: &str = "settings-data-migration-remote-unconfigured";
@@ -613,8 +614,12 @@ impl DataMigrationSetting {
         }
     }
 
-    pub(crate) fn render(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        view::render(self, cx)
+    pub(crate) fn render(
+        &mut self,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        view::render(self, typography, cx)
     }
 
     /// The confirmation modal the settings page mounts above its content.

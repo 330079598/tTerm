@@ -8,16 +8,17 @@ use crate::settings::data_migration::{
     WEBDAV_LAST_BACKUP_ID, WEBDAV_LAST_FAILED_ID, WEBDAV_LOCATION_ID, WEBDAV_RETENTION_HINT_ID,
     WEBDAV_TOGGLE_PASSWORD_BUTTON_ID,
 };
-use gpui_kit::component::Disableable as _;
-use gpui_kit::component::button::Button;
-use gpui_kit::component::menu::{DropdownMenu, PopupMenuItem};
 use tterm_ui::components::button::{ButtonSize, ButtonState, button};
 use tterm_ui::components::icons::{EYE, EYE_OFF, INFO, TRIANGLE_ALERT, icon};
 use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 
 impl DataMigrationSetting {
-    pub(super) fn webdav_view(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn webdav_view(
+        &mut self,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let configured = self
             .webdav
             .as_ref()
@@ -28,12 +29,12 @@ impl DataMigrationSetting {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(self.webdav_server_card(cx))
-            .child(self.sync_card(configured, cx))
+            .child(self.webdav_server_card(typography, cx))
+            .child(self.sync_card(configured, typography, cx))
             .child(self.remote_backups_card(cx))
     }
 
-    fn webdav_server_card(&mut self, cx: &mut Context<Self>) -> Div {
+    fn webdav_server_card(&mut self, typography: UiTypography, cx: &mut Context<Self>) -> Div {
         let title = self.text(cx, keys::DATA_MIGRATION_WEBDAV_TITLE);
         let description = self.text(cx, keys::DATA_MIGRATION_WEBDAV_DESCRIPTION);
         let mut card = card(self.theme)
@@ -48,7 +49,7 @@ impl DataMigrationSetting {
         card = card
             .child(self.webdav_server_fields(cx))
             .child(self.webdav_encryption_alert(cx))
-            .child(self.webdav_backup_options(cx))
+            .child(self.webdav_backup_options(typography, cx))
             .child(self.webdav_categories(cx));
         if let Some(status) = self.webdav_status_line(cx) {
             card = card.child(status);
@@ -206,7 +207,7 @@ impl DataMigrationSetting {
     }
 
     /// The encryption passwords, schedule and categories of the backup.
-    fn webdav_backup_options(&mut self, cx: &mut Context<Self>) -> Div {
+    fn webdav_backup_options(&mut self, typography: UiTypography, cx: &mut Context<Self>) -> Div {
         let Some((backup_password, confirmation, retention)) = self.inputs.as_ref().map(|inputs| {
             (
                 inputs.webdav_backup_password.clone(),
@@ -240,56 +241,13 @@ impl DataMigrationSetting {
             .as_ref()
             .map(|status| status.settings.frequency.clone())
             .unwrap_or_else(|| "off".to_string());
-        let frequency_labels = [
-            ("off", self.text(cx, keys::DATA_MIGRATION_FREQUENCY_OFF)),
-            ("daily", self.text(cx, keys::DATA_MIGRATION_FREQUENCY_DAILY)),
-            (
-                "weekly",
-                self.text(cx, keys::DATA_MIGRATION_FREQUENCY_WEEKLY),
-            ),
-        ];
-        let current_label = frequency_labels
-            .iter()
-            .find(|(value, _)| *value == frequency)
-            .map(|(_, label)| label.clone())
-            .unwrap_or_else(|| self.text(cx, keys::DATA_MIGRATION_FREQUENCY_OFF));
-        let frequency_picker =
-            Button::new(crate::settings::data_migration::WEBDAV_FREQUENCY_SELECT_ID)
-                .debug_selector(|| {
-                    crate::settings::data_migration::WEBDAV_FREQUENCY_SELECT_ID.to_string()
-                })
-                .outline()
-                .w_full()
-                .justify_between()
-                .label(current_label.clone())
-                .accessibility_label(current_label)
-                .dropdown_caret(true)
-                .disabled(busy);
-        let frequency_picker: AnyElement = if busy {
-            frequency_picker.into_any_element()
-        } else {
-            let selected = frequency.clone();
-            let owner = cx.entity().downgrade();
-            frequency_picker
-                .dropdown_menu(move |mut menu, _, _| {
-                    for (value, label) in frequency_labels.iter() {
-                        let value = *value;
-                        let label = label.clone();
-                        let owner = owner.clone();
-                        menu = menu.item(
-                            PopupMenuItem::new(label)
-                                .checked(value == selected)
-                                .on_click(move |_, _, app| {
-                                    let _ = owner.update(app, |this, cx| {
-                                        this.set_webdav_frequency(value, cx)
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                })
-                .into_any_element()
-        };
+        let frequency_picker = self.frequency_control(
+            crate::settings::data_migration::WEBDAV_FREQUENCY_ID,
+            &frequency,
+            typography,
+            cx,
+            Self::set_webdav_frequency,
+        );
         let mut schedule = div().grid().grid_cols(2).gap(px(10.0));
         schedule = schedule
             .child(field(

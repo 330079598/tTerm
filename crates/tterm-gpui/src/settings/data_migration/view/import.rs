@@ -3,7 +3,11 @@ use super::common::*;
 use super::*;
 
 impl DataMigrationSetting {
-    pub(super) fn import_view(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn import_view(
+        &mut self,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let title = self.text(cx, keys::DATA_MIGRATION_IMPORT_TITLE);
         let description = self.text(cx, keys::DATA_MIGRATION_IMPORT_DESCRIPTION);
         let choose_label = if self.busy == Some(BusyAction::Inspect) {
@@ -77,7 +81,7 @@ impl DataMigrationSetting {
             }
         }
         card = card.child(self.import_categories(cx));
-        card = card.child(self.conflict_strategy_row(cx));
+        card = card.child(self.conflict_strategy_row(typography, cx));
         let import_label = if self.busy == Some(BusyAction::Import) {
             self.text(cx, keys::DATA_MIGRATION_IMPORTING)
         } else {
@@ -174,34 +178,28 @@ impl DataMigrationSetting {
         grid
     }
 
-    fn conflict_strategy_row(&mut self, cx: &mut Context<Self>) -> Div {
-        let merge = self.conflict_strategy == "merge";
-        let replace = self.conflict_strategy == "replace";
+    fn conflict_strategy_row(&mut self, typography: UiTypography, cx: &mut Context<Self>) -> Div {
+        let mut row =
+            SegmentedControl::compact("settings-data-migration-conflict", self.theme, typography);
+        for (value, key) in [
+            ("merge", keys::DATA_MIGRATION_MERGE),
+            ("replace", keys::DATA_MIGRATION_REPLACE),
+        ] {
+            let segment = Segment::new(
+                format!("settings-data-migration-conflict-{value}"),
+                self.text(cx, key),
+                self.conflict_strategy == value,
+            )
+            .disabled(self.busy.is_some());
+            row = row.option(
+                segment,
+                cx.listener(move |this, _, _, cx| this.set_conflict_strategy(value, cx)),
+            );
+        }
         field(
             self.theme,
             self.text(cx, keys::DATA_MIGRATION_CONFLICT_STRATEGY),
-            div()
-                .flex()
-                .gap(px(4.0))
-                .child(choice_chip(
-                    self.theme,
-                    "settings-data-migration-conflict-merge",
-                    self.text(cx, keys::DATA_MIGRATION_MERGE),
-                    merge,
-                    self.busy.is_some(),
-                    cx,
-                    |this, cx| this.set_conflict_strategy("merge", cx),
-                ))
-                .child(choice_chip(
-                    self.theme,
-                    "settings-data-migration-conflict-replace",
-                    self.text(cx, keys::DATA_MIGRATION_REPLACE),
-                    replace,
-                    self.busy.is_some(),
-                    cx,
-                    |this, cx| this.set_conflict_strategy("replace", cx),
-                ))
-                .into_any_element(),
+            row.into_any_element(),
         )
     }
 }

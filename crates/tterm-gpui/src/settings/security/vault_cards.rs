@@ -2,12 +2,13 @@
 //! the first master password, the unlock form and the failed automatic unlock.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{App, Context, Div, Role, Stateful, Window, div, px};
+use gpui_kit::{App, Context, Div, Stateful, Window, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::button::Variant;
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
-use tterm_ui::tokens::theme::Theme;
+use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::view_common::{action_button, badge, card, card_heading, field, hint, password_field};
 use super::{
@@ -48,20 +49,19 @@ pub(super) fn secret_storage_section(
     let mode_description = page.text(cx, mode_description_key(&mode));
     let disabled = page.state.busy() || page.state.status.migration_pending;
     let keyring_available = page.state.status.keyring_available;
-    let mut chips = div().flex().flex_wrap().gap(px(6.0));
+    let typography = UiTypography::for_scale(page.config.read(cx).config().ui_scale_percent);
+    let mut chips = SegmentedControl::compact("settings-security-storage-modes", theme, typography);
     for (id, value, label_key) in MODES {
         let label = page.text(cx, label_key);
-        let chosen = value == selected;
         let chip_disabled = disabled || (value == "system" && !keyring_available);
-        chips = chips.child(mode_chip(
-            theme,
-            id,
-            label,
-            chosen,
-            chip_disabled,
-            value,
-            cx,
-        ));
+        chips = chips.option(
+            Segment::new(id, label, value == selected).disabled(chip_disabled),
+            cx.listener(move |this, _, window, cx| {
+                // A password typed for the old mode must not carry into the new form.
+                this.clear_vault_fields(window, cx);
+                this.request_storage_mode(value, cx);
+            }),
+        );
     }
     let mut status_details = div()
         .flex()
@@ -132,48 +132,6 @@ pub(super) fn secret_storage_section(
                 )
                 .child(chips),
         )
-}
-
-/// One unlock-method choice, drawn as a bordered chip.
-fn mode_chip(
-    theme: Theme,
-    id: &'static str,
-    label: String,
-    selected: bool,
-    disabled: bool,
-    mode: &'static str,
-    cx: &mut Context<SecuritySetting>,
-) -> Stateful<Div> {
-    let colors = theme.colors;
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .h(px(28.0))
-        .px(px(9.0))
-        .flex()
-        .items_center()
-        .rounded(px(6.0))
-        .border(px(1.0))
-        .border_color(hsla(
-            if selected { colors.ring } else { colors.border },
-            1.0,
-        ))
-        .when(selected, |chip| chip.bg(hsla(colors.primary, 0.1)))
-        .when(disabled, |chip| chip.opacity(0.5))
-        .cursor_pointer()
-        .role(Role::Button)
-        .aria_selected(selected)
-        .aria_label(label.clone())
-        .on_click(cx.listener(move |this, _, window, cx| {
-            if disabled {
-                return;
-            }
-            // The fields never outlive the switch, so a typed master password
-            // cannot be submitted by the form the other mode shows.
-            this.clear_vault_fields(window, cx);
-            this.request_storage_mode(mode, cx);
-        }))
-        .child(label)
 }
 
 /// The alert shown when this device has no reachable credential store.

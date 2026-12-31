@@ -17,7 +17,12 @@ const FAILURE_ALERT_ID: &str = "settings-data-migration-sync-last-failed";
 const UNCONFIGURED_NOTE_ID: &str = "settings-data-migration-sync-unconfigured";
 
 impl DataMigrationSetting {
-    pub(super) fn sync_card(&mut self, configured: bool, cx: &mut Context<Self>) -> Div {
+    pub(super) fn sync_card(
+        &mut self,
+        configured: bool,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let title = self.text(cx, keys::DATA_MIGRATION_SYNC_TITLE);
         let description = self.text(cx, keys::DATA_MIGRATION_SYNC_DESCRIPTION);
         let mut card = card(self.theme).flex().flex_col().gap(px(12.0));
@@ -62,36 +67,29 @@ impl DataMigrationSetting {
         }
         card = card.child(categories);
         if collapsed_tabs {
-            let pinned = collapsed_scope == CollapsedTabsSyncScope::Pinned;
-            let disabled = self.busy.is_some();
             let scope_label = self.text(cx, keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE);
-            let pinned_label = self.text(cx, keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_PINNED);
-            let all_label = self.text(cx, keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_ALL);
-            let row = div()
-                .flex()
-                .gap(px(4.0))
-                .child(choice_chip_with_window(
-                    self.theme,
+            let mut row = SegmentedControl::compact("sync-collapsed-scope", self.theme, typography);
+            for (id, scope, key) in [
+                (
                     "sync-collapsed-scope-pinned",
-                    pinned_label,
-                    pinned,
-                    disabled,
-                    cx,
-                    |this, window, cx| {
-                        this.set_sync_collapsed_scope(CollapsedTabsSyncScope::Pinned, window, cx);
-                    },
-                ))
-                .child(choice_chip_with_window(
-                    self.theme,
+                    CollapsedTabsSyncScope::Pinned,
+                    keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_PINNED,
+                ),
+                (
                     "sync-collapsed-scope-all",
-                    all_label,
-                    !pinned,
-                    disabled,
-                    cx,
-                    |this, window, cx| {
-                        this.set_sync_collapsed_scope(CollapsedTabsSyncScope::All, window, cx);
-                    },
-                ));
+                    CollapsedTabsSyncScope::All,
+                    keys::DATA_MIGRATION_SYNC_COLLAPSED_SCOPE_ALL,
+                ),
+            ] {
+                let segment = Segment::new(id, self.text(cx, key), collapsed_scope == scope)
+                    .disabled(self.busy.is_some());
+                row = row.option(
+                    segment,
+                    cx.listener(move |this, _, window, cx| {
+                        this.set_sync_collapsed_scope(scope, window, cx)
+                    }),
+                );
+            }
             card = card.child(field(self.theme, scope_label, row.into_any_element()));
         }
         let busy = self.busy.is_some();

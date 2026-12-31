@@ -1,13 +1,13 @@
 use super::*;
 use crate::settings::data_migration::{
-    BusyAction, DataMigrationSetting, WEBDAV_FREQUENCY_SELECT_ID, WEBDAV_INSECURE_URL_ID,
+    BusyAction, DataMigrationSetting, WEBDAV_FREQUENCY_ID, WEBDAV_INSECURE_URL_ID,
     WEBDAV_LOCATION_ID,
 };
 use gpui_kit::test::TestQueryExt as _;
 use tterm_core::backup::AutomaticBackupSettings;
 use tterm_core::backup::remote::{WebDavBackupSettings, WebDavBackupStatus};
 
-/// The schedule labels the WebDAV frequency select and its menu render.
+/// The three choices in the WebDAV schedule.
 struct FrequencyLabels {
     off: String,
     daily: String,
@@ -60,13 +60,10 @@ fn open_webdav_page<'a>(cx: &'a mut TestAppContext) -> (Harness<'a>, Entity<Data
         settings_page::SETTINGS_TAB_DATA_MIGRATION_ID,
     );
     click_id(harness.visual, "settings-data-migration-view-webdav");
-    wait_until("the WebDAV frequency select to load", || {
+    wait_until("the WebDAV frequency control to load", || {
         harness.visual.run_until_parked();
         harness.visual.update(|window, cx| window.render_frame(cx));
-        harness
-            .visual
-            .debug_bounds(WEBDAV_FREQUENCY_SELECT_ID)
-            .is_some()
+        harness.visual.debug_bounds(WEBDAV_FREQUENCY_ID).is_some()
     });
     let root = harness.root.clone();
     let data = harness.visual.update(|_, cx| migration(&root, cx));
@@ -103,43 +100,18 @@ fn frequency_labels(data: &Entity<DataMigrationSetting>, cx: &App) -> FrequencyL
     }
 }
 
-/// The three radio buttons give way to one select that shows the stored value.
-fn assert_radios_replaced_by_single_select(harness: &mut Harness<'_>, labels: &FrequencyLabels) {
-    for id in [
-        "settings-data-migration-frequency-off",
-        "settings-data-migration-frequency-daily",
-        "settings-data-migration-frequency-weekly",
-    ] {
-        assert!(
-            harness.visual.debug_bounds(id).is_none(),
-            "{id} should be replaced by the single WebDAV frequency select"
-        );
-    }
-    harness.visual.update(|window, _| {
-        assert!(window.find_by_label(&labels.off).visible());
-        assert!(window.try_find_by_label(&labels.daily).is_none());
-    });
-}
-
-/// Picks `daily` from the frequency menu, which lists every schedule.
-fn select_daily_from_the_frequency_menu(harness: &mut Harness<'_>, labels: &FrequencyLabels) {
-    click(harness.visual, WEBDAV_FREQUENCY_SELECT_ID);
-    harness.visual.update(|window, _| {
-        assert!(window.try_find("popup-menu").is_some());
-        assert!(window.find_by_label(&labels.weekly).visible());
-    });
-    press(harness.visual, "down");
-    press(harness.visual, "down");
-    press(harness.visual, "enter");
-    wait_until("the frequency menu to close", || {
-        harness.visual.update(|window, cx| {
-            window.render_frame(cx);
-            window.try_find("popup-menu").is_none()
-        })
-    });
-    harness.visual.update(|window, _| {
-        assert!(window.find_by_label(&labels.daily).visible());
-        assert!(window.try_find_by_label(&labels.off).is_none());
+fn assert_frequency_options(harness: &mut Harness<'_>, labels: &FrequencyLabels, daily: bool) {
+    harness.visual.update(|window, cx| {
+        window.render_frame(cx);
+        for (label, selected) in [
+            (&labels.off, !daily),
+            (&labels.daily, daily),
+            (&labels.weekly, false),
+        ] {
+            let option = window.find_by_label(label);
+            assert!(option.visible());
+            assert_eq!(option.selected(), Some(selected));
+        }
     });
 }
 
@@ -160,8 +132,8 @@ fn assert_local_backup_schedule_is_untouched(
     });
 }
 
-/// A busy page shows the chosen schedule disabled and opens no menu.
-fn assert_busy_page_keeps_the_menu_closed(
+/// A busy page keeps the current choice and rejects changes.
+fn assert_busy_page_disables_frequency_changes(
     harness: &mut Harness<'_>,
     data: &Entity<DataMigrationSetting>,
     labels: &FrequencyLabels,
@@ -174,15 +146,14 @@ fn assert_busy_page_keeps_the_menu_closed(
     });
     render(harness);
     harness.visual.update(|window, _| {
-        assert_eq!(window.find_by_label(&labels.daily).disabled(), Some(true));
+        for label in [&labels.off, &labels.daily, &labels.weekly] {
+            assert_eq!(window.find_by_label(label).disabled(), Some(true));
+        }
     });
-    click(harness.visual, WEBDAV_FREQUENCY_SELECT_ID);
-    harness.visual.update(|window, _| {
-        assert!(
-            window.try_find("popup-menu").is_none(),
-            "a busy page must not open the schedule menu"
-        );
-    });
+    click(
+        harness.visual,
+        "settings-data-migration-webdav-frequency-weekly",
+    );
     harness
         .visual
         .update(|_, cx| assert_eq!(webdav_frequency(data, cx), "daily"));
@@ -263,14 +234,18 @@ fn assert_remote_folder_must_stay_inside_the_root(
 }
 
 #[gpui_kit::test]
-fn webdav_frequency_is_a_single_select_and_url_warnings_follow_the_fields(cx: &mut TestAppContext) {
+fn webdav_frequency_is_independent_and_url_warnings_follow_the_fields(cx: &mut TestAppContext) {
     let (mut harness, data) = open_webdav_page(cx);
     seed_off_schedule(&mut harness, &data);
     let labels = harness.visual.update(|_, cx| frequency_labels(&data, cx));
-    assert_radios_replaced_by_single_select(&mut harness, &labels);
-    select_daily_from_the_frequency_menu(&mut harness, &labels);
+    assert_frequency_options(&mut harness, &labels, false);
+    click(
+        harness.visual,
+        "settings-data-migration-webdav-frequency-daily",
+    );
+    assert_frequency_options(&mut harness, &labels, true);
     assert_local_backup_schedule_is_untouched(&mut harness, &data);
-    assert_busy_page_keeps_the_menu_closed(&mut harness, &data, &labels);
+    assert_busy_page_disables_frequency_changes(&mut harness, &data, &labels);
     assert_url_warning_follows_the_scheme(&mut harness, &data);
     assert_remote_folder_must_stay_inside_the_root(&mut harness, &data);
 

@@ -144,3 +144,48 @@ fn two_themes_render_together_without_changing_global_theme(cx: &mut TestAppCont
     });
     assert_eq!(before, after);
 }
+
+#[gpui_kit::test]
+fn compact_choices_skip_disabled_items_and_activate_from_the_keyboard(cx: &mut TestAppContext) {
+    use super::segmented::{Segment, SegmentedControl};
+
+    struct Choices(Rc<Cell<usize>>);
+    impl Render for Choices {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let mut row = SegmentedControl::compact("choices", LIGHT, Default::default());
+            for (index, id) in ["first", "disabled", "last"].into_iter().enumerate() {
+                let selected = self.0.clone();
+                row = row.option(
+                    Segment::new(id, id.to_string(), index == selected.get()).disabled(index == 1),
+                    move |_, _, _| selected.set(index),
+                );
+            }
+            div().flex().flex_col().child(row)
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    let selected = Rc::new(Cell::new(0));
+    let (_, visual) = cx.add_window_view({
+        let selected = selected.clone();
+        move |window, cx| {
+            let choices = cx.new(|_| Choices(selected));
+            gpui_kit::base::Root::new(choices, window, cx)
+        }
+    });
+    visual.update(|window, cx| {
+        window.activate_window();
+        window.render_frame(cx);
+        assert_eq!(window.find("first").bounds().size.height, px(26.0));
+        assert_eq!(window.find("disabled").disabled(), Some(true));
+        window.click("first", cx);
+        window.press("tab", cx);
+        assert!(SegmentedControl::has_focus(window));
+        assert_eq!(window.find("last").focused(), Some(true));
+        window.press("enter", cx);
+        assert_eq!(selected.get(), 2);
+        window.press("shift-tab", cx);
+        window.press("space", cx);
+        assert_eq!(selected.get(), 0);
+    });
+}

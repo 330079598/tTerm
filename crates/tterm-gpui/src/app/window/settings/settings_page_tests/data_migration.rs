@@ -33,6 +33,10 @@ fn migration_tabs_load_core_services_from_window_clicks(cx: &mut TestAppContext)
             .debug_bounds("settings-data-migration-auto-Settings")
             .is_some()
     });
+    let tabs = page_bounds(harness.visual, "settings-data-migration-tabs");
+    let frequency = page_bounds(harness.visual, "settings-data-migration-frequency");
+    assert_eq!(tabs.size.height, gpui_kit::px(36.0));
+    assert_eq!(frequency.size.height, gpui_kit::px(30.0));
     for (tab, panel) in [
         ("settings-data-migration-view-webdav", WEBDAV_VIEW_ID),
         ("settings-data-migration-view-import", IMPORT_VIEW_ID),
@@ -41,6 +45,9 @@ fn migration_tabs_load_core_services_from_window_clicks(cx: &mut TestAppContext)
     ] {
         click(harness.visual, tab);
         assert!(harness.visual.debug_bounds(panel).is_some());
+        harness.visual.update(|window, _| {
+            assert_eq!(window.find(tab).selected(), Some(true));
+        });
     }
     press(harness.visual, "escape");
     click(harness.visual, SETTINGS_OPEN_BUTTON_ID);

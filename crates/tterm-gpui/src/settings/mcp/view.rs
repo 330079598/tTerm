@@ -14,7 +14,7 @@ use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
 use tterm_ui::components::switch::{SwitchState, switch};
-use tterm_ui::components::tabs::{self, TriggerState};
+use tterm_ui::components::tabs::segmented::{Segment, SegmentedControl};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
@@ -91,7 +91,7 @@ pub(super) fn render(
     page.sync_timeout(window, cx);
     root = root
         .child(master_section(page, settings.enabled, typography, cx))
-        .child(tab_bar(page, cx))
+        .child(tab_bar(page, typography, cx))
         .child(active_content(page, window, &settings, typography, cx));
     root.into_any_element()
 }
@@ -189,11 +189,12 @@ fn overview_content(
     content.into_any_element()
 }
 
-fn tab_bar(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Stateful<Div> {
-    let theme = page.theme;
-    let geometry = tabs::style(true);
-    let active_tab = page.state.active_tab;
-    let mut row = div().flex().items_center();
+fn tab_bar(
+    page: &McpSetting,
+    typography: UiTypography,
+    cx: &mut Context<McpSetting>,
+) -> SegmentedControl {
+    let mut row = SegmentedControl::standard(MCP_TAB_BAR_ID, page.theme, typography);
     let tab_specs = [
         (
             McpSubTab::Overview,
@@ -206,33 +207,12 @@ fn tab_bar(page: &mut McpSetting, cx: &mut Context<McpSetting>) -> Stateful<Div>
     ];
     for (tab, id, label_key) in tab_specs {
         let label = page.text(cx, label_key);
-        let owner = cx.weak_entity();
-        let trigger = tabs::trigger(
-            id,
-            label,
-            TriggerState {
-                active: active_tab == tab,
-                ..TriggerState::default()
-            },
-            theme,
-            move |_, _, app| {
-                let _ = owner.update(app, |this, cx| this.select_tab(tab, cx));
-            },
-        )
-        .geometry(geometry);
-        row = row.child(
-            div()
-                .flex_none()
-                .debug_selector(move || id.to_string())
-                .child(trigger),
+        row = row.option(
+            Segment::new(id, label, page.state.active_tab == tab),
+            cx.listener(move |this, _, _, cx| this.select_tab(tab, cx)),
         );
     }
-    let list = tabs::list(theme, geometry, row);
-    div()
-        .id(MCP_TAB_BAR_ID)
-        .debug_selector(|| MCP_TAB_BAR_ID.to_string())
-        .flex_none()
-        .child(list)
+    row
 }
 
 fn master_section(

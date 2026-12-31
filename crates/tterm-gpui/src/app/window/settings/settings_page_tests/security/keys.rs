@@ -1,6 +1,37 @@
 //! The key vault row: its public key, certificate and delete warning.
 
 use super::*;
+use crate::settings::security::{IMPORT_PEM_ID, IMPORT_SOURCE_FILE_ID, IMPORT_SOURCE_PASTE_ID};
+
+#[gpui_kit::test]
+fn enter_switches_the_import_source_without_submitting(cx: &mut TestAppContext) {
+    let Some(root) = isolated_root(
+        module_path!(),
+        "enter_switches_the_import_source_without_submitting",
+    ) else {
+        return;
+    };
+    open_isolated_storage(&root);
+    let mut harness = security_harness(cx);
+    let page = open_security_page(&mut harness);
+    unlock_fresh_vault(&mut harness, &page);
+    click(harness.visual, SSH_KEYS_IMPORT_ID);
+    wait_for(&mut harness, &page, "the import dialog", |state| {
+        state.import_key.is_some()
+    });
+    click(harness.visual, IMPORT_SOURCE_FILE_ID);
+    // The settings harness mounts the workspace without Root's Tab binding.
+    harness.visual.update(|window, cx| {
+        window.focus_next(cx);
+        window.render_frame(cx);
+        assert_eq!(window.find(IMPORT_SOURCE_PASTE_ID).focused(), Some(true));
+        window.press("enter", cx);
+        window.render_frame(cx);
+    });
+    assert!(harness.visual.debug_bounds(IMPORT_PEM_ID).is_some());
+    assert!(harness.visual.debug_bounds(IMPORT_PATH_ID).is_none());
+    harness.visual.update(|window, _| window.remove_window());
+}
 
 #[gpui_kit::test]
 fn the_key_row_copies_its_public_key_and_changes_its_certificate(cx: &mut TestAppContext) {
