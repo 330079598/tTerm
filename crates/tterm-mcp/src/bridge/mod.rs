@@ -30,6 +30,8 @@ pub struct BridgeConfig {
     pub identifier: String,
     /// The application cache directory holding the IPC files.
     pub ipc_dir: PathBuf,
+    /// The application configuration directory, available even before UI startup.
+    pub config_dir: PathBuf,
     /// Client-side restrictions from flags and environment.
     pub narrowing: ClientNarrowing,
     /// Optional tab context from the agent's environment.

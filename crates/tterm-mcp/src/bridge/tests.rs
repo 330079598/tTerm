@@ -46,6 +46,7 @@ fn cleanup(dir: &Path) {
 
 fn config(identifier: &str, ipc_dir: &Path) -> BridgeConfig {
     BridgeConfig {
+        config_dir: ipc_dir.join("config"),
         identifier: identifier.to_string(),
         ipc_dir: ipc_dir.to_path_buf(),
         narrowing: ClientNarrowing::default(),
@@ -323,9 +324,14 @@ fn narrowing_flags_and_environment_combine() {
         ENV_SESSION_NONCE => Some("7".to_string()),
         _ => None,
     };
-    let parsed =
-        BridgeConfig::from_args_with_env("test".to_string(), PathBuf::from("/tmp"), &args, env)
-            .expect("the flags and environment must parse");
+    let parsed = BridgeConfig::from_args_with_env(
+        "test".to_string(),
+        PathBuf::from("/tmp"),
+        PathBuf::from("/tmp/config"),
+        &args,
+        env,
+    )
+    .expect("the flags and environment must parse");
     assert_eq!(parsed.narrowing.max_access, Some(McpAccessLevel::ReadOnly));
     assert_eq!(parsed.narrowing.groups, vec!["staging", "prod"]);
     let context = parsed.tab_context.expect("tab context must be parsed");
@@ -338,8 +344,14 @@ fn invalid_group_flag_and_access_value_are_rejected() {
     let args = vec!["--group".to_string()];
     let none = |_key: &str| None;
     assert!(
-        BridgeConfig::from_args_with_env("test".to_string(), PathBuf::from("/tmp"), &args, none,)
-            .is_err()
+        BridgeConfig::from_args_with_env(
+            "test".to_string(),
+            PathBuf::from("/tmp"),
+            PathBuf::from("/tmp/config"),
+            &args,
+            none,
+        )
+        .is_err()
     );
     let args = Vec::new();
     let bad_env = |key: &str| (key == ENV_MAX_ACCESS).then(|| "superuser".to_string());
@@ -347,6 +359,7 @@ fn invalid_group_flag_and_access_value_are_rejected() {
         BridgeConfig::from_args_with_env(
             "test".to_string(),
             PathBuf::from("/tmp"),
+            PathBuf::from("/tmp/config"),
             &args,
             bad_env,
         )

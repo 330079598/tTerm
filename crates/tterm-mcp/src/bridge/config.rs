@@ -15,27 +15,22 @@ impl BridgeConfig {
     /// environment, including best-effort parent process details.
     pub fn for_current_process(
         identifier: impl Into<String>,
-        ipc_dir: impl Into<PathBuf>,
+        paths: tterm_core::paths::AppPaths,
     ) -> Result<Self, String> {
         let args: Vec<String> = std::env::args().skip(1).collect();
-        Self::for_current_process_with_args(identifier, ipc_dir, &args)
-    }
-
-    /// Builds the bridge configuration from explicit arguments and the
-    /// current process environment.
-    pub fn for_current_process_with_args(
-        identifier: impl Into<String>,
-        ipc_dir: impl Into<PathBuf>,
-        args: &[String],
-    ) -> Result<Self, String> {
-        Self::from_args_with_env(identifier.into(), ipc_dir.into(), args, |key| {
-            std::env::var(key).ok()
-        })
+        Self::from_args_with_env(
+            identifier.into(),
+            paths.cache_dir,
+            paths.config_dir,
+            &args,
+            |key| std::env::var(key).ok(),
+        )
     }
 
     pub(crate) fn from_args_with_env(
         identifier: String,
         ipc_dir: PathBuf,
+        config_dir: PathBuf,
         args: &[String],
         env: impl Fn(&str) -> Option<String>,
     ) -> Result<Self, String> {
@@ -45,6 +40,7 @@ impl BridgeConfig {
         Ok(Self {
             identifier,
             ipc_dir,
+            config_dir,
             narrowing,
             tab_context,
             parent_pid,

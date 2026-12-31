@@ -4,7 +4,7 @@ use serde_json::json;
 use std::io::{Read, Write};
 use std::time::Duration;
 use tokio::sync::mpsc::{self, UnboundedSender};
-use tterm_core::config::mcp_file::load_mcp_settings;
+use tterm_core::config::mcp_file::load_mcp_settings_in;
 
 use crate::endpoint::discovery;
 use crate::protocol::jsonrpc;
@@ -80,8 +80,12 @@ impl Session {
     }
 
     async fn try_launch_desktop(&mut self) {
-        let Ok(settings) = load_mcp_settings() else {
-            return;
+        let settings = match load_mcp_settings_in(&self.config.config_dir) {
+            Ok(settings) => settings,
+            Err(error) => {
+                eprintln!("Could not read tTerm MCP launch settings: {error}");
+                return;
+            }
         };
         if !launch::should_launch_from_settings(&settings, self.launch_attempted) {
             return;
@@ -89,6 +93,7 @@ impl Session {
         self.launch_attempted = true;
         if let Err(error) = launch::spawn_desktop_app() {
             eprintln!("Failed to launch tTerm from the MCP bridge: {error}");
+            return;
         }
         let deadline = tokio::time::Instant::now() + launch::LAUNCH_WAIT_TIMEOUT;
         loop {

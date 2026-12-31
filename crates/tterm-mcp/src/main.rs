@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use tterm_core::paths::AppPaths;
 use tterm_mcp::bridge::{BridgeConfig, run_stdio};
 
-const DEFAULT_IDENTIFIER: &str = "com.tterm.app";
+const DEFAULT_IDENTIFIER: &str = env!("TTERM_APP_IDENTIFIER");
 const ENV_IDENTIFIER: &str = "TTERM_MCP_IDENTIFIER";
 const ENV_CACHE_DIR: &str = "TTERM_MCP_CACHE_DIR";
 
@@ -27,12 +27,11 @@ fn main() {
 fn run() -> Result<i32, String> {
     let identifier =
         non_empty_env(ENV_IDENTIFIER).unwrap_or_else(|| DEFAULT_IDENTIFIER.to_string());
-    let cache_dir = match non_empty_env(ENV_CACHE_DIR) {
-        Some(path) => PathBuf::from(path),
-        None => AppPaths::native(&identifier)?.cache_dir,
-    };
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let config = BridgeConfig::for_current_process_with_args(identifier, cache_dir, &args)?;
+    let mut paths = AppPaths::native(&identifier)?;
+    if let Some(path) = non_empty_env(ENV_CACHE_DIR) {
+        paths.cache_dir = PathBuf::from(path);
+    }
+    let config = BridgeConfig::for_current_process(identifier, paths)?;
     Ok(run_stdio(config))
 }
 

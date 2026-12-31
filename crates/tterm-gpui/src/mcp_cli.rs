@@ -33,8 +33,7 @@ fn is_mcp_invocation(args: &[String]) -> bool {
 fn run() -> Result<i32, String> {
     let identifier = resolve_identifier(std::env::var_os("TTERM_GPUI_CHECK_INSTANCE"))?;
     let paths = runtime_paths(&identifier)?;
-    let config =
-        tterm_mcp::bridge::BridgeConfig::for_current_process(&identifier, paths.cache_dir)?;
+    let config = tterm_mcp::bridge::BridgeConfig::for_current_process(&identifier, paths)?;
     Ok(tterm_mcp::bridge::run_stdio(config))
 }
 

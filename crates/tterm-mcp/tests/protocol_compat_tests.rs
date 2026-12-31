@@ -448,3 +448,53 @@ fn remote_loopback_http_and_lan_https_compat_and_hard_limits() {
     lan.stop();
     let _ = std::fs::remove_dir_all(&tls_dir);
 }
+
+#[cfg(unix)]
+#[test]
+fn standalone_bridge_uses_channel_settings_and_only_launches_when_enabled() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+    let (dir, _) = scope("launch");
+    let binary = dir.join("tterm-mcp");
+    fs::copy(env!("CARGO_BIN_EXE_tterm-mcp"), &binary).unwrap();
+    let desktop = dir.join("tTerm");
+    fs::write(
+        &desktop,
+        "#!/bin/sh\nprintf 'started' > \"$HOME/start-marker\"\n",
+    )
+    .unwrap();
+    fs::set_permissions(&desktop, fs::Permissions::from_mode(0o700)).unwrap();
+    #[cfg(target_os = "macos")]
+    let config = dir.join("Library/Application Support");
+    #[cfg(not(target_os = "macos"))]
+    let config = dir.join(".config");
+    let config = config.join(env!("TTERM_APP_IDENTIFIER"));
+    fs::create_dir_all(&config).unwrap();
+    for enabled in [false, true] {
+        fs::write(
+            config.join("mcp.json"),
+            json!({"enabled":true,"allowLaunchFromBridge":enabled}).to_string(),
+        )
+        .unwrap();
+        let output = Command::new(&binary)
+            .arg("--mcp")
+            .env("HOME", &dir)
+            .env("XDG_CONFIG_HOME", dir.join(".config"))
+            .env("XDG_CACHE_HOME", dir.join(".cache"))
+            .env_remove("TTERM_MCP_IDENTIFIER")
+            .env_remove("TTERM_MCP_CACHE_DIR")
+            .env_remove("TTERM_MCP_MAX_ACCESS")
+            .env_remove("TTERM_TAB_ID")
+            .env_remove("TTERM_SESSION_NONCE")
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert_eq!(
+            dir.join("start-marker").exists(),
+            enabled,
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}
