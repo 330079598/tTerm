@@ -222,7 +222,7 @@ async fn read_hosts(
     uri: &str,
 ) -> Result<Value, RpcError> {
     let result = run_tool(backend, connection, cancel, TOOL_LIST_HOSTS, json!({})).await?;
-    let structured = require_structured(&result)?;
+    let structured = require_structured(result)?;
     let text = pretty_json(&structured)?;
     Ok(json_resource_contents(uri, text))
 }
@@ -234,7 +234,7 @@ async fn read_snippets(
     uri: &str,
 ) -> Result<Value, RpcError> {
     let result = run_tool(backend, connection, cancel, TOOL_LIST_SNIPPETS, json!({})).await?;
-    let structured = require_structured(&result)?;
+    let structured = require_structured(result)?;
     let text = pretty_json(&structured)?;
     Ok(json_resource_contents(uri, text))
 }
@@ -254,7 +254,7 @@ async fn read_host_metrics(
         json!({ "host": id }),
     )
     .await?;
-    let structured = require_structured(&result)?;
+    let structured = require_structured(result)?;
     let text = pretty_json(&structured)?;
     Ok(json_resource_contents(uri, text))
 }
@@ -274,7 +274,7 @@ async fn read_session_screen(
         json!({ "session": id, "mode": "screen" }),
     )
     .await?;
-    let structured = require_structured(&result)?;
+    let structured = require_structured(result)?;
     let text = structured
         .get("text")
         .and_then(Value::as_str)
@@ -315,7 +315,7 @@ fn map_tool_error(error: ToolCallError) -> RpcError {
     }
 }
 
-fn require_structured(result: &ToolCallResult) -> Result<Value, RpcError> {
+fn require_structured(result: ToolCallResult) -> Result<Value, RpcError> {
     if result.is_error {
         let message = result
             .content
@@ -326,7 +326,6 @@ fn require_structured(result: &ToolCallResult) -> Result<Value, RpcError> {
     }
     result
         .structured_content
-        .clone()
         .ok_or_else(|| RpcError::internal("The resource result is missing structured content."))
 }
 

@@ -390,8 +390,7 @@ pub(crate) async fn read_line_limited<R: AsyncBufRead + Unpin>(
         let available = reader
             .fill_buf()
             .await
-            .map_err(|error| format!("Failed to read MCP input: {error}"))?
-            .to_vec();
+            .map_err(|error| format!("Failed to read MCP input: {error}"))?;
         if available.is_empty() {
             if buffer.is_empty() {
                 return Ok(ReadLineOutcome::Eof);
@@ -413,7 +412,7 @@ pub(crate) async fn read_line_limited<R: AsyncBufRead + Unpin>(
             drain_until_newline(reader).await?;
             return Ok(ReadLineOutcome::Oversized);
         }
-        buffer.extend_from_slice(&available);
+        buffer.extend_from_slice(available);
         let consumed = available.len();
         reader.consume(consumed);
     }
