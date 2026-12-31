@@ -750,7 +750,7 @@ impl Render for Prototype {
             .size_full()
             .relative()
             .child(self.drag_pointer_guard(cx))
-            .child(self.styled_frame(titlebar, content, surface))
+            .child(self.styled_frame(titlebar, content, surface, cx))
             .children(self.workspace_overlays(window, cx))
             .children(self.log_library_overlay())
             .child(self.ui.toast_center.clone())

@@ -69,6 +69,23 @@ pub struct ServerMonitorBar<'a> {
     pub(super) view: &'a ServerMonitorView,
 }
 
+impl ServerMonitorView {
+    /// The ground needs the strip's alpha only when it owns the bottom corners.
+    pub(crate) fn bottom_edge_alpha(&self) -> Option<f32> {
+        (self.visible && self.bottom_radius > px(0.)).then(|| self.bar_alpha())
+    }
+
+    fn bar_alpha(&self) -> f32 {
+        if !self.window_blur {
+            1.0
+        } else if self.window_blur_cells {
+            shell::titlebar_alpha(true, self.window_opacity_percent)
+        } else {
+            0.45
+        }
+    }
+}
+
 impl ServerMonitorBar<'_> {
     /// Renders the strip, or an empty element while the monitor is hidden.
     pub fn render(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
@@ -77,13 +94,7 @@ impl ServerMonitorBar<'_> {
             return div().into_any_element();
         }
         let colors = view.theme.colors;
-        let background_alpha = if !view.window_blur {
-            1.0
-        } else if view.window_blur_cells {
-            shell::titlebar_alpha(true, view.window_opacity_percent)
-        } else {
-            0.45
-        };
+        let background_alpha = view.bar_alpha();
         div()
             .id(BAR_ID)
             .debug_selector(|| BAR_ID.to_string())

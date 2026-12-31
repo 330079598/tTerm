@@ -22,7 +22,7 @@ use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::super::update_manager::UpdateManager;
-use super::super::{Prototype, TabFactory};
+use super::super::{Prototype, TabFactory, WindowTab};
 use super::toast::ToastCenter;
 use crate::about_dialog::AboutDialog;
 use crate::app::window::connections::saved_connections::SavedConnectionsUi;
@@ -35,6 +35,7 @@ use crate::app::window::tabs::template_ui::TemplateUi;
 use crate::app::window::tools::{broadcast_panel, command_tools};
 use crate::app_window::Platform;
 use crate::app_window::chrome::buttons::ControlLabels;
+use crate::app_window::chrome::island_cutout::CardOpacity;
 use crate::app_window::chrome::shell;
 use crate::app_window::chrome::titlebar::TitleBar;
 use crate::app_window::chrome::{ActionHandler, TitleBarAction};
@@ -672,14 +673,38 @@ impl Prototype {
         titlebar: impl IntoElement,
         content: impl IntoElement,
         surface: shell::FrameSurface,
+        cx: &App,
     ) -> Div {
         let holes = self.drag_layout.island_holes.borrow_mut().take();
-        shell::styled_frame_with_holes(titlebar, content, surface, holes)
+        let opacity = if surface.round_content
+            && surface.islands
+            && surface.blur
+            && surface.background.a == 0.
+        {
+            self.tabs.active().island_opacity(cx)
+        } else {
+            CardOpacity::uniform(surface.background.a)
+        };
+        shell::styled_frame_with_holes(titlebar, content, surface, holes, opacity)
     }
 
     /// Whether the interface floats each pane as a rounded card.
     pub(in crate::app::window) fn uses_islands(&self, cx: &App) -> bool {
         self.factory.config.read(cx).config().ui_style == "islands"
+    }
+}
+
+impl WindowTab {
+    /// Cell backgrounds carry the palette alpha even for explicit TUI colors.
+    /// A visible monitor can replace the terminal along the bottom edge.
+    pub(in crate::app::window) fn island_opacity(&self, cx: &App) -> CardOpacity {
+        let top = f32::from(self.view.read(cx).palette().background.a) / 255.0;
+        let bottom = self
+            .server_monitor
+            .as_ref()
+            .and_then(|monitor| monitor.read(cx).bottom_edge_alpha())
+            .unwrap_or(top);
+        CardOpacity { top, bottom }
     }
 }
 

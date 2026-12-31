@@ -2,8 +2,8 @@
 //!
 //! GPUI runs prepaint for the whole tree before any element paints, so every
 //! rounded card records its exact bounds during prepaint and the ground path
-//! is painted afterwards with an even-odd fill that cuts those bounds out.
-//! The cards themselves keep their layout bounds and tint the blur once.
+//! cuts out those rectangles. Inside each hole the ground and card share
+//! the rounded quad's coverage so the blur gets just one tint at the seam.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,8 +14,32 @@ use gpui_kit::{
     Window, point, px, relative, size,
 };
 
+mod corners;
+
+/// The base fill meeting the ground can differ above and below the terminal.
+#[derive(Clone, Copy)]
+pub(crate) struct CardOpacity {
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+}
+
+impl CardOpacity {
+    pub(crate) fn uniform(alpha: f32) -> Self {
+        Self {
+            top: alpha,
+            bottom: alpha,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct IslandHole {
+    bounds: Bounds<Pixels>,
+    opacity: CardOpacity,
+}
+
 /// The bounds of every floating card in the frame being drawn.
-pub(crate) type IslandHoles = Rc<RefCell<Vec<Bounds<Pixels>>>>;
+pub(crate) type IslandHoles = Rc<RefCell<Vec<IslandHole>>>;
 
 /// Creates an empty hole list for one frame.
 pub(crate) fn new_island_holes() -> IslandHoles {
@@ -24,9 +48,14 @@ pub(crate) fn new_island_holes() -> IslandHoles {
 
 /// Wraps `child` so its laid-out bounds become a cutout hole, leaving its
 /// layout completely untouched.
-pub(crate) fn record_island_hole(child: impl IntoElement, holes: IslandHoles) -> impl IntoElement {
+pub(crate) fn record_island_hole(
+    child: impl IntoElement,
+    holes: IslandHoles,
+    opacity: CardOpacity,
+) -> impl IntoElement {
     IslandHoleRecorder {
         child: child.into_any_element(),
+        opacity,
         holes,
     }
 }
@@ -46,6 +75,7 @@ pub(crate) fn island_cutout_backdrop(
 
 struct IslandHoleRecorder {
     child: AnyElement,
+    opacity: CardOpacity,
     holes: IslandHoles,
 }
 
@@ -80,7 +110,10 @@ impl Element for IslandHoleRecorder {
         window: &mut Window,
         cx: &mut App,
     ) {
-        self.holes.borrow_mut().push(bounds);
+        self.holes.borrow_mut().push(IslandHole {
+            bounds,
+            opacity: self.opacity,
+        });
         self.child.prepaint(window, cx);
     }
 
@@ -154,33 +187,37 @@ impl Element for IslandCutoutBackdrop {
         window: &mut Window,
         _: &mut App,
     ) {
-        let holes = self.holes.borrow();
-        if let Some(path) = cutout_path(bounds, self.radius, &holes) {
+        let frame = snapped(window, bounds);
+        let recorded = self.holes.borrow();
+        let mut holes = Vec::with_capacity(recorded.len());
+        for hole in recorded.iter() {
+            let rect = snapped(window, hole.bounds).intersect(&frame);
+            if !rect.is_empty() && !holes.contains(&rect) {
+                holes.push(rect);
+                corners::paint(window, rect, self.radius, self.color, hole.opacity);
+            }
+        }
+        if let Some(path) = cutout_path(frame, &holes) {
             window.paint_path(path, self.color);
         }
     }
 }
 
-fn cutout_path(bounds: Bounds<Pixels>, radius: f32, holes: &[Bounds<Pixels>]) -> Option<Path> {
+// Match the two edges that GPUI snaps independently when it paints a quad.
+fn snapped(window: &Window, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::from_corners(
+        window.pixel_snap_point(bounds.origin),
+        window.pixel_snap_point(bounds.bottom_right()),
+    )
+}
+
+fn cutout_path(bounds: Bounds<Pixels>, holes: &[Bounds<Pixels>]) -> Option<Path> {
     let mut builder = PathBuilder::fill().with_style(PathStyle::Fill(FillOptions {
         fill_rule: FillRule::EvenOdd,
     }));
     append_rect(&mut builder, bounds);
-    let mut emitted = Vec::with_capacity(holes.len());
-    for hole in holes {
-        let hole = bounds.intersect(hole);
-        let width = f32::from(hole.size.width);
-        let height = f32::from(hole.size.height);
-        if width <= 0.0 || height <= 0.0 || emitted.contains(&hole) {
-            continue;
-        }
-        emitted.push(hole);
-        let clamped = radius.clamp(0.0, (width / 2.0).min(height / 2.0));
-        if clamped <= 0.0 {
-            append_rect(&mut builder, hole);
-        } else {
-            append_rounded_rect(&mut builder, hole, clamped);
-        }
+    for &hole in holes {
+        append_rect(&mut builder, hole);
     }
     builder.build().ok()
 }
@@ -191,45 +228,6 @@ fn append_rect(builder: &mut PathBuilder, bounds: Bounds<Pixels>) {
     builder.line_to(point_px(right, top));
     builder.line_to(point_px(right, bottom));
     builder.line_to(point_px(left, bottom));
-    builder.close();
-}
-
-fn append_rounded_rect(builder: &mut PathBuilder, bounds: Bounds<Pixels>, radius: f32) {
-    let (left, top, right, bottom) = edges(bounds);
-    let r = radius;
-    builder.move_to(point_px(left + r, top));
-    builder.line_to(point_px(right - r, top));
-    builder.arc_to(
-        point_px(r, r),
-        px(0.0),
-        false,
-        true,
-        point_px(right, top + r),
-    );
-    builder.line_to(point_px(right, bottom - r));
-    builder.arc_to(
-        point_px(r, r),
-        px(0.0),
-        false,
-        true,
-        point_px(right - r, bottom),
-    );
-    builder.line_to(point_px(left + r, bottom));
-    builder.arc_to(
-        point_px(r, r),
-        px(0.0),
-        false,
-        true,
-        point_px(left, bottom - r),
-    );
-    builder.line_to(point_px(left, top + r));
-    builder.arc_to(
-        point_px(r, r),
-        px(0.0),
-        false,
-        true,
-        point_px(left + r, top),
-    );
     builder.close();
 }
 
@@ -251,7 +249,8 @@ fn point_px(x: f32, y: f32) -> Point<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::{
-        IslandHoles, cutout_path, island_cutout_backdrop, new_island_holes, record_island_hole,
+        CardOpacity, IslandHoles, cutout_path, island_cutout_backdrop, new_island_holes,
+        record_island_hole,
     };
     use gpui_kit::test::TestWindowExt as _;
     use gpui_kit::{
@@ -282,6 +281,7 @@ mod tests {
                         .top(px(5.0))
                         .size(px(80.0)),
                     holes.clone(),
+                    CardOpacity::uniform(0.7),
                 ))
                 .child(record_island_hole(
                     div()
@@ -291,6 +291,7 @@ mod tests {
                         .top(px(5.0))
                         .size(px(80.0)),
                     holes,
+                    CardOpacity::uniform(0.7),
                 ))
         }
     }
@@ -310,6 +311,7 @@ mod tests {
                     .top(px(5.0))
                     .size(px(80.0)),
                 self.holes.clone(),
+                CardOpacity::uniform(0.7),
             ))
         }
     }
@@ -330,10 +332,14 @@ mod tests {
             .expect("the single card keeps its layout");
         assert!((f32::from(card.origin.x) - 10.0).abs() < 0.5);
         assert!((f32::from(card.origin.y) - 5.0).abs() < 0.5);
-        assert!((f32::from(card.origin.x) - f32::from(recorded[0].origin.x)).abs() < 0.5);
-        assert!((f32::from(card.origin.y) - f32::from(recorded[0].origin.y)).abs() < 0.5);
-        assert!((f32::from(card.size.width) - f32::from(recorded[0].size.width)).abs() < 0.5);
-        assert!((f32::from(card.size.height) - f32::from(recorded[0].size.height)).abs() < 0.5);
+        assert!((f32::from(card.origin.x) - f32::from(recorded[0].bounds.origin.x)).abs() < 0.5);
+        assert!((f32::from(card.origin.y) - f32::from(recorded[0].bounds.origin.y)).abs() < 0.5);
+        assert!(
+            (f32::from(card.size.width) - f32::from(recorded[0].bounds.size.width)).abs() < 0.5
+        );
+        assert!(
+            (f32::from(card.size.height) - f32::from(recorded[0].bounds.size.height)).abs() < 0.5
+        );
     }
 
     #[gpui_kit::test]
@@ -347,8 +353,8 @@ mod tests {
         let recorded = holes.borrow().clone();
         assert_eq!(recorded.len(), 2, "both split cards record their bounds");
         for (selector, hole) in [
-            ("island-card-a", recorded[0]),
-            ("island-card-b", recorded[1]),
+            ("island-card-a", recorded[0].bounds),
+            ("island-card-b", recorded[1].bounds),
         ] {
             let laid_out = visual
                 .debug_bounds(selector)
@@ -414,9 +420,9 @@ mod tests {
             Bounds::new(point(px(6.0), px(6.0)), size(px(180.0), px(288.0))),
             Bounds::new(point(px(206.0), px(6.0)), size(px(188.0), px(288.0))),
         ];
-        let solid = cutout_path(frame, 8.0, &[]).expect("the outer rectangle builds");
-        let single = cutout_path(frame, 8.0, &one).expect("one card hole builds");
-        let split = cutout_path(frame, 8.0, &two).expect("two card holes build");
+        let solid = cutout_path(frame, &[]).expect("the outer rectangle builds");
+        let single = cutout_path(frame, &one).expect("one card hole builds");
+        let split = cutout_path(frame, &two).expect("two card holes build");
         for path in [&solid, &single, &split] {
             let endpoints = path_endpoints(path);
             assert!(!endpoints.is_empty());
@@ -433,7 +439,7 @@ mod tests {
         );
         let zero = Bounds::new(point(px(100.0), px(100.0)), size(px(0.0), px(0.0)));
         assert!(
-            cutout_path(frame, 8.0, &[zero]).is_some(),
+            cutout_path(frame, &[zero]).is_some(),
             "a zero-sized hole is skipped without failing the path"
         );
     }

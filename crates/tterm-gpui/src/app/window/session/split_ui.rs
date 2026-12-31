@@ -578,7 +578,12 @@ impl Prototype {
             && frame.look.window_blur
             && frame.look.split
         {
-            island_cutout::record_island_hole(pane, holes).into_any_element()
+            let opacity = if frame.look.window_blur_cells {
+                tab.island_opacity(cx)
+            } else {
+                island_cutout::CardOpacity::uniform(frame.look.background_alpha)
+            };
+            island_cutout::record_island_hole(pane, holes, opacity).into_any_element()
         } else {
             pane.into_any_element()
         }

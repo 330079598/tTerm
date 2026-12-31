@@ -2,7 +2,7 @@
 
 use gpui_kit::{Div, Hsla, InteractiveElement, IntoElement, ParentElement, Rgba, Styled, div, px};
 
-use super::island_cutout::{self, IslandHoles};
+use super::island_cutout::{self, CardOpacity, IslandHoles};
 
 /// The selector of the islands content wrapper, which tests read back.
 pub const ISLANDS_FRAME: &str = "workspace-islands-frame";
@@ -145,7 +145,13 @@ pub fn styled_frame(
     content: impl IntoElement,
     surface: FrameSurface,
 ) -> Div {
-    styled_frame_with_holes(titlebar, content, surface, None)
+    styled_frame_with_holes(
+        titlebar,
+        content,
+        surface,
+        None,
+        CardOpacity::uniform(surface.background.a),
+    )
 }
 
 /// Like [`styled_frame`], but the split workspace shares its recorded pane
@@ -155,6 +161,7 @@ pub(crate) fn styled_frame_with_holes(
     content: impl IntoElement,
     surface: FrameSurface,
     island_holes: Option<IslandHoles>,
+    single_opacity: CardOpacity,
 ) -> Div {
     let content_area = if surface.islands {
         let gap = surface.island_gap.max(0.0);
@@ -180,7 +187,11 @@ pub(crate) fn styled_frame_with_holes(
                 let holes = island_cutout::new_island_holes();
                 area = area
                     .child(cutout_ground(surface.titlebar, radius, holes.clone()))
-                    .child(island_cutout::record_island_hole(card, holes));
+                    .child(island_cutout::record_island_hole(
+                        card,
+                        holes,
+                        single_opacity,
+                    ));
             } else {
                 area = area.child(card);
             }
@@ -227,7 +238,9 @@ pub(crate) fn styled_frame_with_holes(
 
 #[cfg(test)]
 mod tests {
-    use super::super::island_cutout::{IslandHoles, new_island_holes, record_island_hole};
+    use super::super::island_cutout::{
+        CardOpacity, IslandHoles, new_island_holes, record_island_hole,
+    };
     use super::{
         FrameSurface, ISLAND_MARGIN, ISLANDS_CARD, ISLANDS_CUTOUT, ISLANDS_FRAME,
         cell_background_alpha, content_alpha, island_corner_radius, island_top_margin,
@@ -277,7 +290,12 @@ mod tests {
                 .debug_selector(|| "frame-content".to_string())
                 .size_full();
             let content: AnyElement = match self.holes.clone() {
-                Some(holes) => record_island_hole(content, holes).into_any_element(),
+                Some(holes) => record_island_hole(
+                    content,
+                    holes,
+                    CardOpacity::uniform(self.surface.background.a),
+                )
+                .into_any_element(),
                 None => content.into_any_element(),
             };
             let holes = self.holes.clone();
@@ -287,6 +305,7 @@ mod tests {
                     content,
                     self.surface,
                     Some(holes),
+                    CardOpacity::uniform(self.surface.background.a),
                 )
             } else {
                 styled_frame(div().h(px(BAR)).w_full(), content, self.surface)

@@ -1,5 +1,5 @@
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{Entity, Hsla, TestAppContext, VisualTestContext, px};
+use gpui_kit::{Entity, Hsla, TestAppContext, VisualTestContext, point, px};
 use tterm_core::config::AppConfig;
 use tterm_core::config::panes::PaneConfig;
 use tterm_ui::tokens::gpui::hsla;
@@ -254,4 +254,61 @@ fn a_gapless_split_keeps_square_translucent_backgrounds(cx: &mut TestAppContext)
     });
     check_corners(visual, "workspace-pane-1", background, 0.);
     check_corners(visual, "workspace-pane-2", background, 0.);
+}
+
+#[gpui_kit::test]
+fn translucent_lower_arcs_interpolate_the_gap_and_cell_alpha(cx: &mut TestAppContext) {
+    let config = AppConfig {
+        window_blur: true,
+        window_blur_cells: true,
+        window_opacity_percent: 85,
+        panes: PaneConfig {
+            dim_inactive_percent: 0,
+            ..PaneConfig::default()
+        },
+        ..AppConfig::default()
+    };
+    let (_runtime, root, visual) = open_with(cx, config);
+    split_two(visual, &root);
+    for scale in [1.25, 2.] {
+        visual.update(|window, cx| {
+            window.set_scale_factor(scale);
+            window.render_frame(cx);
+        });
+        let bounds = visual.debug_bounds("workspace-pane-1").expect("left pane");
+        visual.update(|window, cx| {
+            let gap = root.read(cx).frame_surface(cx).titlebar.a;
+            let cell = 217. / 255.;
+            let radius = 8. * scale;
+            let quads = window.painted_quads();
+            let bottom = window.pixel_snap(bounds.bottom());
+            for (edge, sign) in [(bounds.left(), 1.), (bounds.right(), -1.)] {
+                let edge = window.pixel_snap(edge);
+                for y in 0..radius as usize {
+                    for x in 0..radius as usize {
+                        let dx = x as f32 + 0.5;
+                        let dy = y as f32 + 0.5;
+                        let coverage = radius + 0.5 - (radius - dx).hypot(radius - dy);
+                        if !(0.0..1.0).contains(&coverage) {
+                            continue;
+                        }
+                        let sample = point(edge + px(sign * dx / scale), bottom - px(dy / scale))
+                            .scale(scale);
+                        let mut ground = quads.iter().filter(|q| {
+                            q.bounds.contains(&sample)
+                                && q.content_mask.bounds.contains(&sample)
+                                && q.corner_radii == Default::default()
+                                && !q.background.is_transparent()
+                        });
+                        let base = ground.next().expect("the edge pixel has a ground fill");
+                        assert!(ground.next().is_none(), "overlapping edge fills");
+                        let alpha = base.background.as_solid().expect("solid ground").a;
+                        let composed = coverage * cell + alpha * (1. - coverage * cell);
+                        let expected = gap + coverage * (cell - gap);
+                        assert!((composed - expected).abs() < 1e-5, "{sample:?}");
+                    }
+                }
+            }
+        });
+    }
 }
