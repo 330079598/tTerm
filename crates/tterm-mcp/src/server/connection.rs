@@ -129,6 +129,11 @@ impl SharedConnection {
         let _ = self.outbound.send(message);
     }
 
+    /// Stop reading requests when the writer can no longer deliver responses.
+    pub(crate) async fn writer_closed(&self) {
+        self.outbound.closed().await;
+    }
+
     /// Records the minimum severity accepted by `logging/setLevel`.
     pub(crate) fn set_log_level(&self, level: LogLevel) {
         *lock(&self.min_log_level) = level;
@@ -147,11 +152,12 @@ impl SharedConnection {
 
     /// Stores a session subscription and stops any previous one for the URI.
     pub(crate) fn register_subscription(&self, uri: String, stop: watch::Sender<bool>) {
+        let mut subscriptions = lock(&self.subscriptions);
         if self.closed.load(Ordering::SeqCst) {
             stop.send_replace(true);
             return;
         }
-        let previous = lock(&self.subscriptions).insert(uri, stop);
+        let previous = subscriptions.insert(uri, stop);
         if let Some(previous) = previous {
             previous.send_replace(true);
         }
@@ -292,9 +298,11 @@ impl SharedConnection {
         }
     }
 
-    /// Cancels every in-flight call and subscription when the connection closes.
-    pub(crate) fn cancel_all(&self) {
-        self.closed.store(true, Ordering::SeqCst);
+    /// Close once, even when transport shutdown races a client disconnect.
+    pub(crate) fn close(&self) {
+        if self.closed.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let tokens: Vec<CancelToken> = lock(&self.cancels).values().cloned().collect();
         for token in tokens {
             token.cancel();
@@ -305,6 +313,14 @@ impl SharedConnection {
             .collect();
         for stop in subscriptions {
             stop.send_replace(true);
+        }
+        let id = lock(&self.info).connection_id.clone();
+        if let Some(registry) = &self.registry {
+            registry.unregister(&id);
+        }
+        self.backend.connection_closed(&id);
+        if let Some(activity) = &self.activity {
+            activity.clear_grants_for_connection(&id);
         }
     }
 

@@ -559,3 +559,32 @@ fn remote_stop_only_cancels_its_own_calls() {
     assert_eq!(snapshot.active_calls.len(), 1);
     assert_eq!(snapshot.active_calls[0].connection_id, "local");
 }
+
+#[test]
+fn rejected_initialize_does_not_consume_a_session() {
+    let server = TestServer::with_backend(
+        FakeBackend::new(),
+        McpLimits {
+            max_clients: 1,
+            ..Default::default()
+        },
+    );
+    let mut request = initialize_request(1, "2025-11-25");
+    request["params"]["protocolVersion"] = json!(123);
+    let rejected = server.post_json(&request, &[]);
+    assert_eq!(rejected.json()["error"]["code"], -32602);
+    assert!(rejected.header("mcp-session-id").is_none());
+    assert!(server.server.clients().is_empty());
+    let next = server.post_json(&initialize_request(2, "2025-11-25"), &[]);
+    assert!(next.header("mcp-session-id").is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_reader_cannot_hold_a_response_slot_indefinitely() {
+    let (mut writer, _reader) = tokio::io::duplex(1);
+    let response = super::response::HttpResponse::new(200);
+    let err = super::response::write_response(&mut writer, response)
+        .await
+        .unwrap_err();
+    assert!(err.contains("timed out"), "{err}");
+}

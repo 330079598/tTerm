@@ -7,6 +7,9 @@ use crate::protocol::jsonrpc::{self, RequestId, RpcError, RpcMessage};
 
 use super::parse;
 
+/// Bound how long a non-reading peer can occupy a socket for one response or event.
+pub(super) const WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// One HTTP response ready to serialize onto a connection.
 pub(super) struct HttpResponse {
     pub(super) status: u16,
@@ -101,20 +104,15 @@ pub(super) async fn write_response<W: AsyncWrite + Unpin>(
     head.push_str("Cache-Control: no-store\r\n");
     head.push_str("Connection: close\r\n");
     head.push_str(&format!("Content-Length: {}\r\n\r\n", response.body.len()));
-    stream
-        .write_all(head.as_bytes())
+    let send = async {
+        stream.write_all(head.as_bytes()).await?;
+        stream.write_all(&response.body).await?;
+        stream.flush().await
+    };
+    tokio::time::timeout(WRITE_TIMEOUT, send)
         .await
-        .map_err(|error| format!("Failed to write the MCP HTTP response: {error}"))?;
-    if !response.body.is_empty() {
-        stream
-            .write_all(&response.body)
-            .await
-            .map_err(|error| format!("Failed to write the MCP HTTP response: {error}"))?;
-    }
-    stream
-        .flush()
-        .await
-        .map_err(|error| format!("Failed to flush the MCP HTTP response: {error}"))
+        .map_err(|_| "Writing the MCP HTTP response timed out.".to_string())?
+        .map_err(|error| format!("Failed to write the MCP HTTP response: {error}"))
 }
 
 fn reason_phrase(status: u16) -> &'static str {
@@ -126,6 +124,7 @@ fn reason_phrase(status: u16) -> &'static str {
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        406 => "Not Acceptable",
         405 => "Method Not Allowed",
         408 => "Request Timeout",
         413 => "Payload Too Large",

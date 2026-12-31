@@ -169,6 +169,7 @@ impl HttpEndpointServer {
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let state = Arc::new(ServerState {
             job_owner: next_connection_id(),
+            shutdown: shutdown_rx,
             bearer_token,
             limits,
             allowed_host,
@@ -185,9 +186,7 @@ impl HttpEndpointServer {
             .spawn(move || {
                 runtime.block_on(async move {
                     match TcpListener::from_std(listener) {
-                        Ok(listener) => {
-                            transport::accept_loop(listener, shutdown_rx, worker_state).await
-                        }
+                        Ok(listener) => transport::accept_loop(listener, worker_state).await,
                         Err(error) => {
                             eprintln!("Failed to register the remote MCP listener: {error}");
                         }
@@ -240,7 +239,7 @@ impl HttpEndpointServer {
             key.and_then(|key| sessions.remove(&key))
         };
         if let Some(session) = session {
-            self.state.close_session(&session);
+            session.shared.close();
             return true;
         }
         removed
@@ -248,30 +247,6 @@ impl HttpEndpointServer {
 
     /// Stops accepting requests, cancels calls and clears remote clients.
     pub fn stop(&mut self) {
-        let clients = self.state.registry.snapshot();
-        for client in &clients {
-            self.state
-                .activity
-                .cancel_connection_calls(&client.connection_id);
-        }
-        let sessions: Vec<Arc<LegacySession>> = {
-            let mut guard = lock(&self.state.sessions);
-            guard.drain().map(|(_, session)| session).collect()
-        };
-        for session in &sessions {
-            self.state.close_session(session);
-        }
-        let remaining: Vec<String> = self
-            .state
-            .registry
-            .snapshot()
-            .into_iter()
-            .map(|client| client.connection_id)
-            .collect();
-        self.state.registry.disconnect_all();
-        for connection_id in remaining {
-            self.state.backend.connection_closed(&connection_id);
-        }
         if let Some(shutdown) = self.shutdown.take() {
             let _ = shutdown.send(true);
         }
@@ -291,6 +266,7 @@ impl Drop for HttpEndpointServer {
 
 struct ServerState {
     job_owner: String,
+    shutdown: watch::Receiver<bool>,
     bearer_token: String,
     limits: McpLimits,
     allowed_host: AllowedHost,
@@ -327,12 +303,19 @@ struct NewConnection {
 }
 
 impl ServerState {
-    fn close_session(&self, session: &LegacySession) {
-        session.shared.cancel_all();
-        self.registry.unregister(&session.connection_id);
-        self.backend.connection_closed(&session.connection_id);
-        self.activity
-            .clear_grants_for_connection(&session.connection_id);
+    /// Run on the listener thread so registration cannot race the shutdown snapshot.
+    fn close_clients(&self) {
+        for client in self.registry.snapshot() {
+            self.activity.cancel_connection_calls(&client.connection_id);
+        }
+        let sessions: Vec<_> = lock(&self.sessions)
+            .drain()
+            .map(|(_, session)| session)
+            .collect();
+        for session in sessions {
+            session.shared.close();
+        }
+        self.registry.disconnect_all();
     }
 
     fn purge_expired(&self) {
@@ -349,7 +332,7 @@ impl ServerState {
                 .collect()
         };
         for session in expired {
-            self.close_session(&session);
+            session.shared.close();
         }
     }
 
@@ -381,7 +364,7 @@ impl ServerState {
         let watcher_shared = Arc::clone(&shared);
         tokio::spawn(async move {
             if close_rx.wait_for(|closed| *closed).await.is_ok() {
-                watcher_shared.cancel_all();
+                watcher_shared.close();
             }
         });
         NewConnection {
@@ -436,7 +419,7 @@ impl ServerState {
         let session = lock(&self.sessions).remove(session_id);
         match session {
             Some(session) => {
-                self.close_session(&session);
+                session.shared.close();
                 HttpResponse::new(204)
             }
             None => HttpResponse::new(404),
@@ -451,12 +434,7 @@ async fn handle_stateless(
 ) -> HttpResponse {
     let mut connection = state.create_connection(remote_addr, false);
     let outcome = exchange(&connection.shared, message, &mut connection.receiver).await;
-    connection.shared.cancel_all();
-    state.registry.unregister(&connection.connection_id);
-    state.backend.connection_closed(&connection.connection_id);
-    state
-        .activity
-        .clear_grants_for_connection(&connection.connection_id);
+    connection.shared.close();
     outcome_to_response(outcome)
 }
 
@@ -466,30 +444,27 @@ async fn handle_initialize_session(
     message: RpcMessage,
 ) -> HttpResponse {
     let max_clients = state.limits.max_clients as usize;
-    state.purge_expired();
     if lock(&state.sessions).len() >= max_clients {
         let error = RpcError::new(-32000, "Too many connected MCP clients.");
         return json_error_response(503, None, &error);
     }
-    let connection = state.create_connection(remote_addr, true);
+    let mut connection = state.create_connection(remote_addr, true);
+    let outcome = exchange(&connection.shared, message, &mut connection.receiver).await;
+    let response = outcome_to_response(outcome);
+    if !connection.shared.legacy_initialized() {
+        connection.shared.close();
+        return response;
+    }
     let session = Arc::new(LegacySession {
         connection_id: connection.connection_id,
-        shared: Arc::clone(&connection.shared),
+        shared: connection.shared,
         receiver: tokio::sync::Mutex::new(connection.receiver),
         exchange: tokio::sync::Mutex::new(()),
         last_used: Mutex::new(Instant::now()),
     });
     let session_id = generate_remote_token();
-    lock(&state.sessions).insert(session_id.clone(), Arc::clone(&session));
-    let outcome = {
-        let _exchange = session.exchange.lock().await;
-        let mut receiver = session.receiver.lock().await;
-        exchange(&session.shared, message, &mut receiver).await
-    };
-    session.touch();
-    let mut response = outcome_to_response(outcome);
-    response = response.with_header("Mcp-Session-Id", session_id);
-    response
+    lock(&state.sessions).insert(session_id.clone(), session);
+    response.with_header("Mcp-Session-Id", session_id)
 }
 
 async fn handle_session_message(session: Arc<LegacySession>, message: RpcMessage) -> HttpResponse {

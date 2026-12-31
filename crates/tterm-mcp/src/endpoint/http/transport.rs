@@ -5,7 +5,6 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tterm_core::mcp::cidr::ip_in_cidrs;
 
@@ -20,12 +19,12 @@ const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Accepts TCP connections until the shutdown signal fires, then drains tasks.
-pub(super) async fn accept_loop(
-    listener: TcpListener,
-    mut shutdown: watch::Receiver<bool>,
-    state: Arc<ServerState>,
-) {
+pub(super) async fn accept_loop(listener: TcpListener, state: Arc<ServerState>) {
+    let mut shutdown = state.shutdown.clone();
     let mut tasks = JoinSet::new();
+    let socket_limit = (state.limits.max_clients.clamp(1, 32)
+        + state.limits.max_concurrent_calls_per_client.clamp(1, 32)
+        + 1) as usize;
     loop {
         while let Some(result) = tasks.try_join_next() {
             if let Err(error) = result
@@ -40,7 +39,9 @@ pub(super) async fn accept_loop(
         tokio::select! {
             biased;
             _ = shutdown.changed() => break,
-            accepted = listener.accept() => match accepted {
+            // Leave excess sockets in the OS backlog, before TLS and body allocation.
+            _ = tasks.join_next(), if tasks.len() >= socket_limit => {}
+            accepted = listener.accept(), if tasks.len() < socket_limit => match accepted {
                 Ok((stream, peer)) => {
                     let state = Arc::clone(&state);
                     tasks.spawn(async move {
@@ -54,6 +55,7 @@ pub(super) async fn accept_loop(
             }
         }
     }
+    state.close_clients();
     let drain = async { while tasks.join_next().await.is_some() {} };
     if tokio::time::timeout(DRAIN_TIMEOUT, drain).await.is_err() {
         tasks.abort_all();
@@ -91,6 +93,7 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     let response = match parse::read_request(&mut stream).await {
+        Ok(_) if *state.shutdown.borrow() => HttpResponse::new(503),
         Ok(request) => {
             match parse::validate_request(&request, &state.bearer_token, state.allowed_host) {
                 Ok(()) => state.handle(&request, &peer.to_string()).await,

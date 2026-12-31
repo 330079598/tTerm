@@ -150,7 +150,6 @@ where
     if info.connection_id.is_empty() {
         info.connection_id = next_connection_id();
     }
-    let connection_id = info.connection_id.clone();
     let (registry, mut close, activity, tracked_channel) = match tracking {
         Some(tracking) => (
             Some(tracking.registry),
@@ -166,35 +165,33 @@ where
     };
     let writer_task = tokio::spawn(connection::writer_loop(writer, outbound_receiver));
     let shared = Arc::new(SharedConnection::new_with_info(
-        Arc::clone(&backend),
-        limits,
-        outbound,
-        info,
-        registry.clone(),
-        activity,
+        backend, limits, outbound, info, registry, activity,
     ));
     let cleanup = ConnectionClosedGuard {
-        backend,
-        connection_id,
-        registry,
+        shared: Arc::clone(&shared),
     };
     let mut tasks = JoinSet::new();
-    loop {
-        let outcome = match close.as_mut() {
-            Some(close) => {
-                if *close.borrow() {
-                    break;
-                }
-                tokio::select! {
-                    biased;
-                    _ = close.changed() => break,
-                    outcome = connection::read_line_limited(&mut reader, MAX_LINE_BYTES) => outcome?,
-                }
-            }
-            None => connection::read_line_limited(&mut reader, MAX_LINE_BYTES).await?,
+    let closing = async {
+        if let Some(close) = close.as_mut() {
+            let _ = close.wait_for(|closed| *closed).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    };
+    tokio::pin!(closing);
+    let read_result = loop {
+        while tasks.try_join_next().is_some() {}
+        let outcome = tokio::select! {
+            biased;
+            _ = &mut closing => break Ok(()),
+            _ = shared.writer_closed() => break Ok(()),
+            result = connection::read_line_limited(&mut reader, MAX_LINE_BYTES) => match result {
+                Ok(outcome) => outcome,
+                Err(error) => break Err(error),
+            },
         };
         match outcome {
-            ReadLineOutcome::Eof => break,
+            ReadLineOutcome::Eof => break Ok(()),
             ReadLineOutcome::Oversized => {
                 let error = jsonrpc::oversized_message_error();
                 shared.send(jsonrpc::error_response(None, &error));
@@ -211,30 +208,24 @@ where
                 }
             }
         }
-    }
+    };
     drop(cleanup);
-    shared.cancel_all();
     while tasks.join_next().await.is_some() {}
     drop(shared);
     let writer_result = writer_task
         .await
         .map_err(|error| format!("The MCP writer task failed: {error}"))?;
-    writer_result?;
-    Ok(())
+    read_result?;
+    writer_result
 }
 
 /// Notifies the backend when a connection ends, including on read errors.
 struct ConnectionClosedGuard {
-    backend: Arc<dyn McpBackend>,
-    connection_id: String,
-    registry: Option<Arc<ClientRegistry>>,
+    shared: Arc<SharedConnection>,
 }
 
 impl Drop for ConnectionClosedGuard {
     fn drop(&mut self) {
-        self.backend.connection_closed(&self.connection_id);
-        if let Some(registry) = &self.registry {
-            registry.unregister(&self.connection_id);
-        }
+        self.shared.close();
     }
 }
