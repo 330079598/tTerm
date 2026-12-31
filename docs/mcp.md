@@ -181,7 +181,7 @@ tTerm checks eligibility before preparing an SFTP preview and rechecks the targe
 | `list_snippets` | Lists only command-library snippets the user marked **Available to MCP** on this computer, optionally filtered by host and query. |
 | `run_snippet` | Renders and runs one marked snippet on its allowed host over an isolated SSH exec channel. |
 
-Stateless HTTP hides and rejects `start_job`, `get_job` and `cancel_job`. Use local stdio or legacy HTTP with a session ID for background jobs.
+MCP `2026-07-28` HTTP clients can use `start_job`, `get_job` and `cancel_job` across POST requests. Clients sharing a bearer token on one listener share access to its jobs. Keep each random `job_id` private. Anyone with the token and ID can read or cancel that job if current host permissions allow it. Client names are self-reported and provide no isolation.
 
 The encoded JSON request limit is 6 MiB and the response limit is 16 MiB. Text writes accept up to 5 MiB. Use an authorized `sftp_upload` if escaping makes the request too large. Batch commands divide a 1 MiB output budget among approved hosts. An oversized response can follow a completed operation. Check its status before retrying.
 
@@ -189,7 +189,9 @@ Uploads and downloads check the local folder allowlist before connecting over SS
 
 For overwrites, `sftp_write` and `sftp_upload` stage data in the same directory, verify size, permissions and reported ownership, then replace the file atomically using `posix-rename@openssh.com`. Save under another name if the server lacks this extension or cannot preserve those attributes. Other hard links keep the old contents. ACLs and extended attributes may change. After a disconnect, check the destination and any remaining `.tterm-mcp-*.part` files.
 
-Background jobs run in the background after `start_job` returns and keep collecting output, which is read incrementally with the cursor returned by `get_job`. A job is cancelled when its client disconnects or MCP is turned off. `start_job` follows the same approval rules as `run_command`, while `get_job` and `cancel_job` do not ask for approval again. The default job timeout is 600 seconds and the maximum is 3600 seconds.
+`start_job` follows the approval rules for `run_command`. The default timeout is 600 seconds and the maximum is 3600 seconds. Use the cursor from `get_job` to read output incrementally. Polling and cancellation recheck permissions for the job’s host. Up to four jobs can run per host and per owner, with 32 across the process. Each owner can retrieve up to 16 completed jobs. Results expire 15 minutes after completion and are pruned on the next registry access.
+
+Closing a local stdio connection or ending a legacy HTTP session cancels its jobs. Modern HTTP jobs survive individual POSTs until the listener stops, restarts or rotates its token. HTTP clients on the same listener share the concurrency and per-minute call limits. Idle subscriptions release their tool call slots.
 
 The tunnel write tools only start or stop rules you already saved in tTerm; an agent cannot create, edit or delete a rule. An MCP tunnel start uses a pinned host key, does not use SSH agent forwarding, and does not share an SSH session with a tunnel started in the application.
 
@@ -280,9 +282,11 @@ tTerm also exposes read-only MCP **resources**, **resource templates**, and **pr
 
 Every `resources/read` call goes through the exact same authorization, approval dialog, hidden-host isolation, redaction and audit pipeline as the corresponding tool (`list_hosts`, `list_snippets`, `host_metrics` and `read_session`).
 
-Only local stdio clients using the legacy initialization handshake can subscribe to screen changes via `resources/subscribe` and `resources/unsubscribe` or receive `notifications/tools/list_changed`. Subscribing requires approval. A change notification carries only the URI. Each screen read still needs fresh approval. Clients using `2026-07-28` or HTTP should refresh tool lists and read resources on demand. HTTP returns only the final result.
+MCP `2026-07-28` supports [`subscriptions/listen`](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions) over stdio and HTTP. In `params.notifications`, set `toolsListChanged: true` or pass up to eight `tterm://sessions/{id}/screen` URIs in `resourceSubscriptions`. The first `notifications/subscriptions/acknowledged` lists the accepted filters. Each notification carries the original request ID in `params._meta["io.modelcontextprotocol/subscriptionId"]`.
 
-Local stdio clients can supply a `progressToken` for long-running `run_command` calls to receive `notifications/progress`. The endpoint can also send a shutdown notice via `notifications/message` according to the threshold set with `logging/setLevel`.
+Screen subscriptions require read access. Change notifications carry only the URI. Reading the screen checks permissions again. Cancel with `notifications/cancelled` over stdio or close the corresponding HTTP SSE stream. Legacy `resources/subscribe` and `resources/unsubscribe` remain local stdio only.
+
+Modern [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) clients should send `Accept: application/json, text/event-stream` and match `MCP-Protocol-Version` and `Mcp-Method` to the body. Set `Mcp-Name` to the name for `tools/call` and `prompts/get`, or the URI for `resources/read`. Subscriptions use SSE with a heartbeat comment every 20 seconds. On stdio or modern HTTP, supply `_meta.progressToken` for `run_command` to receive `notifications/progress`. Closing the progress stream cancels its call.
 
 ### Prompts (`prompts/list` & `prompts/get`)
 

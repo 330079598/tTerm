@@ -181,7 +181,7 @@ Agent 读取标签页后，该标签页会短暂显示一个标记。
 | `list_snippets` | 仅列出本机命令库中用户标记为 **允许 MCP 调用** 的片段，可按主机和关键词筛选。 |
 | `run_snippet` | 在允许的主机上通过独立 SSH 执行通道渲染并运行一个已标记的片段。 |
 
-无状态 HTTP 不提供 `start_job`、`get_job` 和 `cancel_job`，直接调用也会被拒绝。需要后台任务时，请使用本机 stdio 或保留会话 ID 的旧版 HTTP。
+MCP `2026-07-28` 的 HTTP 客户端可跨 POST 调用 `start_job`、`get_job` 和 `cancel_job`。同一监听器上使用相同 Bearer 令牌的客户端共享任务访问范围。请妥善保管随机生成的 `job_id`，持有令牌和任务 ID 的客户端均可在当前主机权限允许时读取或取消该任务。客户端自报的名称不用于身份隔离。
 
 每次请求的 JSON 编码上限为 6 MiB，响应上限为 16 MiB。文本写入最多 5 MiB，转义后超限时请改用已授权的 `sftp_upload`。批量命令按获准主机数平分 1 MiB 输出额度。若响应超限，操作可能已执行，重试前请检查实际状态。
 
@@ -189,7 +189,9 @@ Agent 读取标签页后，该标签页会短暂显示一个标记。
 
 覆盖远端文件时，`sftp_write` 和 `sftp_upload` 先写入同目录临时文件，检查大小、权限和服务器报告的属主与属组，再通过 `posix-rename@openssh.com` 原子替换。服务器不支持替换或无法保留这些属性时，请另存新文件。其他硬链接仍指向旧文件，ACL 和扩展属性可能变化。断线后请检查目标和遗留的 `.tterm-mcp-*.part` 文件。
 
-后台任务在 `start_job` 返回后继续运行并收集输出，通过 `get_job` 返回的游标增量读取。客户端断开连接或关闭 MCP 时，任务会被取消。`start_job` 遵循与 `run_command` 相同的审批规则，而 `get_job` 和 `cancel_job` 不会再次请求审批。后台任务的默认超时为 600 秒，最大为 3600 秒。
+`start_job` 遵循 `run_command` 的审批规则，默认超时 600 秒，最长 3600 秒。`get_job` 按游标增量读取输出。查询和取消时会复查任务所属主机的权限。每台主机及每个任务所有者各限 4 个运行中任务，全局限 32 个。每个所有者最多保留 16 个已完成任务，完成 15 分钟后过期，下次访问任务表时清理。
+
+本机 stdio 断开或旧版 HTTP 会话结束时会取消所属任务。新版 HTTP 任务归监听器所有，单次请求结束不影响任务。停止、重启监听器或轮换令牌会清理其任务。同一 HTTP 监听器的客户端共享调用并发和每分钟调用额度，空闲订阅不占用工具调用名额。
 
 隧道写入工具只能启动或停止你已经在 tTerm 中保存的规则，Agent 不能创建、修改或删除规则。由 MCP 启动的隧道使用已固定的主机密钥，不使用 SSH Agent 转发，也不会与应用中启动的隧道共用 SSH 会话。
 
@@ -280,9 +282,11 @@ tTerm 同时提供只读的 MCP **资源（Resources）**、**资源模板（Res
 
 每次 `resources/read` 均严格复用对应工具（`list_hosts`、`list_snippets`、`host_metrics`、`read_session`）的授权策略、审批弹窗、隐藏主机隔离、脱敏与审计记录，不会绕过任何安全检查。
 
-仅本机使用旧版初始化握手的 stdio 客户端支持通过 `resources/subscribe` 和 `resources/unsubscribe` 订阅屏幕变更，以及接收 `notifications/tools/list_changed`。订阅需要先批准读屏。通知只包含资源地址，再次读取仍需审批。使用 `2026-07-28` 或 HTTP 的客户端请主动刷新工具列表并按需读取资源。HTTP 当前只返回最终结果。
+使用 MCP `2026-07-28` 时，stdio 和 HTTP 都支持 [`subscriptions/listen`](https://modelcontextprotocol.io/specification/2026-07-28/basic/patterns/subscriptions)。在 `params.notifications` 中设置 `toolsListChanged: true`，或用 `resourceSubscriptions` 指定最多 8 个 `tterm://sessions/{id}/screen` 地址。首条 `notifications/subscriptions/acknowledged` 列出实际接受的订阅。通知中的 `params._meta["io.modelcontextprotocol/subscriptionId"]` 对应原请求 ID。
 
-本机 stdio 客户端可在长耗时的 `run_command` 调用中提供 `progressToken` 来接收 `notifications/progress`。端点关闭前还可根据 `logging/setLevel` 的设置发送 `notifications/message` 停机通知。
+订阅屏幕须通过读屏授权。屏幕变更通知仅携带资源地址，读取正文时仍会检查权限。stdio 客户端发送 `notifications/cancelled` 取消订阅，HTTP 客户端关闭对应的 SSE 流即可。旧版 `resources/subscribe` 和 `resources/unsubscribe` 仍仅支持本机 stdio。
+
+新版 [Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http) 请求应发送 `Accept: application/json, text/event-stream`，并确保 `MCP-Protocol-Version`、`Mcp-Method` 与请求体一致。`tools/call` 和 `prompts/get` 还需用 `Mcp-Name` 传入名称，`resources/read` 则传入 URI。订阅通过 SSE 返回，每 20 秒发送保活注释。stdio 或新版 HTTP 客户端可为 `run_command` 提供 `_meta.progressToken` 接收 `notifications/progress`。关闭进度流会取消对应调用。
 
 ### 提示词模板（`prompts/list` 与 `prompts/get`）
 
