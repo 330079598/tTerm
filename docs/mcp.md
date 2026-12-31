@@ -4,7 +4,7 @@ English | [简体中文](./mcp.zh-CN.md)
 
 MCP (Model Context Protocol) lets external AI agents running on your computer use saved hosts through tTerm. Saved credentials stay inside tTerm: the agent never receives your passwords, passphrases, private-key paths or login scripts, and tTerm uses them on its own side to open SSH connections.
 
-The tTerm process must be running. The window may stay in the background or minimized, but tTerm does not start itself when an agent connects.
+tTerm must be running. Its window may stay in the background or minimized. Start it first unless you enable **Allow MCP bridge to launch tTerm** (`allowLaunchFromBridge`, off by default). With this option enabled, the bridge attempts one launch if its first connection fails.
 
 ## Turn it on
 
@@ -39,7 +39,7 @@ You can add tTerm to a detected client with **Add** in the **One-click setup** s
 
 The stable bridge path is `~/.tterm/bin/tterm-mcp` on macOS and Linux, and `%LOCALAPPDATA%\tTerm\bin\tterm-mcp.exe` on Windows. On macOS and Linux it is a small shell script that `exec`s the real application binary and forwards your arguments without redirecting standard input or output. On Windows it is a copy of the application executable. tTerm refreshes this path when it starts and before copying, adding or repairing, so a client that already points at it keeps working after the application is updated or moved.
 
-Start tTerm before the agent tries to use a host. If it is not running, the bridge still answers the MCP handshake and lists the tools, but every tool call returns:
+If automatic launch is disabled or fails and tTerm is still offline, the bridge still answers the MCP handshake and lists the tools, but every tool call returns:
 
 > tTerm is not running. Ask the user to start tTerm and try again. The window may stay in the background, but the process must be running.
 
@@ -137,10 +137,12 @@ The dialog shows the action, the target host, group and address (or **this compu
 - **Deny** is focused by default. Esc denies the request.
 - A plain Enter never allows anything. On macOS, Cmd+Enter chooses **Allow once**; on Windows and Linux, Ctrl+Enter does.
 - Tab cycles between the buttons. **Deny all** refuses every request currently waiting in the queue.
-- **Allow for 10 minutes** and **Allow for 15 minutes** grant temporary approval for that host and tool class. They are hidden for session writes, which always need approval for each call.
+- **Allow for 10 minutes** and **Allow for 15 minutes** apply to the current connection, host and tool class. A grant no longer applies if the saved target or effective host permissions change. Reading a session, searching historical logs and writing to a session each require approval on every call.
 - For `read_session`, the dialog shows the tab, the read mode and the line limit, and warns: **Secrets visible on screen are not automatically redacted.**
 
 An approval request waits **120 seconds** by default (configurable from 1 to 3600 seconds under **Approval timeout**). If it times out, the call is denied and the agent is told the user did not confirm the operation in tTerm before the request timed out and to ask the user to approve it and try again.
+
+tTerm checks eligibility before preparing an SFTP preview and rechecks the target and permissions after approval. A batch also checks each host when its execution slot opens. Review the target and submit a new request if it changed.
 
 ## Tools in this version
 
@@ -178,6 +180,14 @@ An approval request waits **120 seconds** by default (configurable from 1 to 360
 | `open_monitor` | Shows the server monitor panel for a granted host, opening an SSH tab first when needed. |
 | `list_snippets` | Lists only command-library snippets the user marked **Available to MCP** on this computer, optionally filtered by host and query. |
 | `run_snippet` | Renders and runs one marked snippet on its allowed host over an isolated SSH exec channel. |
+
+Stateless HTTP hides and rejects `start_job`, `get_job` and `cancel_job`. Use local stdio or legacy HTTP with a session ID for background jobs.
+
+The encoded JSON request limit is 6 MiB and the response limit is 16 MiB. Text writes accept up to 5 MiB. Use an authorized `sftp_upload` if escaping makes the request too large. Batch commands divide a 1 MiB output budget among approved hosts. An oversized response can follow a completed operation. Check its status before retrying.
+
+Uploads and downloads check the local folder allowlist before connecting over SSH. Transfers stop if the local size, remote size or reported remote modification time changes after approval. These checks can miss edits that leave those values unchanged.
+
+For overwrites, `sftp_write` and `sftp_upload` stage data in the same directory, verify size, permissions and reported ownership, then replace the file atomically using `posix-rename@openssh.com`. Save under another name if the server lacks this extension or cannot preserve those attributes. Other hard links keep the old contents. ACLs and extended attributes may change. After a disconnect, check the destination and any remaining `.tterm-mcp-*.part` files.
 
 Background jobs run in the background after `start_job` returns and keep collecting output, which is read incrementally with the cursor returned by `get_job`. A job is cancelled when its client disconnects or MCP is turned off. `start_job` follows the same approval rules as `run_command`, while `get_job` and `cancel_job` do not ask for approval again. The default job timeout is 600 seconds and the maximum is 3600 seconds.
 
@@ -268,9 +278,11 @@ tTerm also exposes read-only MCP **resources**, **resource templates**, and **pr
 | `tterm://hosts/{id}/metrics` | `application/json` | One-shot CPU, memory, disk, network, load and uptime snapshot for a granted host. |
 | `tterm://sessions/{id}/screen` | `text/plain` | Plain-text visible screen snapshot from a visible terminal tab. |
 
-Every `resources/read` call goes through the exact same authorization, approval dialog, hidden-host isolation, redaction and audit pipeline as the corresponding tool (`list_hosts`, `list_snippets`, `host_metrics` and `read_session`). Clients can also subscribe to `tterm://sessions/{id}/screen` via `resources/subscribe` (and `resources/unsubscribe`): subscribing still requires `read_session` approval first, then emits `notifications/resources/updated` whenever that tab's visible screen changes.
+Every `resources/read` call goes through the exact same authorization, approval dialog, hidden-host isolation, redaction and audit pipeline as the corresponding tool (`list_hosts`, `list_snippets`, `host_metrics` and `read_session`).
 
-Connected clients also receive `notifications/tools/list_changed` immediately when MCP settings or grants change, `notifications/progress` heartbeats during long-running `run_command` calls when a progress token is supplied, and `notifications/message` shutdown notices respecting `logging/setLevel`. Optional **Allow MCP bridge to launch tTerm** (`allowLaunchFromBridge`, off by default) lets `tterm --mcp` launch the desktop app automatically if it is not yet running.
+Only local stdio clients using the legacy initialization handshake can subscribe to screen changes via `resources/subscribe` and `resources/unsubscribe` or receive `notifications/tools/list_changed`. Subscribing requires approval. A change notification carries only the URI. Each screen read still needs fresh approval. Clients using `2026-07-28` or HTTP should refresh tool lists and read resources on demand. HTTP returns only the final result.
+
+Local stdio clients can supply a `progressToken` for long-running `run_command` calls to receive `notifications/progress`. The endpoint can also send a shutdown notice via `notifications/message` according to the threshold set with `logging/setLevel`.
 
 ### Prompts (`prompts/list` & `prompts/get`)
 

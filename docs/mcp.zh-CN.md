@@ -4,7 +4,7 @@
 
 MCP（Model Context Protocol）让运行在本机的 AI Agent 可以通过 tTerm 使用已保存的主机。已保存的凭据留在 tTerm 内部：Agent 不会拿到你的密码、密钥口令、私钥路径或登录脚本，tTerm 只在应用内用它们建立 SSH 连接。
 
-tTerm 进程必须处于运行状态。窗口可以留在后台或最小化，但 Agent 连接时 tTerm 不会自动启动。
+tTerm 必须处于运行状态，窗口可以留在后台或最小化。默认请先启动桌面端。开启 **允许 MCP 桥自动启动 tTerm**（`allowLaunchFromBridge`，默认关闭）后，桥接程序首次连接失败时会尝试启动桌面端一次。
 
 ## 开启
 
@@ -39,7 +39,7 @@ tTerm 进程必须处于运行状态。窗口可以留在后台或最小化，�
 
 稳定桥接路径在 macOS 和 Linux 上是 `~/.tterm/bin/tterm-mcp`，在 Windows 上是 `%LOCALAPPDATA%\tTerm\bin\tterm-mcp.exe`。在 macOS 和 Linux 上它是一个很小的 shell 脚本，用 `exec` 运行真实应用可执行文件并转发参数，不重定向标准输入或输出；在 Windows 上它是应用可执行文件的副本。tTerm 会在启动时以及复制、添加或修复前刷新这个路径，因此已经指向它的客户端在应用更新或移动后仍可继续使用。
 
-请先启动 tTerm，再让 Agent 使用主机。如果应用没有运行，桥接程序仍会完成 MCP 握手并列出工具，但每次工具调用都会返回：
+如果没有开启自动启动或启动尝试后应用仍未运行，桥接程序仍会完成 MCP 握手并列出工具，但每次工具调用都会返回：
 
 > tTerm is not running. Ask the user to start tTerm and try again. The window may stay in the background, but the process must be running.
 
@@ -137,10 +137,12 @@ Agent 读取标签页后，该标签页会短暂显示一个标记。
 - 默认焦点在 **拒绝** 上；按 Esc 也会拒绝。
 - 直接按 Enter 不会允许任何操作。macOS 上按 Cmd+Enter 选择 **允许一次**，Windows 和 Linux 上按 Ctrl+Enter。
 - Tab 在按钮之间切换。**全部拒绝** 会拒绝队列中所有等待中的请求。
-- **允许 10 分钟** 和 **允许 15 分钟** 会为当前主机和当前工具类别创建临时授权。会话写入不提供这两个按钮，每次调用都必须单独批准。
+- **允许 10 分钟** 和 **允许 15 分钟** 仅适用于当前连接、主机和工具类别。修改主机的连接目标或有效权限后，旧授权不再适用。读取会话、搜索历史日志和写入会话均须逐次批准。
 - 对于 `read_session`，弹窗会显示目标标签页、读取方式和行数上限，并提示：**屏幕上可见的密钥不会自动脱敏。**
 
 审批请求默认等待 **120 秒**（可在 **审批超时** 中设置为 1 到 3600 秒）。超时后调用会被拒绝，Agent 会收到提示：用户没有在审批请求超时前于 tTerm 中确认该操作，请用户批准后重试。
+
+审批前会检查操作是否允许，包括读取 SFTP 预览之前。批准后会复查主机目标和授权。批量命令还会在每台主机开始执行前复查，目标或权限发生变化时请重新发起请求。
 
 ## 此版本的工具
 
@@ -178,6 +180,14 @@ Agent 读取标签页后，该标签页会短暂显示一个标记。
 | `open_monitor` | 显示已授权主机的服务器监控面板；没有打开的 SSH 标签页时会先打开一个。 |
 | `list_snippets` | 仅列出本机命令库中用户标记为 **允许 MCP 调用** 的片段，可按主机和关键词筛选。 |
 | `run_snippet` | 在允许的主机上通过独立 SSH 执行通道渲染并运行一个已标记的片段。 |
+
+无状态 HTTP 不提供 `start_job`、`get_job` 和 `cancel_job`，直接调用也会被拒绝。需要后台任务时，请使用本机 stdio 或保留会话 ID 的旧版 HTTP。
+
+每次请求的 JSON 编码上限为 6 MiB，响应上限为 16 MiB。文本写入最多 5 MiB，转义后超限时请改用已授权的 `sftp_upload`。批量命令按获准主机数平分 1 MiB 输出额度。若响应超限，操作可能已执行，重试前请检查实际状态。
+
+上传和下载会在建立 SSH 连接前检查本机目录白名单。审批后若本机文件大小、远端文件大小或服务器报告的修改时间发生变化，传输将中止。相同大小且修改时间未变的内容更新可能无法识别。
+
+覆盖远端文件时，`sftp_write` 和 `sftp_upload` 先写入同目录临时文件，检查大小、权限和服务器报告的属主与属组，再通过 `posix-rename@openssh.com` 原子替换。服务器不支持替换或无法保留这些属性时，请另存新文件。其他硬链接仍指向旧文件，ACL 和扩展属性可能变化。断线后请检查目标和遗留的 `.tterm-mcp-*.part` 文件。
 
 后台任务在 `start_job` 返回后继续运行并收集输出，通过 `get_job` 返回的游标增量读取。客户端断开连接或关闭 MCP 时，任务会被取消。`start_job` 遵循与 `run_command` 相同的审批规则，而 `get_job` 和 `cancel_job` 不会再次请求审批。后台任务的默认超时为 600 秒，最大为 3600 秒。
 
@@ -268,9 +278,11 @@ tTerm 同时提供只读的 MCP **资源（Resources）**、**资源模板（Res
 | `tterm://hosts/{id}/metrics` | `application/json` | 指定已授权主机的一次性 CPU、内存、磁盘、网络、负载与运行时间快照。 |
 | `tterm://sessions/{id}/screen` | `text/plain` | 指定可见终端标签页的纯文本当前屏幕快照。 |
 
-每次 `resources/read` 均严格复用对应工具（`list_hosts`、`list_snippets`、`host_metrics`、`read_session`）的授权策略、审批弹窗、隐藏主机隔离、脱敏与审计记录，不会绕过任何安全检查。客户端还可通过 `resources/subscribe` / `resources/unsubscribe` 订阅 `tterm://sessions/{id}/screen`：订阅前同样必须通过 `read_session` 审批，之后在屏幕内容变化时自动推送 `notifications/resources/updated`。
+每次 `resources/read` 均严格复用对应工具（`list_hosts`、`list_snippets`、`host_metrics`、`read_session`）的授权策略、审批弹窗、隐藏主机隔离、脱敏与审计记录，不会绕过任何安全检查。
 
-当本机 MCP 设置或授权变更时，已连接客户端会即时收到 `notifications/tools/list_changed`；长耗时 `run_command` 在客户端提供 `progressToken` 时会周期推送 `notifications/progress`；端点关闭前会按 `logging/setLevel` 发送 `notifications/message` 停机通知。可选开关 **允许 MCP 桥自动启动 tTerm**（`allowLaunchFromBridge`，默认关闭）支持在桌面端未运行时由 `tterm --mcp` 自动拉起应用。
+仅本机使用旧版初始化握手的 stdio 客户端支持通过 `resources/subscribe` 和 `resources/unsubscribe` 订阅屏幕变更，以及接收 `notifications/tools/list_changed`。订阅需要先批准读屏。通知只包含资源地址，再次读取仍需审批。使用 `2026-07-28` 或 HTTP 的客户端请主动刷新工具列表并按需读取资源。HTTP 当前只返回最终结果。
+
+本机 stdio 客户端可在长耗时的 `run_command` 调用中提供 `progressToken` 来接收 `notifications/progress`。端点关闭前还可根据 `logging/setLevel` 的设置发送 `notifications/message` 停机通知。
 
 ### 提示词模板（`prompts/list` 与 `prompts/get`）
 
