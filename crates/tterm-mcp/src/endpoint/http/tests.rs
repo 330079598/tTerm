@@ -105,6 +105,23 @@ pub(super) fn build_request(
     if let Some(token) = token {
         head.push_str(&format!("Authorization: Bearer {token}\r\n"));
     }
+    if let Ok(message) = serde_json::from_slice::<Value>(body)
+        && message["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"].is_string()
+        && !headers
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("mcp-method"))
+    {
+        let method = message["method"].as_str().unwrap();
+        head.push_str(&format!("Mcp-Method: {method}\r\nMCP-Protocol-Version: 2026-07-28\r\nAccept: application/json, text/event-stream\r\n"));
+        let params = &message["params"];
+        if let Some(name) = params
+            .get("name")
+            .or_else(|| params.get("uri"))
+            .and_then(Value::as_str)
+        {
+            head.push_str(&format!("Mcp-Name: {name}\r\n"));
+        }
+    }
     for (name, value) in headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -431,7 +448,7 @@ fn chunked_request_body_is_parsed_and_answered() {
     let body = serde_json::to_vec(&message).expect("message must serialize");
     let split = body.len() / 2;
     let mut raw = format!(
-        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {TOKEN}\r\nTransfer-Encoding: chunked\r\n\r\n",
+        "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {TOKEN}\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/list\r\nTransfer-Encoding: chunked\r\n\r\n",
         test.addr.port()
     )
     .into_bytes();

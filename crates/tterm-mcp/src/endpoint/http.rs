@@ -7,15 +7,17 @@
 //! session that later requests reuse. All connections are marked remote and
 //! tracked in the shared registry.
 
+mod metadata;
 mod parse;
 mod response;
+mod stream;
 mod transport;
 
 #[cfg(test)]
 mod tests;
 
 use self::parse::AllowedHost;
-use self::response::{HttpResponse, json_error_response, outcome_to_response, parse_message_body};
+use self::response::{HttpResponse, json_error_response, outcome_to_response};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fmt;
@@ -378,14 +380,8 @@ impl ServerState {
         self: &Arc<Self>,
         request: &parse::HttpRequest,
         remote_addr: &str,
+        message: RpcMessage,
     ) -> HttpResponse {
-        if request.method == "DELETE" {
-            return self.handle_delete(request);
-        }
-        let message = match parse_message_body(&request.body) {
-            Ok(message) => message,
-            Err(response) => return response,
-        };
         let session_id = request
             .header("mcp-session-id")
             .map(str::trim)
@@ -400,8 +396,10 @@ impl ServerState {
             };
             return handle_session_message(session, message).await;
         }
-        let is_initialize =
-            matches!(&message, RpcMessage::Request(request) if request.method == "initialize");
+        let is_initialize = matches!(&message, RpcMessage::Request(request) if request.method == "initialize")
+            && !request
+                .header("mcp-protocol-version")
+                .is_some_and(crate::protocol::messages::is_modern_version);
         if is_initialize {
             return handle_initialize_session(self, remote_addr, message).await;
         }

@@ -226,7 +226,7 @@ fn dispatch_for_era(
             );
             send_error(shared, Some(&request.id), &error);
         }
-        "initialize" => {
+        "initialize" if era == Era::Legacy => {
             let error =
                 RpcError::invalid_request("This connection already negotiated a protocol version.");
             send_error(shared, Some(&request.id), &error);

@@ -8,7 +8,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use tterm_core::mcp::cidr::ip_in_cidrs;
 
-use super::response::{HttpResponse, write_response};
+use super::response::{HttpResponse, parse_message_body, write_response};
 use super::{ServerState, parse};
 
 /// How long the accept loop waits before retrying a failed accept.
@@ -92,17 +92,32 @@ async fn serve_stream<S>(mut stream: S, peer: SocketAddr, state: &Arc<ServerStat
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
-    let response = match parse::read_request(&mut stream).await {
-        Ok(_) if *state.shutdown.borrow() => HttpResponse::new(503),
-        Ok(request) => {
-            match parse::validate_request(&request, &state.bearer_token, state.allowed_host) {
-                Ok(()) => state.handle(&request, &peer.to_string()).await,
-                Err(failure) => HttpResponse::from_failure(failure),
-            }
+    let response = async {
+        let mut request = parse::read_request(&mut stream)
+            .await
+            .map_err(HttpResponse::from_failure)?;
+        if *state.shutdown.borrow() {
+            return Err(HttpResponse::new(503));
         }
-        Err(failure) => HttpResponse::from_failure(failure),
-    };
-    if let Err(error) = write_response(&mut stream, response).await {
+        parse::validate_request(&request, &state.bearer_token, state.allowed_host)
+            .map_err(HttpResponse::from_failure)?;
+        if request.method == "DELETE" {
+            return Err(state.handle_delete(&request));
+        }
+        let message = parse_message_body(&std::mem::take(&mut request.body))?;
+        let stream_response = super::metadata::validate(&request, &message)?;
+        let addr = peer.to_string();
+        if stream_response {
+            drop(request);
+            super::stream::serve(state, &addr, message, &mut stream).await;
+            return Ok(());
+        }
+        Err(state.handle(&request, &addr, message).await)
+    }
+    .await;
+    if let Err(response) = response
+        && let Err(error) = write_response(&mut stream, response).await
+    {
         eprintln!("The remote MCP HTTP endpoint closed a connection: {error}");
     }
 }

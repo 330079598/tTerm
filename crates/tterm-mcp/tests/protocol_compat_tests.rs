@@ -327,8 +327,25 @@ fn build_request(method: &str, addr: SocketAddr, session: Option<&str>, body: &[
         Some(id) => format!("Mcp-Session-Id: {id}\r\n"),
         None => String::new(),
     };
+    let mut extra = String::new();
+    if let Ok(msg) = serde_json::from_slice::<Value>(body)
+        && msg["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"].is_string()
+    {
+        let rpc = msg["method"].as_str().unwrap();
+        extra = format!(
+            "MCP-Protocol-Version: 2026-07-28\r\nMcp-Method: {rpc}\r\nAccept: application/json, text/event-stream\r\n"
+        );
+        let params = &msg["params"];
+        if let Some(name) = params
+            .get("name")
+            .or_else(|| params.get("uri"))
+            .and_then(Value::as_str)
+        {
+            extra.push_str(&format!("Mcp-Name: {name}\r\n"));
+        }
+    }
     let head = format!(
-        "{method} /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: {}\r\n{session}\r\n",
+        "{method} /mcp HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nAuthorization: Bearer {TOKEN}\r\nContent-Length: {}\r\n{session}{extra}\r\n",
         addr.port(),
         body.len()
     );

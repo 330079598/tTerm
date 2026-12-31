@@ -65,7 +65,14 @@ pub(super) fn parse_message_body(body: &[u8]) -> Result<RpcMessage, HttpResponse
 pub(super) fn outcome_to_response(outcome: Option<Value>) -> HttpResponse {
     match outcome {
         Some(value) => match jsonrpc::serialize_message(&value) {
-            Ok(body) => HttpResponse::json(200, body.into_bytes()),
+            Ok(body) => {
+                let status = match value.pointer("/error/code").and_then(Value::as_i64) {
+                    Some(-32601) => 404,
+                    Some(-32022 | -32020) => 400,
+                    _ => 200,
+                };
+                HttpResponse::json(status, body.into_bytes())
+            }
             Err(error) => json_error_response(500, None, &RpcError::internal(error)),
         },
         None => HttpResponse::new(202),

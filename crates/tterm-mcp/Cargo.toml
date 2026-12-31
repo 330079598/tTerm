@@ -17,6 +17,7 @@ workspace = true
 tterm-core = { path = "../tterm-core" }
 tterm-platform = { path = "../tterm-platform" }
 async-trait.workspace = true
+base64 = "=0.23.1"
 indexmap = { version = "=2.15.0", features = ["serde"] }
 rustls.workspace = true
 rustls-pki-types.workspace = true
