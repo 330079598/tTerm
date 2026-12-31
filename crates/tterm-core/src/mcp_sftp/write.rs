@@ -11,8 +11,8 @@ use crate::sftp::view::format::MAX_EDIT_FILE_BYTES;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::client::fs::Metadata;
-use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use russh_sftp::protocol::StatusCode;
+use tokio::io::AsyncReadExt;
 
 /// Maximum text size accepted by `sftp_write`, matching the editor limit.
 pub const MAX_WRITE_BYTES: usize = MAX_EDIT_FILE_BYTES as usize;
@@ -158,50 +158,11 @@ pub(super) async fn prepare_write(
     })
 }
 
-async fn write_file(
-    sftp: &SftpSession,
-    path: &str,
-    content: &str,
-    create_new: bool,
-) -> Result<(), String> {
-    let mut file = if create_new {
-        let attributes = FileAttributes {
-            permissions: Some(NEW_FILE_MODE),
-            ..FileAttributes::empty()
-        };
-        sftp.open_with_flags_and_attributes(
-            path,
-            OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
-            attributes,
-        )
-        .await
-        .map_err(|error| format!("Failed to create remote file '{path}': {error}"))?
-    } else {
-        sftp.open_with_flags_and_attributes(
-            path,
-            OpenFlags::WRITE | OpenFlags::TRUNCATE,
-            FileAttributes::empty(),
-        )
-        .await
-        .map_err(|error| format!("Failed to open remote file '{path}' for writing: {error}"))?
-    };
-    file.write_all(content.as_bytes())
-        .await
-        .map_err(|error| format!("Failed to write remote file '{path}': {error}"))?;
-    file.flush()
-        .await
-        .map_err(|error| format!("Failed to flush remote file '{path}': {error}"))?;
-    file.sync_all().await.map_err(map_sftp_error)?;
-    file.close()
-        .await
-        .map_err(|error| format!("Failed to close remote file '{path}': {error}"))?;
-    Ok(())
-}
-
 /// Writes text to one regular file after re-checking the preview baseline.
 pub(super) async fn write(
     sftp: &SftpSession,
     input: SftpWriteInput,
+    cancel: &mut tokio::sync::watch::Receiver<bool>,
 ) -> Result<SftpWriteOutcome, String> {
     let path = required_path(&input.path, "sftp_write")?;
     let content_bytes = input.content.len();
@@ -234,7 +195,6 @@ pub(super) async fn write(
             }
             return Err(baseline_changed_error(&path, baseline, Some(metadata)));
         }
-        write_file(sftp, &path, &input.content, true).await?;
     } else {
         let Some(metadata) = metadata.as_ref() else {
             return Err(baseline_changed_error(&path, baseline, None));
@@ -246,11 +206,16 @@ pub(super) async fn write(
             return Err(baseline_changed_error(&path, baseline, Some(metadata)));
         }
         check_expected_mtime(&path, metadata, input.expected_mtime)?;
-        write_file(sftp, &path, &input.content, false).await?;
     }
-    let next = lstat_or_none(sftp, &path)
-        .await?
-        .ok_or_else(|| format!("Remote file '{path}' disappeared after writing."))?;
+    let (next, _) = super::transfer::commit::write_remote(
+        sftp,
+        &path,
+        metadata.as_ref(),
+        input.content.as_bytes(),
+        content_bytes as u64,
+        cancel,
+    )
+    .await?;
     Ok(SftpWriteOutcome {
         path,
         bytes_written: content_bytes as u64,

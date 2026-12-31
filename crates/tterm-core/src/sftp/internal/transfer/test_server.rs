@@ -191,6 +191,11 @@ impl russh_sftp::server::Handler for SftpHandler {
         _extensions: HashMap<String, String>,
     ) -> Result<Version, Self::Error> {
         let mut version = Version::new();
+        if self.options.rename_overwrites {
+            version
+                .extensions
+                .insert("posix-rename@openssh.com".into(), "1".into());
+        }
         if self.options.limits.is_some() {
             version
                 .extensions
@@ -203,8 +208,16 @@ impl russh_sftp::server::Handler for SftpHandler {
         &mut self,
         id: u32,
         request: String,
-        _data: Vec<u8>,
+        data: Vec<u8>,
     ) -> Result<Packet, Self::Error> {
+        if request == "posix-rename@openssh.com" && self.options.rename_overwrites {
+            let paths: russh_sftp::extensions::PosixRenameExtension =
+                russh_sftp::de::from_bytes(&mut data.into()).map_err(|_| StatusCode::Failure)?;
+            return self
+                .rename(id, paths.oldpath, paths.newpath)
+                .await
+                .map(Packet::Status);
+        }
         if request == "limits@openssh.com" {
             let limits = self
                 .options

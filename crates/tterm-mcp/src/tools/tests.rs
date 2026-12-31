@@ -1027,6 +1027,7 @@ async fn sftp_download_prepares_authorizes_commits_and_audits_the_transfer() {
         size_bytes: 4096,
         remote_modified_at: Some(1_700_000_000),
         local_exists: true,
+        local_size: Some(123),
     });
     fake.set_sftp_download_result(super::sftp_transfer::SftpDownloadResult {
         host,
@@ -1084,7 +1085,14 @@ async fn sftp_download_prepares_authorizes_commits_and_audits_the_transfer() {
     assert!(prepared[0].overwrite);
     let committed = fake.sftp_download_requests();
     assert_eq!(committed.len(), 1);
-    assert_eq!(committed[0], prepared[0]);
+    let mut expected = prepared[0].clone();
+    expected.baseline = Some(tterm_core::mcp_sftp::transfer::SftpTransferBaseline {
+        exists: true,
+        size: Some(4096),
+        modified_at: Some(1_700_000_000),
+        local_size: Some(123),
+    });
+    assert_eq!(committed[0], expected);
 
     let records = fake.audit_records();
     assert_eq!(records.len(), 1);
@@ -1113,6 +1121,7 @@ async fn sftp_upload_prepares_authorizes_commits_and_audits_the_transfer() {
         name: "prod-web-1".to_string(),
     };
     fake.set_sftp_prepare_upload_result(super::sftp_transfer::SftpUploadPrepareResult {
+        remote_size: Some(42),
         host: host.clone(),
         local_path: "/tmp/report.txt".to_string(),
         remote_path: "/srv/report.txt".to_string(),
@@ -1175,7 +1184,14 @@ async fn sftp_upload_prepares_authorizes_commits_and_audits_the_transfer() {
     assert!(prepared[0].overwrite);
     let committed = fake.sftp_upload_requests();
     assert_eq!(committed.len(), 1);
-    assert_eq!(committed[0], prepared[0]);
+    let mut expected = prepared[0].clone();
+    expected.baseline = Some(tterm_core::mcp_sftp::transfer::SftpTransferBaseline {
+        exists: true,
+        size: Some(42),
+        local_size: Some(128),
+        modified_at: Some(1_700_000_100),
+    });
+    assert_eq!(committed[0], expected);
 
     let records = fake.audit_records();
     assert_eq!(records.len(), 1);

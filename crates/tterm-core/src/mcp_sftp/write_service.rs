@@ -38,7 +38,7 @@ impl McpSftpService {
     ) -> Result<SftpWriteOutcome, String> {
         let mut cancel = cancel;
         let sftp = self.open_session(host_id, &mut cancel).await?;
-        let result = race_cancel(&mut cancel, write::write(sftp.as_ref(), input)).await;
+        let result = write::write(sftp.as_ref(), input, &mut cancel).await;
         close_session(&sftp).await;
         result
     }

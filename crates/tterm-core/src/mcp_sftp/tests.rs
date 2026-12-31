@@ -126,11 +126,18 @@ fn entry_kind_labels_match_the_mcp_wire_names() {
 
 mod write_ops {
     use super::super::write::{
-        MAX_WRITE_BYTES, NEW_FILE_MODE, mkdir, prepare_write, remove, rename, write,
+        MAX_WRITE_BYTES, NEW_FILE_MODE, mkdir, prepare_write, remove, rename,
     };
     use super::super::write_types::SftpWriteInput;
     use crate::sftp::internal::transfer::test_server::{ServerOptions, TestServer};
     use std::sync::{Arc, Mutex};
+
+    async fn write(
+        sftp: &russh_sftp::client::SftpSession,
+        input: SftpWriteInput,
+    ) -> Result<super::super::write_types::SftpWriteOutcome, String> {
+        super::super::write::write(sftp, input, &mut tokio::sync::watch::channel(false).1).await
+    }
 
     fn new_file_input(path: &str, content: &str) -> SftpWriteInput {
         SftpWriteInput {
@@ -227,6 +234,27 @@ mod write_ops {
             .mode()
             & 0o7777;
         assert_eq!(mode, 0o600);
+    }
+
+    #[tokio::test]
+    async fn server_without_posix_rename_keeps_original_and_cleans_up() {
+        let server = TestServer::start(ServerOptions {
+            rename_overwrites: false,
+            ..Default::default()
+        })
+        .await;
+        let path = server.root().join("config");
+        std::fs::write(&path, "original").unwrap();
+        let sftp = server.sftp_session().await;
+        let mut input = new_file_input("/config", "replacement");
+        input.baseline = prepare_write(&sftp, "/config", false, None)
+            .await
+            .unwrap()
+            .baseline;
+        let message = write(&sftp, input).await.unwrap_err();
+        assert!(message.contains("posix-rename"), "{message}");
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
+        assert_eq!(std::fs::read_dir(server.root()).unwrap().count(), 1);
     }
 
     #[tokio::test]
@@ -473,6 +501,7 @@ mod transfer_ops {
         overwrite: bool,
     ) -> SftpTransferRequest {
         SftpTransferRequest {
+            baseline: None,
             host_id: "host-1".to_string(),
             remote_path: remote_path.to_string(),
             local_path: local_path.to_string(),
@@ -629,6 +658,100 @@ mod transfer_ops {
             std::fs::read_to_string(server.root().join("target.txt")).expect("target"),
             "target\n"
         );
+    }
+
+    #[tokio::test]
+    async fn local_transfer_policy_is_checked_before_opening_ssh() {
+        use super::super::transfer_service::check_local_access;
+        use crate::mcp::SftpTransferDirection::{Download, Upload};
+        let server = TestServer::start(ServerOptions::default()).await;
+        let outside = server.root().join("outside.txt");
+        std::fs::write(&outside, "outside").unwrap();
+        let mut req = request(&server, "/remote", outside.to_str().unwrap(), true);
+        for direction in [Download, Upload] {
+            let error = check_local_access(&req, direction).await.unwrap_err();
+            assert!(error.contains("outside the allowed"), "{error}");
+        }
+        req.allowed_local_paths.clear();
+        for direction in [Download, Upload] {
+            assert!(check_local_access(&req, direction).await.is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn transfer_refuses_a_changed_source_or_destination_after_approval() {
+        use super::super::transfer::SftpTransferBaseline;
+        let server = TestServer::start(ServerOptions::default()).await;
+        let remote = server.root().join("file");
+        std::fs::write(&remote, "original").unwrap();
+        let local = local_path(&server, "file");
+        std::fs::write(&local, "upload").unwrap();
+        let sftp = server.sftp_session().await;
+        let mut req = request(&server, "/file", &local, true);
+        let preview = prepare_upload(&sftp, &req, &mut uncancelled())
+            .await
+            .unwrap();
+        req.baseline = Some(SftpTransferBaseline {
+            exists: preview.remote_exists,
+            size: preview.remote_size,
+            modified_at: preview.remote_modified_at,
+            local_size: Some(preview.size_bytes),
+        });
+        std::fs::write(&local, "different file").unwrap();
+        let error = upload(&sftp, &req, &mut uncancelled()).await.unwrap_err();
+        assert!(error.contains("changed after approval"), "{error}");
+        assert_eq!(std::fs::read_to_string(&remote).unwrap(), "original");
+        let error = download(&sftp, &req, &mut uncancelled()).await.unwrap_err();
+        assert!(error.contains("changed after approval"), "{error}");
+        assert_eq!(std::fs::read_to_string(&local).unwrap(), "different file");
+        std::fs::write(&local, "upload").unwrap();
+        std::fs::write(&remote, "changed remote").unwrap();
+        assert!(upload(&sftp, &req, &mut uncancelled()).await.is_err());
+        assert!(download(&sftp, &req, &mut uncancelled()).await.is_err());
+        assert_eq!(std::fs::read_to_string(&remote).unwrap(), "changed remote");
+        assert_eq!(std::fs::read_to_string(&local).unwrap(), "upload");
+    }
+
+    #[tokio::test]
+    async fn cancelled_and_changed_uploads_leave_the_original_intact() {
+        let server = TestServer::start(ServerOptions::default()).await;
+        let path = server.root().join("config");
+        std::fs::write(&path, "original").unwrap();
+        let sftp = server.sftp_session().await;
+        let metadata = sftp.symlink_metadata("/config").await.unwrap();
+        for abort in [true, false] {
+            let (tx, mut rx) = watch::channel(false);
+            let (mut writer, reader) = tokio::io::duplex(32);
+            let copy = super::super::transfer::commit::write_remote(
+                &sftp,
+                "/config",
+                Some(&metadata),
+                reader,
+                3,
+                &mut rx,
+            );
+            let change = async {
+                use tokio::io::AsyncWriteExt;
+                writer.write_all(b"new").await.unwrap();
+                if abort {
+                    tx.send_replace(true);
+                } else {
+                    std::fs::write(&path, "other update").unwrap();
+                }
+                drop(writer);
+            };
+            let (outcome, ()) = tokio::join!(copy, change);
+            let error = outcome.unwrap_err();
+            assert!(
+                error.contains(if abort { "cancelled" } else { "changed" }),
+                "{error}"
+            );
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                if abort { "original" } else { "other update" }
+            );
+            assert_eq!(std::fs::read_dir(server.root()).unwrap().count(), 1);
+        }
     }
 
     #[tokio::test]

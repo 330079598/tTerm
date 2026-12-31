@@ -414,6 +414,7 @@ impl FakeBackend {
             size_bytes: 0,
             remote_modified_at: None,
             local_exists: false,
+            local_size: None,
         })
     }
 
@@ -458,6 +459,7 @@ impl FakeBackend {
             return Ok(result);
         }
         Ok(SftpUploadPrepareResult {
+            remote_size: None,
             host,
             local_path: request.local_path,
             remote_path: request.remote_path,

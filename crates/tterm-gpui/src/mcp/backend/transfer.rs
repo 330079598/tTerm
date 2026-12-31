@@ -40,6 +40,7 @@ impl GpuiMcpBackend {
             tterm_core::mcp::TOOL_SFTP_DOWNLOAD,
         )?;
         let transfer = SftpTransferRequest {
+            baseline: None,
             host_id: host.id.clone(),
             remote_path: request.remote_path,
             local_path: request.local_path,
@@ -57,6 +58,7 @@ impl GpuiMcpBackend {
             size_bytes: outcome.size_bytes,
             remote_modified_at: outcome.remote_modified_at,
             local_exists: outcome.local_exists,
+            local_size: outcome.local_size,
         })
     }
 
@@ -74,6 +76,7 @@ impl GpuiMcpBackend {
             tterm_core::mcp::TOOL_SFTP_DOWNLOAD,
         )?;
         let transfer = SftpTransferRequest {
+            baseline: request.baseline,
             host_id: host.id.clone(),
             remote_path: request.remote_path,
             local_path: request.local_path,
@@ -108,6 +111,7 @@ impl GpuiMcpBackend {
             tterm_core::mcp::TOOL_SFTP_UPLOAD,
         )?;
         let transfer = SftpTransferRequest {
+            baseline: None,
             host_id: host.id.clone(),
             remote_path: request.remote_path,
             local_path: request.local_path,
@@ -124,6 +128,7 @@ impl GpuiMcpBackend {
             remote_path: outcome.remote_path,
             size_bytes: outcome.size_bytes,
             remote_exists: outcome.remote_exists,
+            remote_size: outcome.remote_size,
             remote_modified_at: outcome.remote_modified_at,
         })
     }
@@ -142,6 +147,7 @@ impl GpuiMcpBackend {
             tterm_core::mcp::TOOL_SFTP_UPLOAD,
         )?;
         let transfer = SftpTransferRequest {
+            baseline: request.baseline,
             host_id: host.id.clone(),
             remote_path: request.remote_path,
             local_path: request.local_path,

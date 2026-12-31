@@ -2,12 +2,12 @@
 
 use super::super::race_cancel;
 use super::common::{
-    create_temp_file, ensure_not_cancelled, hex_digest, inspect_remote_download,
-    local_target_state, remove_temp_file, replace_local_target, required_remote_path,
+    create_temp_file, ensure_not_cancelled, hex_digest, inspect_remote_download, local_target_size,
+    remove_temp_file, replace_local_target, required_remote_path,
 };
 use super::{
-    MAX_TRANSFER_BYTES, SftpDownloadOutcome, SftpDownloadPrepare, SftpTransferRequest,
-    TRANSFER_CHUNK_BYTES, check_size_limit,
+    MAX_TRANSFER_BYTES, SftpDownloadOutcome, SftpDownloadPrepare, SftpTransferBaseline,
+    SftpTransferRequest, TRANSFER_CHUNK_BYTES, check_size_limit,
 };
 use crate::mcp::local_paths::validate_local_download_target;
 use russh_sftp::client::SftpSession;
@@ -76,7 +76,9 @@ pub(super) async fn prepare_download(
         request.overwrite,
     )?;
     let metadata = inspect_remote_download(sftp, &remote_path, cancel).await?;
-    let size_bytes = metadata.size.unwrap_or(0);
+    let size_bytes = metadata
+        .size
+        .ok_or("Cannot verify the size of the remote download source.")?;
     check_size_limit(&remote_path, size_bytes)?;
     Ok(SftpDownloadPrepare {
         remote_path,
@@ -84,6 +86,7 @@ pub(super) async fn prepare_download(
         size_bytes,
         remote_modified_at: super::common::modified_at(&metadata),
         local_exists: validated.exists,
+        local_size: validated.existing_size,
     })
 }
 
@@ -102,8 +105,27 @@ pub(super) async fn download(
         request.overwrite,
     )?;
     let metadata = inspect_remote_download(sftp, &remote_path, cancel).await?;
-    let size_bytes = metadata.size.unwrap_or(0);
+    let size_bytes = metadata
+        .size
+        .ok_or("Cannot verify the size of the remote download source.")?;
     check_size_limit(&remote_path, size_bytes)?;
+
+    let current = SftpTransferBaseline {
+        exists: true,
+        size: Some(size_bytes),
+        modified_at: super::common::modified_at(&metadata),
+        local_size: validated.existing_size,
+    };
+    if request
+        .baseline
+        .as_ref()
+        .is_some_and(|baseline| *baseline != current)
+    {
+        return Err(
+            "The download source or destination changed after approval. Inspect it and try again."
+                .into(),
+        );
+    }
 
     let mut remote_file = race_cancel(cancel, async {
         sftp.open(&remote_path)
@@ -150,20 +172,18 @@ pub(super) async fn download(
 
     let target_result = async {
         ensure_not_cancelled(cancel)?;
-        let target_existed = local_target_state(&local_path, &validated.target_path).await?;
-        if target_existed && !request.overwrite {
-            return Err(format!(
-                "Refusing to overwrite existing local file '{local_path}'. Set overwrite: true to replace it."
-            ));
+        if bytes_transferred != size_bytes {
+            return Err("The download size changed during transfer. Retry the download.".into());
         }
-        replace_local_target(
-            &temp_path,
-            &validated.target_path,
-            &local_path,
-            target_existed,
-        )
-        .await?;
-        Ok(target_existed)
+        let target_size = local_target_size(&local_path, &validated.target_path).await?;
+        if target_size != validated.existing_size {
+            return Err(
+                "The local destination changed during transfer. Inspect it and try again.".into(),
+            );
+        }
+        ensure_not_cancelled(cancel)?;
+        replace_local_target(&temp_path, &validated.target_path, &local_path).await?;
+        Ok(validated.exists)
     }
     .await;
     let overwritten = match target_result {

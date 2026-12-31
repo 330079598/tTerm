@@ -1,15 +1,14 @@
 //! Shared validation, metadata and temporary-file helpers for MCP transfers.
 
 use super::super::ops::required_path;
-use super::super::write::NEW_FILE_MODE;
 use super::super::{CANCELLED, race_cancel};
 use super::check_size_limit;
 use crate::sftp::internal::api::delete::is_dangerous_delete_path;
 use crate::sftp::internal::connection::map_sftp_error;
 use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
-use russh_sftp::client::fs::{File as SftpFile, Metadata};
-use russh_sftp::protocol::{FileAttributes, OpenFlags, StatusCode};
+use russh_sftp::client::fs::Metadata;
+use russh_sftp::protocol::StatusCode;
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -109,7 +108,7 @@ pub(super) async fn remove_temp_file(path: &Path) {
     let _ = fs::remove_file(path).await;
 }
 
-pub(super) async fn local_target_state(display: &str, target: &Path) -> Result<bool, String> {
+pub(super) async fn local_target_size(display: &str, target: &Path) -> Result<Option<u64>, String> {
     match fs::symlink_metadata(target).await {
         Ok(metadata) => {
             if metadata.file_type().is_symlink() {
@@ -127,9 +126,9 @@ pub(super) async fn local_target_state(display: &str, target: &Path) -> Result<b
                     "'{display}' is not a regular file; sftp_download only writes regular files."
                 ));
             }
-            Ok(true)
+            Ok(Some(metadata.len()))
         }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(format!(
             "Failed to inspect local download target '{display}': {error}"
         )),
@@ -140,16 +139,8 @@ pub(super) async fn replace_local_target(
     temp_path: &Path,
     target_path: &Path,
     local_path: &str,
-    target_existed: bool,
 ) -> Result<(), String> {
-    #[cfg(windows)]
-    if target_existed {
-        fs::remove_file(target_path).await.map_err(|error| {
-            format!("Failed to replace existing local file '{local_path}': {error}")
-        })?;
-    }
-    #[cfg(not(windows))]
-    let _ = target_existed;
+    // Removing first would destroy the original if the move failed on Windows.
     fs::rename(temp_path, target_path).await.map_err(|error| {
         format!("Failed to move downloaded file into place at '{local_path}': {error}")
     })
@@ -218,36 +209,4 @@ pub(super) async fn inspect_local_source(local: &Path, display: &str) -> Result<
     let size = metadata.len();
     check_size_limit(display, size)?;
     Ok(size)
-}
-
-pub(super) async fn open_remote_for_upload(
-    sftp: &SftpSession,
-    path: &str,
-    create_new: bool,
-    cancel: &mut watch::Receiver<bool>,
-) -> Result<SftpFile, String> {
-    let future = async {
-        if create_new {
-            let attributes = FileAttributes {
-                permissions: Some(NEW_FILE_MODE),
-                ..FileAttributes::empty()
-            };
-            sftp.open_with_flags_and_attributes(
-                path,
-                OpenFlags::CREATE | OpenFlags::WRITE | OpenFlags::EXCLUDE,
-                attributes,
-            )
-            .await
-            .map_err(|error| format!("Failed to create remote file '{path}': {error}"))
-        } else {
-            sftp.open_with_flags_and_attributes(
-                path,
-                OpenFlags::WRITE | OpenFlags::TRUNCATE,
-                FileAttributes::empty(),
-            )
-            .await
-            .map_err(|error| format!("Failed to open remote file '{path}' for writing: {error}"))
-        }
-    };
-    race_cancel(cancel, future).await
 }

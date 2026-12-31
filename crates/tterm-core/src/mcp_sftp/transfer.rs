@@ -6,6 +6,7 @@
 //! sides, and downloads land through a temporary file that is only renamed
 //! into place after the bytes are synced.
 
+pub(super) mod commit;
 mod common;
 mod download;
 mod upload;
@@ -19,9 +20,11 @@ pub const MAX_TRANSFER_BYTES: u64 = 50 * 1024 * 1024;
 /// Streaming buffer size used for both local and remote transfers.
 const TRANSFER_CHUNK_BYTES: usize = 64 * 1024;
 
-/// Remote state captured between a transfer preview and its commit.
+/// Local and remote state captured between a transfer preview and its commit.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SftpTransferBaseline {
+    /// Local file size, or None for a new download destination.
+    pub local_size: Option<u64>,
     /// Whether the path existed when the baseline was taken.
     pub exists: bool,
     /// The file size in bytes, when it existed.
@@ -43,6 +46,9 @@ pub struct SftpTransferRequest {
     pub overwrite: bool,
     /// The local root allowlist the local path must stay inside.
     pub allowed_local_paths: Vec<String>,
+    /// The file state captured for approval, never supplied by a client.
+    #[serde(skip)]
+    pub baseline: Option<SftpTransferBaseline>,
 }
 
 /// Result of preparing a download before approval.
@@ -58,6 +64,8 @@ pub struct SftpDownloadPrepare {
     pub remote_modified_at: Option<u64>,
     /// Whether the local destination already exists.
     pub local_exists: bool,
+    /// Size of the previous local file, if present.
+    pub local_size: Option<u64>,
 }
 
 /// Result of downloading one remote file.
@@ -86,6 +94,8 @@ pub struct SftpUploadPrepare {
     pub size_bytes: u64,
     /// Whether the remote destination already exists.
     pub remote_exists: bool,
+    /// Destination size at approval time.
+    pub remote_size: Option<u64>,
     /// The remote modification time in Unix seconds, when reported.
     pub remote_modified_at: Option<u64>,
 }

@@ -16,6 +16,9 @@ use crate::backend::{CancelToken, ConnectionInfo, McpBackend};
 /// Arguments for preparing or committing one `sftp_download`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SftpDownloadRequest {
+    /// Captured by the backend. The agent cannot supply this value.
+    #[serde(skip)]
+    pub baseline: Option<tterm_core::mcp_sftp::transfer::SftpTransferBaseline>,
     /// The resolved host id.
     pub host: String,
     /// The remote source file path.
@@ -41,6 +44,8 @@ pub struct SftpDownloadPrepareResult {
     pub remote_modified_at: Option<u64>,
     /// Whether the local destination already exists.
     pub local_exists: bool,
+    /// Size of the previous local file, if present.
+    pub local_size: Option<u64>,
 }
 
 /// Result of `sftp_download`.
@@ -63,6 +68,9 @@ pub struct SftpDownloadResult {
 /// Arguments for preparing or committing one `sftp_upload`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SftpUploadRequest {
+    /// Captured by the backend. The agent cannot supply this value.
+    #[serde(skip)]
+    pub baseline: Option<tterm_core::mcp_sftp::transfer::SftpTransferBaseline>,
     /// The resolved host id.
     pub host: String,
     /// The local source file path.
@@ -86,6 +94,8 @@ pub struct SftpUploadPrepareResult {
     pub size_bytes: u64,
     /// Whether the remote destination already exists.
     pub remote_exists: bool,
+    /// Destination size at approval time.
+    pub remote_size: Option<u64>,
     /// The remote modification time in Unix seconds, when reported.
     pub remote_modified_at: Option<u64>,
 }
@@ -166,7 +176,7 @@ pub fn sftp_download_spec() -> ToolSpec {
 pub fn sftp_upload_spec() -> ToolSpec {
     ToolSpec {
         name: TOOL_SFTP_UPLOAD,
-        description: "Uploads one regular file from an allowlisted local folder to a granted host through an isolated SFTP connection. Local paths must stay inside the user's allowed folders, symlinks and directories are refused on both sides, and overwrite must be true to replace an existing remote file.",
+        description: "Uploads one regular file from an allowlisted local folder to a granted host through an isolated SFTP connection. Local paths must stay inside the user's allowed folders, symlinks and directories are refused on both sides, and overwrite must be true to replace an existing remote file. Overwrites require atomic posix-rename support. Other hard links retain the old content.",
         input_schema: json!({
             "type": "object",
             "required": ["host", "local_path", "remote_path"],
@@ -223,7 +233,8 @@ pub(crate) async fn call_sftp_download(
     let overwrite = boolean_arg(arguments, "overwrite", false)?;
     let detail = resolve_host(backend, connection, arguments).await?;
     let host = host_ref(&detail);
-    let request = SftpDownloadRequest {
+    let mut request = SftpDownloadRequest {
+        baseline: None,
         host: host.id.clone(),
         remote_path,
         local_path,
@@ -258,6 +269,12 @@ pub(crate) async fn call_sftp_download(
         capture,
     )
     .await?;
+    request.baseline = Some(tterm_core::mcp_sftp::transfer::SftpTransferBaseline {
+        exists: true,
+        size: Some(prepared.size_bytes),
+        modified_at: prepared.remote_modified_at,
+        local_size: prepared.local_size,
+    });
     let result = backend
         .sftp_download(request, cancel, connection)
         .await
@@ -284,7 +301,8 @@ pub(crate) async fn call_sftp_upload(
     let overwrite = boolean_arg(arguments, "overwrite", false)?;
     let detail = resolve_host(backend, connection, arguments).await?;
     let host = host_ref(&detail);
-    let request = SftpUploadRequest {
+    let mut request = SftpUploadRequest {
+        baseline: None,
         host: host.id.clone(),
         local_path,
         remote_path,
@@ -319,6 +337,12 @@ pub(crate) async fn call_sftp_upload(
         capture,
     )
     .await?;
+    request.baseline = Some(tterm_core::mcp_sftp::transfer::SftpTransferBaseline {
+        local_size: Some(prepared.size_bytes),
+        exists: prepared.remote_exists,
+        size: prepared.remote_size,
+        modified_at: prepared.remote_modified_at,
+    });
     let result = backend
         .sftp_upload(request, cancel, connection)
         .await
