@@ -20,6 +20,7 @@ use crate::config_state::ConfigState;
 use crate::locale::Locale;
 
 mod audit_clear;
+mod audit_detail;
 mod audit_ops;
 mod audit_table;
 mod audit_view;
@@ -57,6 +58,7 @@ pub(crate) struct McpSetting {
     state: McpSettingState,
     timeout: Option<TimeoutInput>,
     audit_inputs: Option<AuditInputs>,
+    audit_detail: Option<audit_detail::AuditDetail>,
     remote_port: Option<RemotePortInput>,
     remote_lan: Option<RemoteLanInputs>,
     grants_search: Option<Entity<InputState>>,
@@ -97,6 +99,7 @@ impl McpSetting {
             state: McpSettingState::default(),
             timeout: None,
             audit_inputs: None,
+            audit_detail: None,
             remote_port: None,
             remote_lan: None,
             grants_search: None,
@@ -134,6 +137,7 @@ impl McpSetting {
         self.state = McpSettingState::default();
         self.timeout = None;
         self.audit_inputs = None;
+        self.audit_detail = None;
         self.remote_port = None;
         self.remote_lan = None;
         self.grants_search = None;
@@ -165,6 +169,7 @@ impl McpSetting {
         self.state = McpSettingState::default();
         self.timeout = None;
         self.audit_inputs = None;
+        self.audit_detail = None;
         self.remote_port = None;
         self.remote_lan = None;
         self.grants_search = None;
@@ -178,7 +183,7 @@ impl McpSetting {
         view::render(self, window, cx)
     }
 
-    /// The confirmation modal above the page, while one is waiting.
+    /// The active modal above the MCP settings page.
     pub(crate) fn dialog(&mut self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.state.confirming_sudo_risk.is_some() {
             return Some(self.sudo_risk_dialog(window, cx));
@@ -192,11 +197,13 @@ impl McpSetting {
         if self.state.confirm_clear_audit {
             return Some(audit_clear::render(self, window, cx));
         }
-        None
+        self.audit_detail
+            .as_ref()
+            .map(|detail| detail.render(self, window, cx))
     }
 
-    /// Dismisses the open confirmation for Escape. Returns whether one was open.
-    pub(crate) fn dismiss_dialog(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Dismisses the open modal for Escape. Returns whether one was open.
+    pub(crate) fn dismiss_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.state.confirming_sudo_risk.is_some() {
             self.cancel_sudo_risk(cx);
             return true;
@@ -211,6 +218,10 @@ impl McpSetting {
         }
         if self.state.confirm_clear_audit {
             self.cancel_clear_audit(cx);
+            return true;
+        }
+        if self.audit_detail.is_some() {
+            self.close_audit_detail(window, cx);
             return true;
         }
         if self.state.grants_ui.close_level_menu() {

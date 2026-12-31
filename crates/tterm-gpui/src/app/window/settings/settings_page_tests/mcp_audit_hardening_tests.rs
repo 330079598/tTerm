@@ -1,4 +1,4 @@
-//! Tests for remote audit markers, remote-only filtering and audit pagination.
+//! Tests for remote audit markers, remote-only filtering, pagination and details.
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -216,5 +216,96 @@ fn the_audit_view_loads_more_pages_until_all_rows_are_shown(cx: &mut TestAppCont
             .map(|_| ())
             .map_err(|error| error.to_string())
     });
+    harness.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn audit_detail_opens_the_selected_record_copies_and_dismisses(cx: &mut TestAppContext) {
+    use super::{audit_record, click_id, page_bounds};
+    use crate::settings::mcp::{
+        AUDIT_COPY_COMMAND_ID, AUDIT_COPY_JSON_ID, AUDIT_DETAIL_CLOSE_ID, AUDIT_DETAIL_ID,
+        AUDIT_ROW_PREFIX, AUDIT_SECTION_ID,
+    };
+    use gpui_kit::{VisualTestContext, px, size};
+
+    let _guard = lock_audit_db();
+    crate::app::window::connections::saved_connections_tests::ensure_storage();
+    let command = format!("echo {}\necho done", "x".repeat(400));
+    let mut call = audit_record(&command);
+    assert_ne!(call.argument_summary, command);
+    call.is_remote = true;
+    call.remote_addr = Some("192.0.2.1:1234".into());
+    let mut denied = audit_record("denied");
+    denied.tool = "list_hosts".into();
+    denied.command_text = None;
+    denied.authorization = AuditAuthorization::Denied;
+    denied.result = AuditResult::Denied;
+    denied.deny_reason = Some("Access denied".into());
+    denied.exit_status = None;
+    denied.output_bytes = None;
+    denied.output_sha256 = None;
+    let (call_id, denied_id) =
+        tterm_core::db::write(|tx| Ok((insert(tx, &call)?, insert(tx, &denied)?)))
+            .expect("insert two different records");
+    call.id = call_id;
+    denied.id = denied_id;
+    let mut harness = harness(cx, AppConfig::default());
+    harness.visual.simulate_resize(size(px(1200.), px(1000.)));
+    let page = open_mcp_tab(&mut harness, MCP_TAB_AUDIT_ID);
+    wait_until("the two audit records to load", || {
+        harness.visual.run_until_parked();
+        harness.visual.update(|window, cx| {
+            window.render_frame(cx);
+            let rows = &page.read(cx).state().audit_rows;
+            rows.contains(&call) && rows.contains(&denied)
+        })
+    });
+
+    let call_row = format!("{AUDIT_ROW_PREFIX}{call_id}");
+    click_id(harness.visual, &call_row);
+    let dialog = page_bounds(harness.visual, AUDIT_DETAIL_ID);
+    let body = page_bounds(harness.visual, "settings-mcp-audit-detail-body");
+    assert!(
+        body.size.height > px(160.),
+        "the body must have room to scroll: {body:?}"
+    );
+    assert!(dialog.size.height <= px(660.));
+    click(harness.visual, AUDIT_COPY_COMMAND_ID);
+    let clipboard = |visual: &mut VisualTestContext| {
+        visual
+            .update(|_, cx| cx.read_from_clipboard().and_then(|item| item.text()))
+            .expect("clipboard text")
+    };
+    assert_eq!(clipboard(harness.visual), command);
+    click(harness.visual, AUDIT_COPY_JSON_ID);
+    assert_eq!(
+        clipboard(harness.visual),
+        serde_json::to_string_pretty(&call).unwrap()
+    );
+    press(harness.visual, "escape");
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(harness.visual.debug_bounds(AUDIT_DETAIL_ID).is_none());
+    page_bounds(harness.visual, AUDIT_SECTION_ID);
+
+    click_id(harness.visual, &format!("{AUDIT_ROW_PREFIX}{denied_id}"));
+    page_bounds(harness.visual, AUDIT_DETAIL_ID);
+    assert!(harness.visual.debug_bounds(AUDIT_COPY_COMMAND_ID).is_none());
+    click(harness.visual, AUDIT_COPY_JSON_ID);
+    assert_eq!(
+        clipboard(harness.visual),
+        serde_json::to_string_pretty(&denied).unwrap()
+    );
+    click(harness.visual, AUDIT_DETAIL_CLOSE_ID);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(harness.visual.debug_bounds(AUDIT_DETAIL_ID).is_none());
+
+    click_id(harness.visual, &call_row);
+    let dialog = page_bounds(harness.visual, AUDIT_DETAIL_ID);
+    let sidebar = super::settings_page::SETTINGS_TAB_GENERAL_ID;
+    assert!(!dialog.contains(&page_bounds(harness.visual, sidebar).center()));
+    click(harness.visual, sidebar);
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    assert!(harness.visual.debug_bounds(AUDIT_DETAIL_ID).is_none());
+    page_bounds(harness.visual, AUDIT_SECTION_ID);
     harness.visual.update(|window, _| window.remove_window());
 }

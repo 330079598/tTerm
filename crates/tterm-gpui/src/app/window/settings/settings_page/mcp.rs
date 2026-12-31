@@ -47,12 +47,12 @@ impl SettingsPage {
         }
     }
 
-    /// Offers Escape to the MCP risk confirmation. Returns whether it consumed it.
-    pub(super) fn dismiss_mcp_dialog(&self, cx: &mut Context<Self>) -> bool {
+    /// Offers Escape to the active MCP dialog. Returns whether it consumed it.
+    pub(super) fn dismiss_mcp_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(setting) = &self.mcp else {
             return false;
         };
-        setting.update(cx, |setting, cx| setting.dismiss_dialog(cx))
+        setting.update(cx, |setting, cx| setting.dismiss_dialog(window, cx))
     }
 }
 

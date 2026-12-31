@@ -6,6 +6,8 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey, TranslationRequest};
 use tterm_core::mcp::audit::{AuditRecord, AuditResult};
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
+use tterm_ui::components::icons::{BAN, CHECK_CIRCLE_2, CLOCK, X_CIRCLE, icon};
+use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -31,11 +33,7 @@ pub(super) fn count_line(page: &McpSetting, theme: Theme, cx: &App) -> Stateful<
         .child(muted_text(theme, text))
 }
 
-pub(super) fn table(
-    page: &mut McpSetting,
-    theme: Theme,
-    cx: &mut Context<McpSetting>,
-) -> AnyElement {
+pub(super) fn table(page: &McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> AnyElement {
     if page.state.audit_rows.is_empty() {
         if page.state.audit_load_error.is_some() {
             return div().into_any_element();
@@ -51,10 +49,9 @@ pub(super) fn table(
             .child(muted_text(theme, empty))
             .into_any_element();
     }
-    let rows = page.state.audit_rows.clone();
     let header = table_header(page, theme, cx);
     let mut table = div().flex().flex_col().gap(px(4.0)).child(header);
-    for record in &rows {
+    for record in &page.state.audit_rows {
         table = table.child(audit_row(page, theme, record, cx));
     }
     if (page.state.audit_rows.len() as u64) < page.state.audit_total {
@@ -63,7 +60,7 @@ pub(super) fn table(
     table.into_any_element()
 }
 
-fn load_more(page: &mut McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> Div {
+fn load_more(page: &McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> Div {
     let label = page.text(cx, keys::mcp::AUDIT_LOAD_MORE);
     let control = button(
         AUDIT_LOAD_MORE_ID,
@@ -83,7 +80,7 @@ fn load_more(page: &mut McpSetting, theme: Theme, cx: &mut Context<McpSetting>) 
     div().flex().justify_center().pt(px(8.0)).child(control)
 }
 
-fn table_header(page: &mut McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> Div {
+fn table_header(page: &McpSetting, theme: Theme, cx: &mut Context<McpSetting>) -> Div {
     let time = page.text(cx, keys::mcp::AUDIT_COL_TIME);
     let client = page.text(cx, keys::mcp::AUDIT_COL_CLIENT);
     let tool = page.text(cx, keys::mcp::AUDIT_COL_TOOL);
@@ -111,7 +108,7 @@ fn table_header(page: &mut McpSetting, theme: Theme, cx: &mut Context<McpSetting
 }
 
 fn audit_row(
-    page: &mut McpSetting,
+    page: &McpSetting,
     theme: Theme,
     record: &AuditRecord,
     cx: &mut Context<McpSetting>,
@@ -133,7 +130,8 @@ fn audit_row(
         keys::mcp::AUDIT_APPROVED_NO
     };
     let approved = page.text(cx, approved_key);
-    let row_id = format!("{AUDIT_ROW_PREFIX}{}", record.id);
+    let id = record.id;
+    let row_id = format!("{AUDIT_ROW_PREFIX}{id}");
     let summary = if record.argument_summary.is_empty() {
         "—".to_string()
     } else {
@@ -143,6 +141,13 @@ fn audit_row(
     div()
         .id(row_id.clone())
         .debug_selector(move || row_id.clone())
+        .role(Role::Button)
+        .aria_label(format!("{time} · {} · {host} · {result}", record.tool))
+        .tab_index(0)
+        .cursor_pointer()
+        .hover(move |style| style.bg(hsla(theme.colors.accent, 0.1)))
+        .focus_visible(move |style| style.bg(hsla(theme.colors.accent, 0.18)))
+        .on_click(cx.listener(move |this, _, window, cx| this.open_audit_detail(id, window, cx)))
         .flex()
         .items_center()
         .gap(px(8.0))
@@ -160,13 +165,17 @@ fn audit_row(
         ))
         .child(column_cell(theme, host, Some(120.0), false, false))
         .child(column_cell(theme, summary, None, true, false))
-        .child(column_cell(theme, result, Some(80.0), false, false))
+        .child(div().w(px(80.0)).flex_none().flex().child(result_badge(
+            theme,
+            record.result,
+            result,
+        )))
         .child(column_cell(theme, duration, Some(80.0), false, false))
         .child(column_cell(theme, approved, Some(64.0), false, false))
 }
 
 fn client_cell(
-    page: &mut McpSetting,
+    page: &McpSetting,
     theme: Theme,
     record: &AuditRecord,
     unknown: &str,
@@ -242,7 +251,7 @@ pub(super) fn muted_text(theme: Theme, text: String) -> Div {
         .child(text)
 }
 
-fn format_timestamp(ms: i64) -> String {
+pub(super) fn format_timestamp(ms: i64) -> String {
     chrono::DateTime::from_timestamp_millis(ms)
         .map(|time| {
             time.with_timezone(&chrono::Local)
@@ -281,7 +290,44 @@ fn host_text(record: &AuditRecord, unknown: &str) -> String {
         .to_string()
 }
 
-fn audit_result_key(result: AuditResult) -> TranslationKey {
+/// The table and details use the same icon and tint, with a readable text label in every theme.
+pub(super) fn result_badge(theme: Theme, result: AuditResult, label: String) -> Div {
+    let (symbol, tint) = result_style(theme, result);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .rounded_full()
+        .px(px(6.0))
+        .py(px(2.0))
+        .bg(hsla(tint, 0.12))
+        .text_size(px(11.0))
+        .line_height(px(16.0))
+        .font_weight(FontWeight(500.0))
+        .text_color(hsla(theme.colors.foreground, 1.0))
+        .whitespace_nowrap()
+        .child(icon(symbol, hsla(tint, 1.0), 12.0))
+        .child(label)
+}
+
+fn result_style(theme: Theme, result: AuditResult) -> (&'static [u8], Hsl) {
+    match result {
+        AuditResult::Success => (CHECK_CIRCLE_2, theme.colors.success),
+        AuditResult::Failure => (X_CIRCLE, theme.colors.destructive),
+        AuditResult::Denied => (BAN, theme.colors.warning),
+        // The primary colour doubles as success in some themes. Keep timeouts distinct.
+        AuditResult::TimedOut => (
+            CLOCK,
+            if theme.uses_dark_variant() {
+                Hsl::new(258.0, 90.0, 66.0)
+            } else {
+                Hsl::new(262.0, 83.0, 58.0)
+            },
+        ),
+    }
+}
+
+pub(super) fn audit_result_key(result: AuditResult) -> TranslationKey {
     match result {
         AuditResult::Success => keys::mcp::AUDIT_RESULT_SUCCESS,
         AuditResult::Failure => keys::mcp::AUDIT_RESULT_FAILURE,
@@ -296,5 +342,34 @@ pub(super) fn non_empty(text: String) -> Option<String> {
         None
     } else {
         Some(trimmed.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tterm_ui::tokens::palette::THEMES;
+
+    #[test]
+    fn audit_results_have_distinct_icons_and_tints_in_all_presets() {
+        for theme in THEMES {
+            let styles = [
+                AuditResult::Success,
+                AuditResult::Failure,
+                AuditResult::Denied,
+                AuditResult::TimedOut,
+            ]
+            .map(|result| result_style(theme, result));
+            for (index, (symbol, tint)) in styles.iter().enumerate() {
+                for (other_symbol, other_tint) in &styles[..index] {
+                    assert_ne!(tint, other_tint, "duplicate audit tint in {}", theme.id);
+                    assert!(
+                        symbol != other_symbol,
+                        "duplicate audit icon in {}",
+                        theme.id
+                    );
+                }
+            }
+        }
     }
 }

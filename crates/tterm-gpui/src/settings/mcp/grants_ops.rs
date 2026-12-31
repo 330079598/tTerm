@@ -44,6 +44,9 @@ fn sorted_selected_host_ids(ui: &GrantsUiState) -> Vec<String> {
 impl McpSetting {
     /// Switches the active MCP settings tab.
     pub(crate) fn select_tab(&mut self, tab: McpSubTab, cx: &mut Context<Self>) {
+        if self.state.active_tab != tab {
+            self.audit_detail = None;
+        }
         self.state.active_tab = tab;
         self.state.grants_ui.close_level_menu();
         cx.notify();
