@@ -12,7 +12,7 @@ import {
   readAppVersion,
 } from "./app-version.mjs"
 
-const ROOT = fileURLToPath(new URL("../../..", import.meta.url))
+const ROOT = fileURLToPath(new URL("../..", import.meta.url))
 const CLI_PATH = fileURLToPath(new URL("./app-version.mjs", import.meta.url))
 
 function runCli(args = []) {

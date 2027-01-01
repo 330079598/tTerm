@@ -6,7 +6,7 @@ import { join, resolve } from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { buildUpdaterManifest } from "../../../.github/scripts/build-updater-manifest.mjs"
+import { buildUpdaterManifest } from "../../.github/scripts/build-updater-manifest.mjs"
 import {
   CHANNELS,
   LINUX_DEB_DEPENDS,
@@ -37,8 +37,8 @@ import {
   verifyReleaseArtifacts,
 } from "./preflight.mjs"
 
-const ROOT = fileURLToPath(new URL("../../../", import.meta.url))
-const PACKAGING_DIR = join(ROOT, "scripts", "packaging", "gpui")
+const ROOT = fileURLToPath(new URL("../../", import.meta.url))
+const PACKAGING_DIR = join(ROOT, "scripts", "packaging")
 const STAGE_DIR = join(ROOT, "target", "gpui-packaging-test", "stage")
 const OUT_DIR = join(ROOT, "target", "gpui-packaging-test", "out")
 
@@ -768,7 +768,7 @@ test("RPM preflight checks staged inputs, the spec plan and the rpmbuild binary"
 
 test("build-linux keeps AppImage/deb on cargo-packager and builds RPM through rpm.mjs", () => {
   const script = readFileSync(join(PACKAGING_DIR, "build-linux.sh"), "utf8")
-  assert.ok(script.includes("node scripts/packaging/gpui/rpm.mjs"))
+  assert.ok(script.includes("node scripts/packaging/rpm.mjs"))
   assert.ok(script.includes("--formats appimage,deb"))
   assert.ok(!script.includes("--formats rpm"))
   assert.ok(!script.includes("RPM_CONFIG"))
@@ -1498,7 +1498,7 @@ test("the prepare job runs the preflight for dry runs and real builds before pac
   assert.ok(preflightJob, "prepare job exists")
   assert.deepEqual(jobNeeds(preflightJob), [])
   assert.equal(jobIf(preflightJob), "", "prepare job is not skipped by dry_run")
-  assert.match(preflightJob, /node scripts\/packaging\/gpui\/preflight\.mjs/)
+  assert.match(preflightJob, /node scripts\/packaging\/preflight\.mjs/)
   assert.match(preflightJob, /--version "\$PACKAGE_VERSION"/)
   assert.match(preflightJob, /--channel "\$PACKAGER_CHANNEL"/)
   assert.match(preflightJob, /build-linux\.sh/)
@@ -1943,7 +1943,7 @@ test("release workflows and packaging scripts sign artifacts with Node instead o
   for (const name of ["build-macos.sh", "build-linux.sh", "build-windows.ps1"]) {
     const source = readFileSync(join(PACKAGING_DIR, name), "utf8")
     assert.ok(
-      source.includes("node scripts/packaging/gpui/sign-artifact.mjs"),
+      source.includes("node scripts/packaging/sign-artifact.mjs"),
       `${name} calls sign-artifact.mjs`
     )
     assert.ok(!source.includes("pnpm tauri signer"), `${name} still calls pnpm tauri signer`)
@@ -1960,7 +1960,7 @@ test("release-main publishes stable releases and the stable updater manifest", (
   assert.match(source, /tags: \['v\*', '!v\*-\*'\]/)
   assert.match(source, /workflow_dispatch:[\s\S]*?dry_run:[\s\S]*?default: true/)
   assert.match(source, /group: release-production/)
-  assert.ok(source.includes("scripts/packaging/gpui/app-version.mjs"))
+  assert.ok(source.includes("scripts/packaging/app-version.mjs"))
   assert.ok(!source.includes("package.json"))
   assert.ok(source.includes("git merge-base --is-ancestor"))
   assert.ok(source.includes(".github/scripts/generate-release-notes.mjs"))
@@ -1980,7 +1980,7 @@ test("release-dev-beta computes the next beta tag and publishes both beta-dev ma
   assert.match(source, /branches: \['dev-beta'\]/)
   assert.match(source, /workflow_dispatch:[\s\S]*?dry_run:[\s\S]*?default: true/)
   assert.match(source, /group: release-dev-beta/)
-  assert.ok(source.includes("scripts/packaging/gpui/app-version.mjs"))
+  assert.ok(source.includes("scripts/packaging/app-version.mjs"))
   assert.ok(!source.includes("package.json"))
   assert.match(source, /git ls-remote --refs --tags origin "v\$\{BETA_BASE\}-beta\.\*"/)
   assert.ok(source.includes('BETA_VERSION="${BETA_BASE}-beta.$(( ${LATEST_BETA:-0} + 1 ))"'))

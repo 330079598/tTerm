@@ -8,7 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 
 const script = fileURLToPath(new URL("./arch/publish-aur.sh", import.meta.url))
 const workflow = (name) =>
-  readFileSync(new URL(`../../../.github/workflows/release-${name}.yml`, import.meta.url), "utf8")
+  readFileSync(new URL(`../../.github/workflows/release-${name}.yml`, import.meta.url), "utf8")
 
 test("only opted-in stable tags can publish to AUR after the stable release", () => {
   const source = workflow("main")
@@ -25,7 +25,7 @@ test("only opted-in stable tags can publish to AUR after the stable release", ()
   assert.match(publish, /needs: \[prepare, prepare-aur, publish-stable-manifest\]/)
   assert.match(publish, /environment: aur/)
   assert.match(publish, /secrets\.AUR_SSH_PRIVATE_KEY/)
-  assert.match(publish, /bash scripts\/packaging\/gpui\/arch\/publish-aur\.sh/)
+  assert.match(publish, /bash scripts\/packaging\/arch\/publish-aur\.sh/)
   assert.doesNotMatch(publish, /makepkg --|contents: write/)
   for (const channel of ["dev-beta", "gpui"]) {
     assert.doesNotMatch(workflow(channel), /publish-aur|AUR_ENABLED|AUR_SSH_PRIVATE_KEY/)

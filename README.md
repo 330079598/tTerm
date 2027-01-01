@@ -62,7 +62,7 @@ sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
 
 Launch tTerm from the applications menu or run `tterm`. To upgrade, download the new package and install it the same way. To uninstall, run `sudo pacman -R tterm-bin`.
 
-You can also save the [PKGBUILD](scripts/packaging/gpui/arch/PKGBUILD) in an empty directory, review the pinned version and run `makepkg -si` as a regular user. This verifies and packages the prebuilt binary without compiling Rust. The repository recipe pins one GPUI build. Each release ships its own matching recipe.
+You can also save the [PKGBUILD](scripts/packaging/arch/PKGBUILD) in an empty directory, review the pinned version and run `makepkg -si` as a regular user. This verifies and packages the prebuilt binary without compiling Rust. The repository recipe pins one GPUI build. Each release ships its own matching recipe.
 
 ### macOS: first launch says "tTerm is damaged and can't be opened"
 

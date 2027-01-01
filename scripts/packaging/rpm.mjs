@@ -5,7 +5,7 @@
 // this script builds the package with the rpmbuild installed by the rpm
 // package on Ubuntu.
 //
-//   node scripts/packaging/gpui/rpm.mjs \
+//   node scripts/packaging/rpm.mjs \
 //     --version 0.8.3-beta.1 --channel production --arch x86_64 \
 //     --stage-dir staging --out-dir packages --work-dir rpmbuild
 
@@ -31,7 +31,7 @@ const DEFAULT_LICENSE = "MIT"
 const DEFAULT_RELEASE = "1"
 const DEFAULT_RPMBUILD = "rpmbuild"
 
-const USAGE = `Usage: node scripts/packaging/gpui/rpm.mjs [options]
+const USAGE = `Usage: node scripts/packaging/rpm.mjs [options]
 
 Builds the Linux RPM with the system rpmbuild.
 

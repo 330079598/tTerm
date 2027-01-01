@@ -1,9 +1,9 @@
 # Builds the Windows GPUI NSIS installer and signs it for the updater.
 #
-#   ./scripts/packaging/gpui/build-windows.ps1 -Version 0.8.3
-#   ./scripts/packaging/gpui/build-windows.ps1 -Version 0.8.3 -DryRun
-#   ./scripts/packaging/gpui/build-windows.ps1 -Version 0.8.3 -Preflight
-#   ./scripts/packaging/gpui/build-windows.ps1 -Version 0.8.3 -RequireSigning
+#   ./scripts/packaging/build-windows.ps1 -Version 0.8.3
+#   ./scripts/packaging/build-windows.ps1 -Version 0.8.3 -DryRun
+#   ./scripts/packaging/build-windows.ps1 -Version 0.8.3 -Preflight
+#   ./scripts/packaging/build-windows.ps1 -Version 0.8.3 -RequireSigning
 #
 # The product identity, the cargo-packager configuration and the installer
 # name come from packager-config.mjs, so the file this script produces is the
@@ -25,11 +25,11 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-$RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).ProviderPath
+$RepositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '../..')).ProviderPath
 Set-Location $RepositoryRoot
 
 if (-not $Version) {
-    $Version = (& node scripts/packaging/gpui/app-version.mjs)
+    $Version = (& node scripts/packaging/app-version.mjs)
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the version from crates/tterm-gpui/Cargo.toml.' }
     $Version = ($Version | Out-String).Trim()
 }
@@ -65,7 +65,7 @@ function Invoke-PackagerNode {
 $TargetTriple = 'x86_64-pc-windows-msvc'
 $identityJson = Invoke-PackagerNode `
     -Environment @{ GPUI_CHANNEL = $Channel } `
-    -Code "import { CHANNELS } from './scripts/packaging/gpui/packager-config.mjs'; const identity = CHANNELS[process.env.GPUI_CHANNEL]; process.stdout.write(JSON.stringify({ mainBinary: identity.mainBinary, productName: identity.productName }))"
+    -Code "import { CHANNELS } from './scripts/packaging/packager-config.mjs'; const identity = CHANNELS[process.env.GPUI_CHANNEL]; process.stdout.write(JSON.stringify({ mainBinary: identity.mainBinary, productName: identity.productName }))"
 $identity = $identityJson | ConvertFrom-Json
 $MainBinary = $identity.mainBinary
 $ProductName = $identity.productName
@@ -83,14 +83,14 @@ New-Item -ItemType Directory -Path $StageDir, $OutDir, $BuildRoot -Force | Out-N
 
 $ExpectedInstallerName = Invoke-PackagerNode `
     -Environment @{ GPUI_PRODUCT_NAME = $ProductName; GPUI_PACKAGE_VERSION = $Version; GPUI_ARCH = $Arch } `
-    -Code "import { expectedUpdaterArtifactName } from './scripts/packaging/gpui/packager-config.mjs'; process.stdout.write(expectedUpdaterArtifactName({ productName: process.env.GPUI_PRODUCT_NAME, version: process.env.GPUI_PACKAGE_VERSION, platform: 'windows', arch: process.env.GPUI_ARCH, format: 'nsis' }))"
+    -Code "import { expectedUpdaterArtifactName } from './scripts/packaging/packager-config.mjs'; process.stdout.write(expectedUpdaterArtifactName({ productName: process.env.GPUI_PRODUCT_NAME, version: process.env.GPUI_PACKAGE_VERSION, platform: 'windows', arch: process.env.GPUI_ARCH, format: 'nsis' }))"
 $Installer = Join-Path $OutDir $ExpectedInstallerName
 
 function Write-PackagerConfig {
-    & node scripts/packaging/gpui/preflight.mjs --version $Version --channel $Channel
+    & node scripts/packaging/preflight.mjs --version $Version --channel $Channel
     if ($LASTEXITCODE -ne 0) { throw 'GPUI release preflight failed.' }
     Write-Host '[build-windows] Writing the cargo-packager configuration.'
-    node scripts/packaging/gpui/packager-config.mjs `
+    node scripts/packaging/packager-config.mjs `
         --platform windows `
         --arch $Arch `
         --version $Version `
@@ -175,7 +175,7 @@ if (Test-Path -LiteralPath $BuiltBinary) {
 & ./scripts/prepare-conpty.ps1 -Architecture x86_64 -TestDirectory $StageDir
 Copy-Item -LiteralPath (Join-Path $RepositoryRoot 'crates/tterm-gpui/resources/conpty-LICENSE.txt') `
     -Destination (Join-Path $StageDir 'conpty-LICENSE.txt') -Force
-node scripts/packaging/gpui/gen-third-party-notices.mjs --out (Join-Path $StageDir 'THIRD-PARTY-NOTICES.txt')
+node scripts/packaging/gen-third-party-notices.mjs --out (Join-Path $StageDir 'THIRD-PARTY-NOTICES.txt')
 if ($LASTEXITCODE -ne 0) { throw 'Third-party notices generation failed.' }
 
 foreach ($resource in @('conpty.dll', 'OpenConsole.exe', 'conpty-LICENSE.txt', 'THIRD-PARTY-NOTICES.txt')) {
@@ -186,7 +186,7 @@ foreach ($resource in @('conpty.dll', 'OpenConsole.exe', 'conpty-LICENSE.txt', '
     }
 }
 
-& node scripts/packaging/gpui/preflight.mjs `
+& node scripts/packaging/preflight.mjs `
     --version $Version `
     --channel $Channel `
     --platform windows `
@@ -217,7 +217,7 @@ if (-not (Test-Path -LiteralPath $Installer -PathType Leaf) -or
 if ($env:TAURI_SIGNING_PRIVATE_KEY -or $env:TAURI_SIGNING_PRIVATE_KEY_PATH) {
     Write-Host "[build-windows] Signing $ExpectedInstallerName with the updater key."
     # The key and its password come from the environment; never echo them.
-    & node scripts/packaging/gpui/sign-artifact.mjs --app-version $Version $Installer
+    & node scripts/packaging/sign-artifact.mjs --app-version $Version $Installer
     if ($LASTEXITCODE -ne 0) { throw 'Updater signing failed.' }
     if (-not (Test-Path -LiteralPath "$Installer.sig")) {
         throw "The updater signature $Installer.sig was not written."

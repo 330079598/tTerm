@@ -4,15 +4,15 @@
 // call this instead of parsing the crate manifest or a JavaScript manifest
 // themselves.
 //
-//   node scripts/packaging/gpui/app-version.mjs
-//   node scripts/packaging/gpui/app-version.mjs --base
-//   node scripts/packaging/gpui/app-version.mjs --next-patch
+//   node scripts/packaging/app-version.mjs
+//   node scripts/packaging/app-version.mjs --base
+//   node scripts/packaging/app-version.mjs --next-patch
 
 import { readFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const DEFAULT_ROOT = fileURLToPath(new URL("../../..", import.meta.url))
+const DEFAULT_ROOT = fileURLToPath(new URL("../..", import.meta.url))
 
 /**
  * Reads the `[package]` version from Cargo.toml text, ignoring every other

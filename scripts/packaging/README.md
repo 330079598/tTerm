@@ -31,21 +31,21 @@ updater file names are not duplicated in the shell and PowerShell code.
 macOS:
 
 ```sh
-./scripts/packaging/gpui/build-macos.sh \
+./scripts/packaging/build-macos.sh \
   --arch aarch64 --version 0.8.3 --channel production
 ```
 
 Windows (PowerShell):
 
 ```powershell
-./scripts/packaging/gpui/build-windows.ps1 `
+./scripts/packaging/build-windows.ps1 `
   -Version 0.8.3 -Channel production -Arch x86_64
 ```
 
 Linux:
 
 ```sh
-./scripts/packaging/gpui/build-linux.sh --version 0.8.3 --channel production
+./scripts/packaging/build-linux.sh --version 0.8.3 --channel production
 ```
 
 Common options are `--stage-dir` / `-StageDir`, `--out-dir` / `-OutDir`,
@@ -94,7 +94,7 @@ AppImage/deb rename sees more than one candidate.
 macOS and Windows:
 
 ```sh
-node scripts/packaging/gpui/rpm.mjs \
+node scripts/packaging/rpm.mjs \
   --version 0.8.3-beta.1 --channel production --arch x86_64 \
   --stage-dir target/gpui-packaging/linux-x86_64/stage \
   --out-dir target/gpui-packaging/linux-x86_64/out \
@@ -118,7 +118,7 @@ Alacritty, Lucide, xterm.js addons, iTerm2-Color-Schemes, the Bash and Git logos
 The packaging scripts run it into the staging directory:
 
 ```sh
-node scripts/packaging/gpui/gen-third-party-notices.mjs --out staging/THIRD-PARTY-NOTICES.txt
+node scripts/packaging/gen-third-party-notices.mjs --out staging/THIRD-PARTY-NOTICES.txt
 ```
 
 `--json <path>` writes the structured data instead, and `--targets` narrows the
@@ -134,7 +134,7 @@ the password when the key has one:
 - `TAURI_SIGNING_PRIVATE_KEY_PATH`: a path to the key file.
 - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: the key password.
 
-The scripts call `node scripts/packaging/gpui/sign-artifact.mjs --app-version
+The scripts call `node scripts/packaging/sign-artifact.mjs --app-version
 <version> <artifact>` and write `<artifact>.sig` next to every updater
 artifact: the macOS
 `.app.tar.gz`, the Windows NSIS installer, and the Linux AppImage, deb and RPM.
@@ -179,8 +179,8 @@ as a regular user on Ubuntu 24.04. Use the same version for both steps.
 
 ```sh
 sudo apt-get install -y makepkg pacman-package-manager libarchive-tools fakeroot zstd
-node scripts/packaging/gpui/arch.mjs build 0.8.3 target/gpui-packaging/linux-x86_64/out
-node scripts/packaging/gpui/arch.mjs verify 0.8.3 target/gpui-packaging/linux-x86_64/out
+node scripts/packaging/arch.mjs build 0.8.3 target/gpui-packaging/linux-x86_64/out
+node scripts/packaging/arch.mjs verify 0.8.3 target/gpui-packaging/linux-x86_64/out
 ```
 
 The build pins the production RPM and tagged MIT license by SHA-256 in a copy
@@ -198,7 +198,7 @@ recipe from a published release.
 
 ### Publishing tterm-bin to the AUR
 
-The [stable workflow](../../../.github/workflows/release-main.yml) can publish
+The [stable workflow](../../.github/workflows/release-main.yml) can publish
 `tterm-bin` to the [AUR](https://wiki.archlinux.org/title/AUR_submission_guidelines).
 It is disabled by default. Only runs on the matching `vX.Y.Z` tag in
 `330079598/tTerm` qualify. Dry runs, dispatches on branches and prereleases

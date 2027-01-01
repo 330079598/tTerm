@@ -32,7 +32,7 @@ jobs:
           node-version: lts/*
 
       - name: Test the GPUI packaging scripts
-        run: node --test scripts/packaging/gpui/*.test.mjs
+        run: node --test scripts/packaging/*.test.mjs
 
       - name: Test the updater manifest builder
         run: node --test .github/scripts/build-updater-manifest.test.mjs
@@ -48,8 +48,8 @@ jobs:
         run: |
           set -euo pipefail
 
-          VERSION="$(node scripts/packaging/gpui/app-version.mjs)"
-          BETA_BASE="$(node scripts/packaging/gpui/app-version.mjs --next-patch)"
+          VERSION="$(node scripts/packaging/app-version.mjs)"
+          BETA_BASE="$(node scripts/packaging/app-version.mjs --next-patch)"
 
           LATEST_BETA="$(
             git ls-remote --refs --tags origin "v${BETA_BASE}-beta.*" |
@@ -96,7 +96,7 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ steps.version.outputs.version }}
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --version "$PACKAGE_VERSION" \
             --channel production
 
@@ -141,7 +141,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.version }}
         run: |
           mkdir -p target
-          ./scripts/packaging/gpui/build-linux.sh \
+          ./scripts/packaging/build-linux.sh \
             --arch x86_64 \
             --version "$PACKAGE_VERSION" \
             --channel production \
@@ -293,7 +293,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          ./scripts/packaging/gpui/build-macos.sh \
+          ./scripts/packaging/build-macos.sh \
             --preflight \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -305,7 +305,7 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: |
-          ./scripts/packaging/gpui/build-linux.sh \
+          ./scripts/packaging/build-linux.sh \
             --dry-run \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -317,7 +317,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          ./scripts/packaging/gpui/build-windows.ps1 `
+          ./scripts/packaging/build-windows.ps1 `
             -Preflight `
             -Version "${{ needs.prepare.outputs.version }}" `
             -Channel "production" `
@@ -340,7 +340,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
         run: |
-          ./scripts/packaging/gpui/build-macos.sh \
+          ./scripts/packaging/build-macos.sh \
             --require-signing \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -355,7 +355,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          ./scripts/packaging/gpui/build-linux.sh \
+          ./scripts/packaging/build-linux.sh \
             --require-signing \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -370,7 +370,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          ./scripts/packaging/gpui/build-windows.ps1 `
+          ./scripts/packaging/build-windows.ps1 `
             -RequireSigning `
             -Version "${{ needs.prepare.outputs.version }}" `
             -Channel "production" `
@@ -382,7 +382,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-platform "macos/${{ matrix.arch }}" \
             --version "${{ needs.prepare.outputs.version }}" \
             --channel production \
@@ -392,7 +392,7 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-platform "linux/${{ matrix.arch }}" \
             --version "${{ needs.prepare.outputs.version }}" \
             --channel production \
@@ -400,13 +400,13 @@ jobs:
 
       - name: Package the verified Linux build for Arch
         if: matrix.platform == 'linux'
-        run: node scripts/packaging/gpui/arch.mjs build "${{ needs.prepare.outputs.version }}" gpui-packages
+        run: node scripts/packaging/arch.mjs build "${{ needs.prepare.outputs.version }}" gpui-packages
 
       - name: Verify the Windows installer and updater signature
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          node scripts/packaging/gpui/preflight.mjs `
+          node scripts/packaging/preflight.mjs `
             --verify-platform "windows/${{ matrix.arch }}" `
             --version "${{ needs.prepare.outputs.version }}" `
             --channel production `
@@ -461,13 +461,13 @@ jobs:
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-release \
             --include-dmg \
             --version "$PACKAGE_VERSION" \
             --channel production \
             --package-dir release-packages
-          node scripts/packaging/gpui/arch.mjs verify "$PACKAGE_VERSION" release-packages
+          node scripts/packaging/arch.mjs verify "$PACKAGE_VERSION" release-packages
 
       # The release stays a draft until every verified file is attached. A
       # failed upload deletes a release created by this run instead of leaving
@@ -551,7 +551,7 @@ jobs:
         shell: bash
         run: |
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > release-assets.txt
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-asset-list release-assets.txt \
             --include-dmg \
             --version "$PACKAGE_VERSION" \

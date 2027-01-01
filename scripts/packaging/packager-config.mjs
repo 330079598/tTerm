@@ -4,13 +4,13 @@
 // and version: only the product identity differs between production and
 // gpui-dev, and the version comes from the release tag.
 //
-//   node scripts/packaging/gpui/packager-config.mjs \
+//   node scripts/packaging/packager-config.mjs \
 //     --platform windows --arch x86_64 --version 0.8.3 \
 //     --stage-dir staging --out-dir packages --out packager.json
 //
 // The AppImage, deb, app, dmg and NSIS output targets cargo-packager 0.11.8
-// and the layout scripts/packaging/gpui/README.md describes. The Linux rpm
-// block is metadata for scripts/packaging/gpui/rpm.mjs, which builds the RPM
+// and the layout scripts/packaging/README.md describes. The Linux rpm
+// block is metadata for scripts/packaging/rpm.mjs, which builds the RPM
 // with system rpmbuild because cargo-packager 0.11.8 has no RPM backend.
 // expectedUpdaterArtifactName names the files the same way
 // .github/scripts/build-updater-manifest.mjs matches them, so a packaging job
@@ -19,7 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { dirname, join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
-import { LINUX_ICON_SIZES } from "../../app-icon/art.mjs"
+import { LINUX_ICON_SIZES } from "../app-icon/art.mjs"
 
 /** The cargo-packager release whose JSON schema and NSIS template this emits. */
 export const PACKAGER_VERSION = "0.11.8"
@@ -133,9 +133,9 @@ const WINDOWS_RESOURCE_FILES = [
 ]
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
-const REPOSITORY_ROOT = resolve(SCRIPT_DIR, "..", "..", "..")
+const REPOSITORY_ROOT = resolve(SCRIPT_DIR, "..", "..")
 
-const USAGE = `Usage: node scripts/packaging/gpui/packager-config.mjs [options]
+const USAGE = `Usage: node scripts/packaging/packager-config.mjs [options]
 
 Writes the cargo-packager ${PACKAGER_VERSION} configuration for one GPUI target.
 
@@ -409,7 +409,7 @@ export function buildPackagerConfig({
 
   if (platform === "windows") {
     const icons = join(root, "crates", "tterm-gpui", "resources", "icons")
-    const nsisDir = join(root, "scripts", "packaging", "gpui", "windows")
+    const nsisDir = join(root, "scripts", "packaging", "windows")
     config.icons = [join(icons, "icon.ico")]
     // ConPTY ships next to the executable, like tauri.windows.conf.json's
     // bundle.resources does, plus the notices every package has to carry.

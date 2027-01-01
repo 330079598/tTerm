@@ -19,8 +19,8 @@ coding agents alike, so read it before your first pull request.
 
 The scripts have zero Node dependencies, so there is no install step. Updater
 signatures use the existing minisign key through
-`node scripts/packaging/gpui/sign-artifact.mjs`; see
-[the packaging README](./scripts/packaging/gpui/README.md) for the variables.
+`node scripts/packaging/sign-artifact.mjs`; see
+[the packaging README](./scripts/packaging/README.md) for the variables.
 
 ## Build and run
 
@@ -39,8 +39,8 @@ To build the release binary:
 cargo build --release -p tterm-gpui
 ```
 
-The installers are built by the platform scripts in `scripts/packaging/gpui/`;
-see [their README](./scripts/packaging/gpui/README.md) for the pinned
+The installers are built by the platform scripts in `scripts/packaging/`;
+see [their README](./scripts/packaging/README.md) for the pinned
 `cargo-packager` version and the macOS signing and notarization variables.
 
 ## Checks
@@ -49,7 +49,7 @@ Every change must pass these. CI runs them in `.github/workflows/check.yml`,
 with clippy and the Rust tests on Linux, Windows and macOS.
 
 ```bash
-node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
+node scripts/tokens/generate.mjs --check && node scripts/check-file-size.mjs && node --test scripts/perf/*.test.mjs scripts/packaging/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 cargo fmt --all --check && cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 ```
 
@@ -79,7 +79,7 @@ split a file that is already too big.
 ## Scripts
 
 ```bash
-node --test scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs  # Script, performance, packaging and release tooling tests
+node --test scripts/perf/*.test.mjs scripts/packaging/*.test.mjs scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs  # Script, performance, packaging and release tooling tests
 node scripts/check-file-size.mjs       # File size limits
 node scripts/tokens/generate.mjs --check  # tterm-ui constants match tokens.json
 node scripts/tokens/generate.mjs       # Regenerate them from crates/tterm-ui/tokens.json
@@ -158,4 +158,4 @@ GitHub Actions builds and publishes releases:
   verifying terminal parsing or rendering performance.
 
 The packaging contract, signing variables and updater manifest names are in
-`scripts/packaging/gpui/README.md` and `.github/workflows/release-gpui.yml`.
+`scripts/packaging/README.md` and `.github/workflows/release-gpui.yml`.

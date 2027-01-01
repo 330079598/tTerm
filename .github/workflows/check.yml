@@ -42,7 +42,7 @@ jobs:
 
       - name: Test
         run: >-
-          node --test scripts/perf/*.test.mjs scripts/packaging/gpui/*.test.mjs
+          node --test scripts/perf/*.test.mjs scripts/packaging/*.test.mjs
           scripts/app-icon/*.test.mjs .github/scripts/*.test.mjs
 
   rust-fmt:

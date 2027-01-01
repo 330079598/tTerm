@@ -8,7 +8,7 @@ import { readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
-import { buildUpdaterManifest } from "../../../.github/scripts/build-updater-manifest.mjs"
+import { buildUpdaterManifest } from "../../.github/scripts/build-updater-manifest.mjs"
 import {
   CHANNELS,
   LINUX_DEB_DEPENDS,
@@ -19,7 +19,7 @@ import {
 import { createRpmPlan } from "./rpm.mjs"
 
 const SCRIPT_DIR = fileURLToPath(new URL(".", import.meta.url))
-const DEFAULT_ROOT = resolve(SCRIPT_DIR, "..", "..", "..")
+const DEFAULT_ROOT = resolve(SCRIPT_DIR, "..", "..")
 
 /** The four platform/architecture targets every release builds. */
 export const RELEASE_TARGETS = [
@@ -236,7 +236,7 @@ function checkWindowsResources({ config, root, problems }) {
       problems.push(`windows: NSIS template is missing ${marker}.`)
     }
   }
-  const hooks = join(root, "scripts", "packaging", "gpui", "windows", "hooks.nsh")
+  const hooks = join(root, "scripts", "packaging", "windows", "hooks.nsh")
   if (!isNonEmptyFile(hooks)) {
     problems.push(`windows: hooks.nsh is missing: ${hooks}.`)
   }
@@ -393,12 +393,12 @@ function checkManifestContract({ version, channel, problems }) {
 }
 
 function checkScripts({ root, problems }) {
-  const linuxPath = join(root, "scripts", "packaging", "gpui", "build-linux.sh")
+  const linuxPath = join(root, "scripts", "packaging", "build-linux.sh")
   if (!isNonEmptyFile(linuxPath)) {
     problems.push(`packaging script is missing: ${linuxPath}.`)
   } else {
     const linuxScript = readFileSync(linuxPath, "utf8")
-    if (!linuxScript.includes("node scripts/packaging/gpui/rpm.mjs")) {
+    if (!linuxScript.includes("node scripts/packaging/rpm.mjs")) {
       problems.push("build-linux.sh must build RPM through rpm.mjs.")
     }
     if (!linuxScript.includes("--formats appimage,deb")) {
@@ -413,7 +413,7 @@ function checkScripts({ root, problems }) {
     ["build-macos.sh", ["--preflight", "--dry-run", "--require-signing"]],
     ["build-windows.ps1", ["-Preflight", "-DryRun", "-RequireSigning"]],
   ]) {
-    const path = join(root, "scripts", "packaging", "gpui", name)
+    const path = join(root, "scripts", "packaging", name)
     if (!isNonEmptyFile(path)) {
       problems.push(`packaging script is missing: ${path}.`)
       continue
@@ -480,7 +480,7 @@ function checkTargetContract({
       problems.push("macos: Info.plist is missing.")
     }
     if (
-      !isNonEmptyFile(join(root, "scripts", "packaging", "gpui", "gen-third-party-notices.mjs"))
+      !isNonEmptyFile(join(root, "scripts", "packaging", "gen-third-party-notices.mjs"))
     ) {
       problems.push("third-party notice generator is missing.")
     }
@@ -497,7 +497,7 @@ function checkTargetContract({
       outDir,
       problems,
     })
-    if (!isNonEmptyFile(join(root, "scripts", "packaging", "gpui", "rpm.mjs"))) {
+    if (!isNonEmptyFile(join(root, "scripts", "packaging", "rpm.mjs"))) {
       problems.push("linux: rpm.mjs is missing.")
     }
   }
@@ -758,14 +758,14 @@ export function verifyReleaseAssetNames({
 }
 
 const USAGE = `Usage:
-  node scripts/packaging/gpui/preflight.mjs --version <ver> [--channel production|gpui-dev]
-  node scripts/packaging/gpui/preflight.mjs --version <ver> --channel <channel> \\
+  node scripts/packaging/preflight.mjs --version <ver> [--channel production|gpui-dev]
+  node scripts/packaging/preflight.mjs --version <ver> --channel <channel> \\
     --platform <platform> --arch <arch> --stage-dir <dir> [--out-dir <dir>]
-  node scripts/packaging/gpui/preflight.mjs --version <ver> --channel <channel> \\
+  node scripts/packaging/preflight.mjs --version <ver> --channel <channel> \\
     --verify-platform <platform/arch> --package-dir <dir>
-  node scripts/packaging/gpui/preflight.mjs --version <ver> --channel <channel> \\
+  node scripts/packaging/preflight.mjs --version <ver> --channel <channel> \\
     --verify-release --package-dir <dir> [--include-dmg]
-  node scripts/packaging/gpui/preflight.mjs --version <ver> --channel <channel> \\
+  node scripts/packaging/preflight.mjs --version <ver> --channel <channel> \\
     --verify-asset-list <file> [--include-dmg]
 
 Options:

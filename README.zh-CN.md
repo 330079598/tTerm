@@ -62,7 +62,7 @@ sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
 
 从应用菜单或用 `tterm` 启动。升级时下载新包，再执行同一条安装命令。卸载用 `sudo pacman -R tterm-bin`。
 
-也可以将 [PKGBUILD](scripts/packaging/gpui/arch/PKGBUILD) 单独保存到空目录，检查其中的版本后，以普通用户执行 `makepkg -si`。这会校验并打包预编译程序，无需编译 Rust。仓库中的配方固定到一个 GPUI 版本，发布页附带的配方对应各自的版本。
+也可以将 [PKGBUILD](scripts/packaging/arch/PKGBUILD) 单独保存到空目录，检查其中的版本后，以普通用户执行 `makepkg -si`。这会校验并打包预编译程序，无需编译 Rust。仓库中的配方固定到一个 GPUI 版本，发布页附带的配方对应各自的版本。
 
 ### macOS：首次打开提示“tTerm 已损坏，无法打开”
 

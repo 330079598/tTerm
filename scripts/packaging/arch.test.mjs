@@ -33,7 +33,7 @@ for (const [version, pkgver, rpm] of [
       `https://github.com/330079598/tTerm/releases/download/v${version}/${rpm}`,
       `tterm-${version}-LICENSE::https://raw.githubusercontent.com/330079598/tTerm/v${version}/LICENSE`,
       createHash("sha256").update("release RPM").digest("hex"),
-      createHash("sha256").update(readFileSync(new URL("../../../LICENSE", import.meta.url))).digest("hex"),
+      createHash("sha256").update(readFileSync(new URL("../../LICENSE", import.meta.url))).digest("hex"),
       `tterm=${pkgver}`,
       "tterm",
     ])

@@ -2,14 +2,14 @@
 #
 # Builds the macOS GPUI application, its DMG and the updater archive.
 #
-#   ./scripts/packaging/gpui/build-macos.sh --arch aarch64 --version 0.8.3
+#   ./scripts/packaging/build-macos.sh --arch aarch64 --version 0.8.3
 #
 # The product identity, the cargo-packager configuration and the artifact
 # names come from packager-config.mjs, so the files this script produces are
 # the files .github/scripts/build-updater-manifest.mjs looks for.
 set -euo pipefail
 
-REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPOSITORY_ROOT"
 
 PLATFORM="macos"
@@ -47,7 +47,7 @@ require_binary_sdk() {
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/packaging/gpui/build-macos.sh [options]
+Usage: scripts/packaging/build-macos.sh [options]
 
 Options:
   --arch aarch64|x86_64   Target architecture (default: the host architecture).
@@ -169,7 +169,7 @@ case "$CHANNEL" in
 esac
 
 if [[ -z "${VERSION:-}" ]]; then
-  VERSION="$(node scripts/packaging/gpui/app-version.mjs)" || fail 'Could not read the version from crates/tterm-gpui/Cargo.toml.'
+  VERSION="$(node scripts/packaging/app-version.mjs)" || fail 'Could not read the version from crates/tterm-gpui/Cargo.toml.'
 fi
 
 PACKAGER_BIN="${PACKAGER_BIN:-cargo-packager}"
@@ -191,7 +191,7 @@ esac
 
 node_identity() {
   GPUI_CHANNEL="$CHANNEL" node --input-type=module -e '
-    import { CHANNELS } from "./scripts/packaging/gpui/packager-config.mjs"
+    import { CHANNELS } from "./scripts/packaging/packager-config.mjs"
     const identity = CHANNELS[process.env.GPUI_CHANNEL]
     process.stdout.write([identity.mainBinary, identity.productName].join("\n"))
   '
@@ -200,7 +200,7 @@ node_identity() {
 expected_artifact() {
   GPUI_PRODUCT_NAME="$PRODUCT_NAME" GPUI_PACKAGE_VERSION="$VERSION" GPUI_ARCH="$ARCH" \
     GPUI_FORMAT="$1" node --input-type=module -e '
-      import { expectedUpdaterArtifactName } from "./scripts/packaging/gpui/packager-config.mjs"
+      import { expectedUpdaterArtifactName } from "./scripts/packaging/packager-config.mjs"
       process.stdout.write(expectedUpdaterArtifactName({
         productName: process.env.GPUI_PRODUCT_NAME,
         version: process.env.GPUI_PACKAGE_VERSION,
@@ -228,9 +228,9 @@ printf '[build-macos] %s %s, channel %s, target %s.\n' "$PRODUCT_NAME" "$VERSION
 mkdir -p "$STAGE_DIR" "$OUT_DIR" "$(dirname "$CONFIG_PATH")"
 
 write_config() {
-  node scripts/packaging/gpui/preflight.mjs --version "$VERSION" --channel "$CHANNEL"
+  node scripts/packaging/preflight.mjs --version "$VERSION" --channel "$CHANNEL"
   printf '[build-macos] Writing the cargo-packager configuration.\n'
-  node scripts/packaging/gpui/packager-config.mjs \
+  node scripts/packaging/packager-config.mjs \
     --platform "$PLATFORM" \
     --arch "$ARCH" \
     --version "$VERSION" \
@@ -282,9 +282,9 @@ chmod +x "$STAGED_BINARY"
 require_binary_sdk "$STAGED_BINARY"
 
 printf '[build-macos] Writing THIRD-PARTY-NOTICES.txt.\n'
-node scripts/packaging/gpui/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
+node scripts/packaging/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
 
-node scripts/packaging/gpui/preflight.mjs \
+node scripts/packaging/preflight.mjs \
   --version "$VERSION" \
   --channel "$CHANNEL" \
   --platform "$PLATFORM" \
@@ -405,7 +405,7 @@ sign_artifact() {
   [[ -f "$artifact" ]] || fail "Cannot sign the missing artifact $artifact."
   printf '[build-macos] Signing %s with the updater key.\n' "$(basename "$artifact")"
   # The key and its password come from the environment; never echo them.
-  node scripts/packaging/gpui/sign-artifact.mjs --app-version "$VERSION" "$artifact"
+  node scripts/packaging/sign-artifact.mjs --app-version "$VERSION" "$artifact"
 }
 
 if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then

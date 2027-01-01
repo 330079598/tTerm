@@ -5,14 +5,14 @@
 # backend. RPM rejects the "-" of a SemVer prerelease, so the RPM spec splits
 # 0.8.3-beta.1 into version 0.8.3 plus release beta.1.
 #
-#   ./scripts/packaging/gpui/build-linux.sh --version 0.8.3
+#   ./scripts/packaging/build-linux.sh --version 0.8.3
 #
 # The product identity, the cargo-packager configuration and the artifact
 # names come from packager-config.mjs, so the files this script produces are
 # the files .github/scripts/build-updater-manifest.mjs looks for.
 set -euo pipefail
 
-REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+REPOSITORY_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$REPOSITORY_ROOT"
 
 PLATFORM="linux"
@@ -24,7 +24,7 @@ fail() {
 
 usage() {
   cat <<'USAGE'
-Usage: scripts/packaging/gpui/build-linux.sh [options]
+Usage: scripts/packaging/build-linux.sh [options]
 
 Options:
   --arch x86_64           Target architecture (only x86_64 for now).
@@ -164,7 +164,7 @@ case "$CHANNEL" in
 esac
 
 if [[ -z "${VERSION:-}" ]]; then
-  VERSION="$(node scripts/packaging/gpui/app-version.mjs)" || fail 'Could not read the version from crates/tterm-gpui/Cargo.toml.'
+  VERSION="$(node scripts/packaging/app-version.mjs)" || fail 'Could not read the version from crates/tterm-gpui/Cargo.toml.'
 fi
 
 PACKAGER_BIN="${PACKAGER_BIN:-cargo-packager}"
@@ -188,7 +188,7 @@ TARGET_TRIPLE="x86_64-unknown-linux-gnu"
 
 node_identity() {
   GPUI_CHANNEL="$CHANNEL" node --input-type=module -e '
-    import { CHANNELS } from "./scripts/packaging/gpui/packager-config.mjs"
+    import { CHANNELS } from "./scripts/packaging/packager-config.mjs"
     const identity = CHANNELS[process.env.GPUI_CHANNEL]
     process.stdout.write([identity.mainBinary, identity.productName].join("\n"))
   '
@@ -197,7 +197,7 @@ node_identity() {
 expected_artifact() {
   GPUI_PRODUCT_NAME="$PRODUCT_NAME" GPUI_PACKAGE_VERSION="$VERSION" GPUI_ARCH="$ARCH" \
     GPUI_FORMAT="$1" GPUI_RPM_RELEASE="${RPM_RELEASE:-}" node --input-type=module -e '
-      import { expectedUpdaterArtifactName } from "./scripts/packaging/gpui/packager-config.mjs"
+      import { expectedUpdaterArtifactName } from "./scripts/packaging/packager-config.mjs"
       process.stdout.write(expectedUpdaterArtifactName({
         productName: process.env.GPUI_PRODUCT_NAME,
         version: process.env.GPUI_PACKAGE_VERSION,
@@ -223,7 +223,7 @@ BUILT_BINARY="$TARGET_ROOT/$TARGET_TRIPLE/dist/tterm-gpui"
 STAGED_BINARY="$STAGE_DIR/$MAIN_BINARY"
 
 if (( DRY_RUN || PREFLIGHT )); then
-  node scripts/packaging/gpui/preflight.mjs --version "$VERSION" --channel "$CHANNEL" >&2
+  node scripts/packaging/preflight.mjs --version "$VERSION" --channel "$CHANNEL" >&2
   RPM_ARGS=(
     --arch "$ARCH"
     --version "$VERSION"
@@ -242,13 +242,13 @@ if (( DRY_RUN || PREFLIGHT )); then
   if (( PREFLIGHT )); then
     RPM_ARGS+=(--preflight)
   fi
-  node scripts/packaging/gpui/rpm.mjs "${RPM_ARGS[@]}"
+  node scripts/packaging/rpm.mjs "${RPM_ARGS[@]}"
   exit 0
 fi
 
 printf '[build-linux] %s %s, channel %s, target %s.\n' "$PRODUCT_NAME" "$VERSION" "$CHANNEL" "$TARGET_TRIPLE"
 
-node scripts/packaging/gpui/preflight.mjs --version "$VERSION" --channel "$CHANNEL"
+node scripts/packaging/preflight.mjs --version "$VERSION" --channel "$CHANNEL"
 mkdir -p "$STAGE_DIR" "$OUT_DIR" "$BUILD_ROOT"
 
 if (( SKIP_BUILD )); then
@@ -273,9 +273,9 @@ fi
 chmod +x "$STAGED_BINARY"
 
 printf '[build-linux] Writing THIRD-PARTY-NOTICES.txt.\n'
-node scripts/packaging/gpui/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
+node scripts/packaging/gen-third-party-notices.mjs --out "$STAGE_DIR/THIRD-PARTY-NOTICES.txt"
 
-node scripts/packaging/gpui/preflight.mjs \
+node scripts/packaging/preflight.mjs \
   --version "$VERSION" \
   --channel "$CHANNEL" \
   --platform "$PLATFORM" \
@@ -310,7 +310,7 @@ ensure_artifact() {
 }
 
 printf '[build-linux] Writing the AppImage and deb configuration.\n'
-node scripts/packaging/gpui/packager-config.mjs \
+node scripts/packaging/packager-config.mjs \
   --platform "$PLATFORM" \
   --arch "$ARCH" \
   --version "$VERSION" \
@@ -363,7 +363,7 @@ else
   if [[ -n "$RPM_RELEASE" ]]; then
     RPM_ARGS+=(--rpm-release "$RPM_RELEASE")
   fi
-  node scripts/packaging/gpui/rpm.mjs "${RPM_ARGS[@]}"
+  node scripts/packaging/rpm.mjs "${RPM_ARGS[@]}"
 
   RPM="$OUT_DIR/$(expected_artifact rpm)"
   [[ -f "$RPM" ]] || fail "rpmbuild did not produce the expected RPM $RPM."
@@ -374,7 +374,7 @@ sign_artifact() {
   [[ -f "$artifact" ]] || fail "Cannot sign the missing artifact $artifact."
   printf '[build-linux] Signing %s with the updater key.\n' "$(basename "$artifact")"
   # The key and its password come from the environment; never echo them.
-  node scripts/packaging/gpui/sign-artifact.mjs --app-version "$VERSION" "$artifact"
+  node scripts/packaging/sign-artifact.mjs --app-version "$VERSION" "$artifact"
 }
 
 if [[ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" || -n "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]]; then

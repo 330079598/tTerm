@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { CHANNELS, expectedUpdaterArtifactName } from "./packager-config.mjs"
 
 const template = new URL("./arch/PKGBUILD", import.meta.url)
-const license = fileURLToPath(new URL("../../../LICENSE", import.meta.url))
+const license = fileURLToPath(new URL("../../LICENSE", import.meta.url))
 
 /** Names for the stable and beta-dev production builds, in pacman's version order. */
 export function archPlan(version) {
@@ -84,7 +84,7 @@ export function verifyArchPackage(plan, directory) {
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const [action, version, directory] = process.argv.slice(2)
   if (!["build", "verify"].includes(action) || !directory) {
-    throw new Error("Usage: node scripts/packaging/gpui/arch.mjs build|verify VERSION PACKAGE_DIR")
+    throw new Error("Usage: node scripts/packaging/arch.mjs build|verify VERSION PACKAGE_DIR")
   }
   const plan = archPlan(version)
   if (action === "build") build(plan, resolve(directory))

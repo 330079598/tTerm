@@ -43,7 +43,7 @@ jobs:
           node-version: lts/*
 
       - name: Test the GPUI packaging scripts
-        run: node --test scripts/packaging/gpui/packaging.test.mjs
+        run: node --test scripts/packaging/packaging.test.mjs
 
       - name: Test the updater manifest builder
         run: node --test .github/scripts/build-updater-manifest.test.mjs
@@ -71,9 +71,9 @@ jobs:
             if [ "$INPUT_CHANNEL" = "gpui-dev" ]; then
               # The dev candidate keeps the app version and only gets the
               # isolated tag and identity.
-              base="$(node scripts/packaging/gpui/app-version.mjs --base)"
+              base="$(node scripts/packaging/app-version.mjs --base)"
             else
-              base="$(node scripts/packaging/gpui/app-version.mjs --next-patch)"
+              base="$(node scripts/packaging/app-version.mjs --next-patch)"
             fi
             latest="$(
               git ls-remote --refs --tags origin "v${base}-gpui-beta.*" |
@@ -116,7 +116,7 @@ jobs:
           PACKAGE_VERSION: ${{ steps.version.outputs.version }}
           PACKAGER_CHANNEL: ${{ steps.version.outputs.packager_channel }}
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --version "$PACKAGE_VERSION" \
             --channel "$PACKAGER_CHANNEL"
 
@@ -162,7 +162,7 @@ jobs:
           PACKAGER_CHANNEL: ${{ steps.version.outputs.packager_channel }}
         run: |
           mkdir -p target
-          ./scripts/packaging/gpui/build-linux.sh \
+          ./scripts/packaging/build-linux.sh \
             --arch x86_64 \
             --version "$PACKAGE_VERSION" \
             --channel "$PACKAGER_CHANNEL" \
@@ -313,7 +313,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          ./scripts/packaging/gpui/build-macos.sh \
+          ./scripts/packaging/build-macos.sh \
             --preflight \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -325,7 +325,7 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: |
-          ./scripts/packaging/gpui/build-linux.sh \
+          ./scripts/packaging/build-linux.sh \
             --dry-run \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -337,7 +337,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          ./scripts/packaging/gpui/build-windows.ps1 `
+          ./scripts/packaging/build-windows.ps1 `
             -Preflight `
             -Version "${{ needs.prepare.outputs.version }}" `
             -Channel "${{ needs.prepare.outputs.packager_channel }}" `
@@ -360,7 +360,7 @@ jobs:
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_PATH: ${{ secrets.APPLE_API_KEY_PATH }}
         run: |
-          ./scripts/packaging/gpui/build-macos.sh \
+          ./scripts/packaging/build-macos.sh \
             --require-signing \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -375,7 +375,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          ./scripts/packaging/gpui/build-linux.sh \
+          ./scripts/packaging/build-linux.sh \
             --require-signing \
             --arch ${{ matrix.arch }} \
             --version ${{ needs.prepare.outputs.version }} \
@@ -390,7 +390,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          ./scripts/packaging/gpui/build-windows.ps1 `
+          ./scripts/packaging/build-windows.ps1 `
             -RequireSigning `
             -Version "${{ needs.prepare.outputs.version }}" `
             -Channel "${{ needs.prepare.outputs.packager_channel }}" `
@@ -402,7 +402,7 @@ jobs:
         if: matrix.platform == 'macos'
         shell: bash
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-platform "macos/${{ matrix.arch }}" \
             --version "${{ needs.prepare.outputs.version }}" \
             --channel "${{ needs.prepare.outputs.packager_channel }}" \
@@ -412,7 +412,7 @@ jobs:
         if: matrix.platform == 'linux'
         shell: bash
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-platform "linux/${{ matrix.arch }}" \
             --version "${{ needs.prepare.outputs.version }}" \
             --channel "${{ needs.prepare.outputs.packager_channel }}" \
@@ -422,7 +422,7 @@ jobs:
         if: matrix.platform == 'windows'
         shell: pwsh
         run: |
-          node scripts/packaging/gpui/preflight.mjs `
+          node scripts/packaging/preflight.mjs `
             --verify-platform "windows/${{ matrix.arch }}" `
             --version "${{ needs.prepare.outputs.version }}" `
             --channel "${{ needs.prepare.outputs.packager_channel }}" `
@@ -474,7 +474,7 @@ jobs:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
           PACKAGER_CHANNEL: ${{ needs.prepare.outputs.packager_channel }}
         run: |
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-release \
             --include-dmg \
             --version "$PACKAGE_VERSION" \
@@ -558,7 +558,7 @@ jobs:
         shell: bash
         run: |
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' > release-assets.txt
-          node scripts/packaging/gpui/preflight.mjs \
+          node scripts/packaging/preflight.mjs \
             --verify-asset-list release-assets.txt \
             --include-dmg \
             --version "$PACKAGE_VERSION" \
