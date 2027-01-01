@@ -7,14 +7,13 @@
 
 use gpui_kit::{App, Context, Window};
 use tterm_core::config::AppConfig;
-use tterm_core::connections::quick_connect::quick_connection_from_tab;
-use tterm_core::workspace::tab::{ConnectionType, Tab, TabType};
+use tterm_core::workspace::tab::{Tab, TabType};
 use tterm_core::workspace::tabs_state::reopen::history::{
     ClosedTab, closed_entries, push_closed_entries,
 };
 use tterm_core::workspace::tabs_state::reopen::reopened_active_tab_id;
 
-use crate::app::command::{LaunchSource, SshProfileSelector, TabLaunch};
+use crate::app::command::TabLaunch;
 
 use crate::app::window::Prototype;
 use crate::app::window::session::session_workspace;
@@ -157,50 +156,10 @@ pub(in crate::app::window) fn session_launch(
             Ok(options) => TabLaunch::selected_shell(saved, options),
             Err(reason) => TabLaunch::unsupported(saved, reason),
         },
-        TabType::Ssh => ssh_launch(saved),
-        TabType::Serial => session_workspace::launch::launch_for_tab(&saved, config),
+        TabType::Ssh | TabType::Serial => session_workspace::launch::launch_for_tab(&saved, config),
         _ => TabLaunch::unsupported(
             saved,
             "The saved tab is not a session this window can open again.".to_string(),
         ),
     }
-}
-
-/// The launch for a saved SSH tab: its profile when it has one, else the
-/// quick connection it was typed with.
-fn ssh_launch(saved: Tab) -> TabLaunch {
-    if let Some(selector) = ssh_selector(&saved) {
-        return TabLaunch::restored_tab(saved, LaunchSource::SshProfile { selector });
-    }
-    match quick_connection_from_tab(&saved) {
-        Some(mut connection) => {
-            // The tab's own title outranks the endpoint the connection names.
-            connection.title = saved.title.clone();
-            TabLaunch::quick_connection(saved.id.clone(), connection)
-        }
-        None => TabLaunch::unsupported(
-            saved,
-            "The saved SSH tab has no connection to open again.".to_string(),
-        ),
-    }
-}
-
-/// The saved profile a tab reconnects with, by id before name, as a workspace
-/// restore does.
-fn ssh_selector(tab: &Tab) -> Option<SshProfileSelector> {
-    let connection = tab.connection.as_ref()?;
-    if connection.connection_type != Some(ConnectionType::Ssh) {
-        return None;
-    }
-    let text = |key: &str| {
-        connection
-            .saved_field(key)
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_owned)
-    };
-    text("profileId")
-        .map(SshProfileSelector::Id)
-        .or_else(|| text("profileName").map(SshProfileSelector::Name))
 }
