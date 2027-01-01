@@ -32,9 +32,9 @@ package() {
     install -Dm755 usr/bin/tTerm "$pkgdir/usr/bin/tTerm"
     ln -s tTerm "$pkgdir/usr/bin/tterm"
     install -Dm644 usr/share/applications/tterm.desktop "$pkgdir/usr/share/applications/tterm.desktop"
-    local size icon
-    for size in 32 128 256; do
-        icon="usr/share/icons/hicolor/${size}x${size}/apps/tterm.png"
+    # Keep every launcher size supplied by the pinned RPM, including older releases.
+    local icon
+    for icon in usr/share/icons/hicolor/*/apps/tterm.png; do
         install -Dm644 "$icon" "$pkgdir/$icon"
     done
     install -Dm644 "tterm-$_version-LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
