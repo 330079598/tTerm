@@ -310,6 +310,10 @@ impl SftpDrawerView {
                 self.controller
                     .open_external(&tab_id, connection, entry, open_in, true);
             }
+            ExternalEditConfirmKind::UploadModified { edit } => {
+                self.controller
+                    .upload_external_edit(&tab_id, connection, edit.id, false);
+            }
             ExternalEditConfirmKind::RemoteChanged { edit } => {
                 self.controller
                     .upload_external_edit(&tab_id, connection, edit.id, true);

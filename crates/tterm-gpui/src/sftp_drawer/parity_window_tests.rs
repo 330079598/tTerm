@@ -743,6 +743,11 @@ fn an_external_edit_event_shows_the_menu_and_escape_dismisses_it(cx: &mut TestAp
             .state(&tab_id, |state| state.external.find("edit-1").is_some())
             .unwrap_or(false)
     });
+    assert!(matches!(
+        harness.dialog(&tab_id).external_confirm_kind(),
+        Some(ExternalEditConfirmKind::UploadModified { .. })
+    ));
+    harness.press("escape");
     assert!(harness.shown(EXTERNAL_EDITS_TOGGLE_ID));
     assert!(!harness.shown(EXTERNAL_EDITS_MENU_ID));
 
@@ -833,4 +838,52 @@ fn the_remote_editor_guards_unsaved_changes_before_it_closes(cx: &mut TestAppCon
     assert!(harness.click("sftp-remote-edit-discard"));
     assert!(harness.dialog(&tab_id).is_none());
     assert!(!harness.shown(REMOTE_EDIT_DIALOG_ID));
+}
+
+#[gpui_kit::test]
+fn auto_uploads_the_changed_copy_without_overriding_conflicts(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![]);
+    let config = tterm_core::config::AppConfig {
+        sftp_external_upload: "auto".into(),
+        ..Default::default()
+    };
+    let mut harness = Harness::configured(cx, &mock, small_preview(), config);
+    let mut operations = ParityOps::new().operations();
+    let (tx, rx) = std::sync::mpsc::channel();
+    operations.extra.external_edit_upload = Arc::new(move |request| {
+        tx.send((request.tab_id, request.id, request.overwrite))
+            .unwrap();
+        Box::pin(async { Err("Test upload stopped".into()) })
+    });
+    harness.controller().set_operations(operations);
+    let tab_id = harness.open_drawer();
+    emit(
+        &mut harness,
+        &SftpEvent::ExternalEditChanged(external_edit(&tab_id)),
+    );
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap(),
+        (tab_id.clone(), "edit-1".to_owned(), false)
+    );
+    let mut uploading = external_edit(&tab_id);
+    uploading.status = EditStatus::Uploading;
+    emit(&mut harness, &SftpEvent::ExternalEditChanged(uploading));
+    emit(
+        &mut harness,
+        &SftpEvent::ExternalEditChanged(external_edit(&tab_id)),
+    );
+    assert!(
+        rx.recv_timeout(std::time::Duration::from_millis(150))
+            .is_err(),
+        "a conflict must wait for confirmation"
+    );
+    emit(
+        &mut harness,
+        &SftpEvent::ExternalEditChanged(external_edit(&tab_id)),
+    );
+    assert_eq!(
+        rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap(),
+        (tab_id, "edit-1".to_owned(), false)
+    );
 }

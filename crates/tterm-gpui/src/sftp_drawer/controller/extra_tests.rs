@@ -271,10 +271,16 @@ fn mock_extra(log: &ExtraLog, answers: &ExtraAnswers, gate: &Arc<Notify>) -> Sft
 
     let edit_loads = Arc::clone(&log.edit_loads);
     let edit_load_error = answers.edit_load.clone();
+    let edit_gate = Arc::clone(gate);
     extra.open_file_for_edit = Arc::new(move |request: SftpOpenFileForEditRequest| {
         edit_loads.lock().expect("the request log").push(request);
         let error = edit_load_error.clone();
-        Box::pin(async move { Err(error) })
+        let pending = Arc::clone(&edit_gate);
+        Box::pin(async move {
+            // Let the test observe loading before a fast worker can replace it with the error.
+            pending.notified().await;
+            Err(error)
+        })
     });
 
     let saves = Arc::clone(&log.saves);
@@ -1117,6 +1123,7 @@ fn a_failed_open_shows_in_the_editor_and_records_the_path() {
         entry(START, "app.log", false)
     ));
     assert!(fixture.state(|state| state.dialog.remote_edit().is_some_and(|edit| edit.loading)));
+    fixture.gate.notify_one();
     fixture.wait(|state| {
         state
             .dialog

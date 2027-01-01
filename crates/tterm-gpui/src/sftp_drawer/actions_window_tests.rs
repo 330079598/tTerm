@@ -160,11 +160,11 @@ fn nth_tab_chord(position: usize) -> String {
 }
 
 fn make_workspace(
+    config: AppConfig,
     runtime: &GpuiRuntime,
     events: UnboundedReceiver<AppEvent>,
     cx: &mut Context<Prototype>,
 ) -> Prototype {
-    let config = AppConfig::default();
     let keymap = Rc::new(KeymapRouter::new(&config.keymap, cfg!(target_os = "macos")));
     let locale = cx.new(|_| Locale::new(Language::En));
     LocaleGlobal::set(cx, locale.clone());
@@ -807,6 +807,15 @@ impl Drop for Harness<'_> {
 
 impl<'a> Harness<'a> {
     fn new(cx: &'a mut TestAppContext, mock: &MockSftp, preview: DeletePreviewResult) -> Self {
+        Self::configured(cx, mock, preview, AppConfig::default())
+    }
+
+    fn configured(
+        cx: &'a mut TestAppContext,
+        mock: &MockSftp,
+        preview: DeletePreviewResult,
+        config: AppConfig,
+    ) -> Self {
         let mut runtime = test_runtime();
         let events = std::mem::replace(
             &mut runtime.events,
@@ -820,7 +829,7 @@ impl<'a> Harness<'a> {
         });
         let mut built = None;
         let (root, visual) = cx.add_window_view(|window, cx| {
-            let workspace = cx.new(|cx| make_workspace(&runtime, events, cx));
+            let workspace = cx.new(|cx| make_workspace(config, &runtime, events, cx));
             built = Some(workspace.clone());
             gpui_kit::base::Root::new(workspace, window, cx)
         });

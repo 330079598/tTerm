@@ -211,6 +211,7 @@ translation_keys! {
     ARCHIVE_DIFFERENT_FOLDERS => "sftp.archive.differentFolders",
     // A remote file opened in a program on this machine.
     EXTERNAL_EDIT_MENU => "sftp.externalEdit.menu",
+    EXTERNAL_EDIT_CHANGED_TITLE => "sftp.externalEdit.changedTitle",
     EXTERNAL_EDIT_UPLOAD => "sftp.externalEdit.upload",
     EXTERNAL_EDIT_REOPEN => "sftp.externalEdit.reopen",
     EXTERNAL_EDIT_REVEAL => "sftp.externalEdit.reveal",

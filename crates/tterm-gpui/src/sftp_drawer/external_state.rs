@@ -112,6 +112,8 @@ pub fn stop_confirm(edit: &ExternalEdit) -> Option<ExternalEditConfirmKind> {
 /// What the user is being asked before an external edit goes ahead.
 #[derive(Debug, Clone)]
 pub enum ExternalEditConfirmKind {
+    /// An external editor saved a local copy while automatic upload was off.
+    UploadModified { edit: ExternalEdit },
     /// A file too large to download without asking.
     LargeFile {
         /// The entry that would be downloaded.

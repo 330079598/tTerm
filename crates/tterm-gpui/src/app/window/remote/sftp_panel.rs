@@ -8,10 +8,13 @@
 use std::rc::Rc;
 use std::sync::Arc;
 
+use crate::sftp_drawer::dialog_state::SftpDialogState;
+use crate::sftp_drawer::external_state::ExternalEditConfirmKind;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, App, Context, Div, Entity, KeyDownEvent, Window, div, px, relative};
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::events::sftp::SftpEvent;
+use tterm_core::events::sftp::external::EditStatus;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keymap::actions::KeymapActionId;
@@ -245,9 +248,46 @@ impl Prototype {
         let Some(drawer) = self.ui.sftp_drawer.clone() else {
             return;
         };
-        drawer.update(cx, |drawer, cx| {
-            drawer.handle_sftp_event(event, cx);
-        });
+        // A remote conflict reverts Uploading to Modified. Only a filesystem
+        // change may start an upload, or a conflict would retry indefinitely.
+        let reverted_upload = matches!(event,SftpEvent::ExternalEditChanged(edit)
+            if edit.status==EditStatus::Modified && drawer.read(cx).controller()
+                .with_state(&edit.tab_id,|state|state.external.find(&edit.id)
+                    .is_some_and(|previous|previous.status==EditStatus::Uploading))==Some(true));
+        let handled = drawer.update(cx, |drawer, cx| drawer.handle_sftp_event(event, cx));
+        if handled
+            && !reverted_upload
+            && let SftpEvent::ExternalEditChanged(edit) = event
+            && edit.status == EditStatus::Modified
+        {
+            let controller = drawer.read(cx).controller();
+            // A background editor belongs to its original session even after a tab switch.
+            if self.factory.config.read(cx).config().sftp_external_upload == "auto" {
+                if let Some(connection) = self
+                    .tabs
+                    .ordered()
+                    .filter_map(|(_, tab)| tab.binding.as_ref())
+                    .find(|binding| binding.tab_id() == edit.tab_id)
+                    .and_then(|binding| binding.sftp_connection())
+                {
+                    controller.upload_external_edit(
+                        &edit.tab_id,
+                        connection,
+                        edit.id.clone(),
+                        false,
+                    );
+                }
+            } else if controller.with_state(&edit.tab_id, |state| state.dialog.is_none())
+                == Some(true)
+            {
+                controller.open_dialog(
+                    &edit.tab_id,
+                    SftpDialogState::external_confirm(ExternalEditConfirmKind::UploadModified {
+                        edit: edit.clone(),
+                    }),
+                );
+            }
+        }
     }
 
     /// The window-level layer with the open SFTP dialog or row menu, if any.
@@ -319,7 +359,17 @@ impl Prototype {
             | KeymapActionId::SftpUp
             | KeymapActionId::SftpSelectAll
             | KeymapActionId::SftpPasteUpload => {
-                if !focused || drawer.read(cx).is_editing_path() {
+                if !focused
+                    || drawer.read(cx).is_editing_path()
+                    || (action == KeymapActionId::SftpPasteUpload
+                        && (!self
+                            .factory
+                            .config
+                            .read(cx)
+                            .config()
+                            .sftp_paste_upload_enabled
+                            || drawer.read(cx).is_editing_search(window, cx)))
+                {
                     return false;
                 }
                 drawer.update(cx, |drawer, cx| drawer.handle_action(action, window, cx))

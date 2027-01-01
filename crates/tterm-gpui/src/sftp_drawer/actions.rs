@@ -421,10 +421,7 @@ impl SftpDrawerView {
         }
     }
 
-    /// Uploads the local paths the clipboard holds, if it holds any.
-    ///
-    /// A clipboard with text that names no absolute path is a no-op, so
-    /// pasting prose never starts a transfer.
+    /// Only copied files are eligible for paste uploads.
     pub(super) fn paste_upload(&mut self, cx: &mut Context<Self>) -> bool {
         let paths = clipboard_upload_paths(cx);
         if paths.is_empty() {

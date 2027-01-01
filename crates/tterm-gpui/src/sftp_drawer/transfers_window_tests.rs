@@ -844,10 +844,6 @@ fn the_upload_buttons_open_the_native_pickers(cx: &mut TestAppContext) {
     assert_eq!(harness.ops.log.uploads()[1].local_paths, ["/local/photos"]);
 }
 
-/// An absolute local path, spelled the way the platform accepts it.
-///
-/// `Path::is_absolute` rejects a leading slash on Windows, and a pasted line
-/// only starts an upload when the platform reads it as an absolute path.
 fn pasted_path() -> String {
     if cfg!(windows) {
         r"C:\local\pasted.txt".to_string()
@@ -857,35 +853,44 @@ fn pasted_path() -> String {
 }
 
 #[gpui_kit::test]
-fn pasting_absolute_paths_uploads_them_and_prose_does_nothing(cx: &mut TestAppContext) {
+fn only_enabled_file_pastes_start_uploads(cx: &mut TestAppContext) {
     let mock = MockSftp::new();
-    mock.with_dir(START_DIR, vec![file(START_DIR, "a.txt", 1)]);
+    mock.with_dir(START_DIR, vec![]);
+    let config = tterm_core::config::AppConfig {
+        sftp_paste_upload_enabled: true,
+        ..Default::default()
+    };
+    let mut harness = Harness::configured(cx, &mock, small_preview(), config);
+    harness.open_drawer();
+    harness
+        .visual
+        .update(|_, cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted_path())));
+    harness.press(paste_upload_chord());
+    assert!(harness.ops.log.upload_checks().is_empty());
+    paste_files(&mut harness);
+    harness.wait_until("one file upload", |h| !h.ops.log.uploads().is_empty());
+    assert_eq!(harness.ops.log.uploads()[0].local_paths, [pasted_path()]);
+    assert_eq!(harness.ops.log.upload_checks().len(), 1);
+}
+
+fn paste_files(harness: &mut Harness<'_>) {
+    let paths = gpui_kit::ExternalPaths(vec![PathBuf::from(pasted_path())].into());
+    harness.visual.update(|_, cx| {
+        cx.write_to_clipboard(gpui_kit::ClipboardEntry::ExternalPaths(paths).into())
+    });
+    harness.press(paste_upload_chord());
+}
+
+#[gpui_kit::test]
+fn default_settings_reject_clipboard_uploads(cx: &mut TestAppContext) {
+    let mock = MockSftp::new();
+    mock.with_dir(START_DIR, vec![]);
     let mut harness = Harness::new(cx, &mock, small_preview());
     harness.open_drawer();
-
-    let pasted = pasted_path();
-    harness.visual.update(|_, cx| {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(pasted.clone()));
-    });
-    harness.press(paste_upload_chord());
-    harness.wait_until("the pasted upload", |harness| {
-        !harness.ops.log.uploads().is_empty()
-    });
-    assert_eq!(harness.ops.log.uploads()[0].local_paths, [pasted]);
-
-    let checks = harness.ops.log.upload_checks().len();
-    harness.visual.update(|_, cx| {
-        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-            "just some copied words".to_owned(),
-        ));
-    });
-    harness.press(paste_upload_chord());
+    paste_files(&mut harness);
     harness.render();
-    assert_eq!(
-        harness.ops.log.upload_checks().len(),
-        checks,
-        "prose is not a file to upload"
-    );
+    assert!(harness.ops.log.upload_checks().is_empty());
+    assert!(harness.ops.log.uploads().is_empty());
 }
 
 #[gpui_kit::test]

@@ -8,9 +8,7 @@
 
 use std::path::PathBuf;
 
-use gpui_kit::{
-    App, ClipboardEntry, ClipboardItem, Context, ExternalPaths, PathPromptOptions, Window,
-};
+use gpui_kit::{App, ClipboardEntry, Context, ExternalPaths, PathPromptOptions, Window};
 use tterm_core::i18n::keys;
 use tterm_core::sftp::entry::SftpDirectoryEntry;
 
@@ -214,35 +212,19 @@ pub(super) fn external_paths(paths: &ExternalPaths) -> Vec<String> {
     paths_strings(paths.paths())
 }
 
-/// The local paths a clipboard holds, whether it carries files or text.
-///
-/// A file manager puts copied files on the clipboard as `ExternalPaths`,
-/// while copied text is read as one path per line and only absolute paths
-/// count, so pasting prose never starts an upload.
+/// Only file-manager clipboard entries constitute consent to upload files.
+/// Text may contain paths copied from a terminal or an editor.
 pub(super) fn clipboard_upload_paths(cx: &App) -> Vec<String> {
     let Some(item) = cx.read_from_clipboard() else {
         return Vec::new();
     };
-    clipboard_paths(&item)
-}
-
-fn clipboard_paths(item: &ClipboardItem) -> Vec<String> {
-    let mut paths = Vec::new();
-    for entry in item.entries() {
-        match entry {
-            ClipboardEntry::ExternalPaths(external) => paths.extend(external_paths(external)),
-            ClipboardEntry::String(text) => paths.extend(absolute_lines(&text.text)),
-            ClipboardEntry::Image(_) => {}
-        }
-    }
-    paths
-}
-
-fn absolute_lines(text: &str) -> Vec<String> {
-    text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty() && std::path::Path::new(line).is_absolute())
-        .map(str::to_owned)
+    item.entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            ClipboardEntry::ExternalPaths(files) => Some(external_paths(files)),
+            _ => None,
+        })
+        .flatten()
         .collect()
 }
 

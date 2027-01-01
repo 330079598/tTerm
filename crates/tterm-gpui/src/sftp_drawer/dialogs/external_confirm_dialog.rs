@@ -98,6 +98,17 @@ fn confirmation(
                 destructive: false,
             }
         }
+        ExternalEditConfirmKind::UploadModified { edit } => Confirmation {
+            title: view.text_with(
+                cx,
+                keys::sftp::EXTERNAL_EDIT_CHANGED_TITLE,
+                None,
+                &[("name", ArgumentValue::Text(&edit.file_name))],
+            ),
+            description: edit.remote_path.clone(),
+            confirm: view.text(cx, keys::sftp::EXTERNAL_EDIT_UPLOAD),
+            destructive: false,
+        },
         ExternalEditConfirmKind::RemoteChanged { edit } => Confirmation {
             title: view.text_with(
                 cx,
