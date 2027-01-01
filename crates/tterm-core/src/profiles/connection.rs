@@ -112,7 +112,10 @@ pub(super) fn local_connection_options(
         options.terminal_shell = Some(local.shell);
         options.terminal_shell_custom_path = local.custom_path;
         options.terminal_shell_custom_args = local.custom_args;
-        options.terminal_shell_wsl_distro = local.wsl_distro;
+        #[cfg(windows)]
+        {
+            options.terminal_shell_wsl_distro = local.wsl_distro;
+        }
         options.cwd = local.start_directory;
     }
     Ok(options)
