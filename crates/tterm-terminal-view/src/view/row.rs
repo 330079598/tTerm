@@ -19,6 +19,8 @@ use crate::glyphs::{BuiltinGlyph, CellMetrics, builtin_glyph};
 use super::font::FontSet;
 use super::style::{ResolvedStyle, TextStyle, hsla};
 
+pub(super) mod runs;
+
 /// One merged run of text, ready to be shaped.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextRunSpec {
@@ -295,39 +297,72 @@ pub fn shape_row(
     fonts: &FontSet,
     font_size: f32,
 ) -> RowLayout {
-    let mut glyphs = Vec::new();
-    for spec in &plan.texts {
-        let font = fonts.get(spec.style.bold, spec.style.italic).clone();
-        let run = gpui_kit::TextRun {
-            len: spec.text.len(),
-            font,
-            color: hsla(spec.style.foreground),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        let shaped = text_system.shape_line(
-            SharedString::from(spec.text.clone()),
-            px(font_size),
-            &[run],
-            None,
-        );
-        let mut first_x: HashMap<usize, Pixels> = HashMap::new();
-        for shaped_run in &shaped.runs {
-            for glyph in &shaped_run.glyphs {
-                let column = column_for_offset(&spec.bytes_to_columns, glyph.index);
-                let first = *first_x.entry(column).or_insert(glyph.position.x);
-                glyphs.push(PlacedGlyph {
-                    column,
-                    offset_x: glyph.position.x - first,
-                    font_id: shaped_run.font_id,
-                    glyph_id: glyph.id,
-                    font_size: px(font_size),
-                    color: spec.style.foreground,
-                    is_emoji: glyph.is_emoji,
-                });
-            }
+    layout_with(plan, |spec, glyphs| {
+        shape_run(&spec, text_system, fonts, font_size, glyphs);
+    })
+}
+
+fn shape_run(
+    spec: &TextRunSpec,
+    text_system: &WindowTextSystem,
+    fonts: &FontSet,
+    font_size: f32,
+    glyphs: &mut Vec<PlacedGlyph>,
+) {
+    let shaped = shape_text(&spec.text, spec.style, text_system, fonts, font_size);
+    let mut first_x: HashMap<usize, Pixels> = HashMap::new();
+    for shaped_run in &shaped.runs {
+        for glyph in &shaped_run.glyphs {
+            let column = column_for_offset(&spec.bytes_to_columns, glyph.index);
+            let first = *first_x.entry(column).or_insert(glyph.position.x);
+            glyphs.push(PlacedGlyph {
+                column,
+                offset_x: glyph.position.x - first,
+                font_id: shaped_run.font_id,
+                glyph_id: glyph.id,
+                font_size: px(font_size),
+                color: spec.style.foreground,
+                is_emoji: glyph.is_emoji,
+            });
         }
+    }
+}
+
+fn shape_text(
+    text: &str,
+    style: TextStyle,
+    text_system: &WindowTextSystem,
+    fonts: &FontSet,
+    font_size: f32,
+) -> gpui_kit::ShapedLine {
+    let run = gpui_kit::TextRun {
+        len: text.len(),
+        font: fonts.get(style.bold, style.italic).clone(),
+        color: hsla(style.foreground),
+        background_color: None,
+        underline: None,
+        strikethrough: None,
+    };
+    text_system.shape_line(
+        SharedString::from(text.to_owned()),
+        px(font_size),
+        &[run],
+        None,
+    )
+}
+
+fn layout_with(
+    plan: RowPlan,
+    mut place: impl FnMut(TextRunSpec, &mut Vec<PlacedGlyph>),
+) -> RowLayout {
+    let capacity = plan
+        .texts
+        .iter()
+        .map(|spec| spec.bytes_to_columns.len())
+        .sum();
+    let mut glyphs = Vec::with_capacity(capacity);
+    for spec in plan.texts {
+        place(spec, &mut glyphs);
     }
     RowLayout {
         width: plan.width,

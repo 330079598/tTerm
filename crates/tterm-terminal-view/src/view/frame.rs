@@ -27,6 +27,8 @@ pub struct FrameData {
     pub snapshot: Snapshot,
     /// One shaped layout per visible row.
     pub rows: Vec<Arc<RowLayout>>,
+    /// Row cache keys in snapshot order, also used to look up wrapped highlights.
+    pub(super) row_keys: Vec<u64>,
     /// The cell measurements used for this frame.
     pub metrics: CellGeometry,
     /// The palette used for this frame.

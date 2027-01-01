@@ -28,7 +28,6 @@ use tterm_terminal::palette::{Rgba, TerminalPalette};
 use tterm_terminal::snapshot::Snapshot;
 
 use super::TerminalView;
-use super::row::row_hash;
 
 /// The most line groups the overlay keeps between frames.
 ///
@@ -272,13 +271,28 @@ impl KeywordHighlightOverlay {
         self.order.clear();
     }
 
+    /// Standalone overlay tests do not have a frame's row cache.
+    #[cfg(test)]
+    pub(crate) fn visible(&mut self, snapshot: &Snapshot) -> Arc<VisibleHighlights> {
+        let keys: Vec<_> = snapshot
+            .rows()
+            .iter()
+            .map(|row| super::row::row_hash(row.cells(), 0))
+            .collect();
+        self.visible_rows(snapshot, &keys)
+    }
+
     /// The spans of the snapshot's visible rows.
     ///
     /// Fast paths return before any work: a paused overlay, no compiled
     /// rules, or an alternate screen the policy leaves alone. All three hand
     /// back the shared empty result, so a paused or disabled overlay
     /// allocates nothing.
-    pub(crate) fn visible(&mut self, snapshot: &Snapshot) -> Arc<VisibleHighlights> {
+    pub(super) fn visible_rows(
+        &mut self,
+        snapshot: &Snapshot,
+        row_keys: &[u64],
+    ) -> Arc<VisibleHighlights> {
         if self.paused || self.draws_nothing(snapshot) {
             return Arc::clone(&self.empty);
         }
@@ -297,7 +311,7 @@ impl KeywordHighlightOverlay {
             self.stats.snapshot_hits = self.stats.snapshot_hits.saturating_add(1);
             return Arc::clone(&cached.highlights);
         }
-        let highlights = Arc::new(self.compute(snapshot));
+        let highlights = Arc::new(self.compute(snapshot, row_keys));
         self.snapshot = Some(SnapshotCache {
             key,
             epoch: self.epoch,
@@ -325,7 +339,8 @@ impl KeywordHighlightOverlay {
     }
 
     /// Matches every wrapped line group of the snapshot.
-    fn compute(&mut self, snapshot: &Snapshot) -> VisibleHighlights {
+    fn compute(&mut self, snapshot: &Snapshot, row_keys: &[u64]) -> VisibleHighlights {
+        debug_assert_eq!(row_keys.len(), snapshot.line_count());
         let lines = snapshot.line_count();
         let columns = snapshot.grid().columns.max(1);
         // A group is cut where its text would pass what the matcher reads,
@@ -336,7 +351,7 @@ impl KeywordHighlightOverlay {
         while start < lines {
             let end = line_end(snapshot, start, lines, max_rows);
             for (offset, spans) in self
-                .line_spans(snapshot, start, end)
+                .line_spans(snapshot, start, end, &row_keys[start..end])
                 .into_iter()
                 .enumerate()
             {
@@ -350,8 +365,14 @@ impl KeywordHighlightOverlay {
     }
 
     /// The spans of one wrapped line group, matched or taken from the cache.
-    fn line_spans(&mut self, snapshot: &Snapshot, start: usize, end: usize) -> LineSpans {
-        let key = group_key(snapshot, start, end, self.epoch);
+    fn line_spans(
+        &mut self,
+        snapshot: &Snapshot,
+        start: usize,
+        end: usize,
+        keys: &[u64],
+    ) -> LineSpans {
+        let key = group_key(keys, self.epoch);
         if let Some(cached) = self.lines.get(&key) {
             self.stats.line_hits = self.stats.line_hits.saturating_add(1);
             return cached.clone();
@@ -438,15 +459,10 @@ fn continues(snapshot: &Snapshot, row: usize) -> bool {
 /// cells' content is what decides whether the cached spans still apply. The
 /// epoch changes with the compiled rules, so a palette switch cannot reuse
 /// spans resolved against the old colors.
-fn group_key(snapshot: &Snapshot, start: usize, end: usize, epoch: u64) -> u64 {
+fn group_key(row_keys: &[u64], epoch: u64) -> u64 {
     let mut hasher = DefaultHasher::new();
-    (end - start).hash(&mut hasher);
-    for row in start..end {
-        let hash = snapshot
-            .row(row)
-            .map_or(0, |row| row_hash(row.cells(), epoch));
-        hash.hash(&mut hasher);
-    }
+    epoch.hash(&mut hasher);
+    row_keys.hash(&mut hasher);
     hasher.finish()
 }
 

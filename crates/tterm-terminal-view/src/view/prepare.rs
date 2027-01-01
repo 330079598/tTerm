@@ -15,7 +15,8 @@ use super::layout;
 use super::overview::{OverviewCache, OverviewLayout};
 use super::paint::CursorPaint;
 use super::predictive_echo::VisiblePrediction;
-use super::row::{plan_row, row_hash, shape_row};
+use super::row::row_hash;
+use super::row::runs::FrameShaper;
 use super::scrollbar::ScrollbarGeometry;
 use super::search::VisibleSearch;
 use super::smooth::SmoothFrameRequest;
@@ -301,7 +302,9 @@ impl TerminalView {
         self.stats.search_active_spans =
             u64::try_from(search.active_span_count()).unwrap_or(u64::MAX);
         self.stats.search_matches_visited = u64::try_from(search.visited()).unwrap_or(u64::MAX);
-        let highlights = self.keyword_highlight.visible(&data.snapshot);
+        let highlights = self
+            .keyword_highlight
+            .visible_rows(&data.snapshot, &data.row_keys);
         let text_input_enabled = self.text_input_enabled();
         // A disconnected pane whose text input is disabled should not draw a
         // cursor or a predicted echo while it waits for a reconnect key press.
@@ -363,27 +366,28 @@ impl TerminalView {
         });
         let damaged = damaged_rows(snapshot.damage(), snapshot.line_count());
         let mut rows = Vec::with_capacity(snapshot.line_count());
+        let mut row_keys = Vec::with_capacity(snapshot.line_count());
         let palette = &self.palette;
-        let fonts = &self.fonts;
+        let mut shaper = FrameShaper::new(text_system, &self.fonts, metrics.font_size);
         let cache = &mut self.cache;
         let cache_frame = self.cache_frame;
         let device_metrics = metrics.device_metrics();
-        let font_size = metrics.font_size;
 
         for (index, row) in snapshot.rows().iter().enumerate() {
             if !damaged[index]
-                && let Some(previous_row) =
-                    previous.as_ref().and_then(|frame| frame.rows.get(index))
+                && let Some(frame) = &previous
+                && let Some(previous_row) = frame.rows.get(index)
             {
+                row_keys.push(frame.row_keys[index]);
                 rows.push(Arc::clone(previous_row));
                 cache.record_damage_reuse();
                 self.stats.damage_reuses = self.stats.damage_reuses.saturating_add(1);
                 continue;
             }
             let key = row_hash(row.cells(), style_epoch);
+            row_keys.push(key);
             let (layout, hit) = cache.get_or_insert_with(key, cache_frame, || {
-                let plan = plan_row(row.cells(), palette, device_metrics);
-                shape_row(plan, text_system, fonts, font_size)
+                shaper.shape(row.cells(), palette, device_metrics)
             });
             if hit {
                 self.stats.cache_hits = self.stats.cache_hits.saturating_add(1);
@@ -401,6 +405,7 @@ impl TerminalView {
         let frame = Arc::new(FrameData {
             snapshot,
             rows,
+            row_keys,
             metrics,
             palette: self.palette.clone(),
             style_epoch,
