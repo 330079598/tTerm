@@ -34,6 +34,25 @@ pub(super) struct ValidatedFields {
 pub(super) fn validate_draft(draft: &ProfileDraft) -> Result<ValidatedFields, ValidationError> {
     match draft.kind {
         ProfileKind::Ssh => validate_ssh_draft(draft),
+        ProfileKind::Telnet | ProfileKind::RawTcp => {
+            let host = normalize_host(&draft.host)
+                .map_err(|message| ValidationError::new(DraftField::Host, message))?;
+            let port = normalize_port(&draft.port)
+                .map_err(|message| ValidationError::new(DraftField::Port, message))?;
+            let name = draft.name.trim();
+            Ok(ValidatedFields {
+                name: if name.is_empty() {
+                    format!("{host}:{port}")
+                } else {
+                    name.to_owned()
+                },
+                host,
+                port,
+                username: String::new(),
+                key_path: None,
+                certificate_path: None,
+            })
+        }
         ProfileKind::Serial => validate_serial_draft(draft),
         ProfileKind::Local => {
             let local = draft.local.as_ref();

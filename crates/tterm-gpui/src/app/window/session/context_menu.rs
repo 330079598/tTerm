@@ -196,6 +196,7 @@ impl PaneContextMenu {
                 .as_ref()
                 .is_some_and(|host| host.composer_open(cx)),
             is_ssh: self.host.as_ref().is_some_and(|host| host.is_ssh()),
+            lacks_zmodem: self.host.as_ref().is_some_and(|host| host.lacks_zmodem(cx)),
             is_serial: self.host.as_ref().is_some_and(|host| host.is_serial(cx)),
             shortcuts: self.shortcuts(cx),
         }

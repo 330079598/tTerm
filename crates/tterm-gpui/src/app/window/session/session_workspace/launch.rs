@@ -52,6 +52,34 @@ pub(crate) fn launch_for_tab_with_profile_source(
                 "The saved SSH tab has no saved connection to reopen safely.".to_string(),
             ),
         },
+        TabType::Telnet | TabType::RawTcp => {
+            let kind = if tab.tab_type == TabType::Telnet {
+                ConnectionType::Telnet
+            } else {
+                ConnectionType::RawTcp
+            };
+            let Some(saved) = tab
+                .connection
+                .as_ref()
+                .filter(|fields| fields.connection_type == Some(kind))
+            else {
+                return TabLaunch::unsupported(
+                    tab.clone(),
+                    "The saved network connection type is missing or inconsistent.".into(),
+                );
+            };
+            let options = PtyConnectionOptions {
+                connection_type: Some(kind.as_str().into()),
+                profile_id: saved.profile_id.clone(),
+                profile_name: saved.profile_name.clone(),
+                host: saved.host.clone(),
+                port: saved.port.map(|p| u16::try_from(p).unwrap_or(0)),
+                encoding: saved.encoding.clone(),
+                session_log: saved.session_log.clone(),
+                ..Default::default()
+            };
+            TabLaunch::restored_tab(tab.clone(), LaunchSource::Network(Box::new(options)))
+        }
         TabType::Serial => match serial_launch(tab, find_serial_profile) {
             Ok(options) => TabLaunch::serial(tab.clone(), options),
             Err(reason) => TabLaunch::unsupported(tab.clone(), reason),

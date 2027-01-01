@@ -247,7 +247,7 @@ impl Prototype {
         let Some(binding) = self.tabs.active().binding.as_ref() else {
             return false;
         };
-        if binding.is_ssh() || binding.is_serial() || !binding.local_has_exited() {
+        if binding.capabilities().reconnect || !binding.local_has_exited() {
             return false;
         }
         self.restart_exited_local_tab(tab_id, window, cx);
@@ -261,9 +261,10 @@ impl Prototype {
         cx: &App,
     ) -> Option<LocalShellExitedContent> {
         let tab = self.tabs.get(tab_id)?;
-        let binding = tab.binding.as_ref().filter(|binding| {
-            !binding.is_ssh() && !binding.is_serial() && binding.local_has_exited()
-        })?;
+        let binding = tab
+            .binding
+            .as_ref()
+            .filter(|binding| !binding.capabilities().reconnect && binding.local_has_exited())?;
         let scoped = binding.scoped_state();
         let connection = tab.saved.connection.as_ref();
         let cwd = connection.and_then(|connection| connection.cwd.as_deref());

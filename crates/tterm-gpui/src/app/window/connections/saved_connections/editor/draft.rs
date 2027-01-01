@@ -156,7 +156,11 @@ pub(crate) fn group_path_changed(path: &str, loaded: &str) -> bool {
 
 fn normalized_port(values: &EditorValues) -> String {
     if values.port.is_empty() {
-        DEFAULT_PORT.to_string()
+        match values.kind {
+            ProfileKind::Telnet => "23".into(),
+            ProfileKind::RawTcp => String::new(),
+            _ => DEFAULT_PORT.to_string(),
+        }
     } else {
         values.port.clone()
     }

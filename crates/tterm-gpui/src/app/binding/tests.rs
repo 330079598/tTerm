@@ -850,7 +850,7 @@ fn ssh_bindings_keep_the_connection_for_sftp_and_local_ones_do_not() {
     };
 
     let binding = TabBinding::new("ssh-tab".to_string(), Rc::clone(&attention));
-    binding.set_sftp_connection(&ssh);
+    binding.set_remote_connection(&ssh);
     assert!(binding.is_ssh());
     let stored = binding
         .sftp_connection()
@@ -863,11 +863,11 @@ fn ssh_bindings_keep_the_connection_for_sftp_and_local_ones_do_not() {
     );
 
     let local = TabBinding::new("local-tab".to_string(), Rc::clone(&attention));
-    local.set_sftp_connection(&local_connection());
+    local.set_remote_connection(&local_connection());
     assert!(!local.is_ssh());
     assert!(local.sftp_connection().is_none());
 
-    binding.set_sftp_connection(&local_connection());
+    binding.set_remote_connection(&local_connection());
     assert!(
         !binding.is_ssh(),
         "a reused tab that becomes local forgets the SSH connection"

@@ -8,6 +8,7 @@
 mod close;
 mod input;
 pub mod jump_route;
+mod remote;
 pub mod scoped;
 mod scrollback;
 pub(crate) mod serial;
@@ -179,7 +180,7 @@ impl SessionManager {
         // SFTP reuses this connection while the tab is open, so the drawer
         // never asks for the password again. It stays in memory with the
         // binding and is never written to the workspace.
-        binding.set_sftp_connection(&connection);
+        binding.set_remote_connection(&connection);
         binding.set_serial_connection(&connection);
         let serial_display = binding.serial_display();
         let session_nonce = self.next_nonce.fetch_add(1, Ordering::Relaxed);
@@ -252,8 +253,8 @@ pub struct TabBinding {
     saved_profile_id: Mutex<Option<String>>,
     quick_connect_target: Mutex<Option<QuickConnection>>,
     jump_host_route: Mutex<Option<JumpHostRouteInfo>>,
-    /// The live SSH connection SFTP operations reuse; `None` for local tabs.
-    sftp_connection: Mutex<Option<PtyConnectionOptions>>,
+    /// The remote endpoint retained across manual reconnects.
+    remote: Mutex<Option<PtyConnectionOptions>>,
     /// The serial connection and display, kept across the tab's reconnects.
     serial: SerialBinding,
     /// Whether this local tab ran a shell that ended and has not attached a
@@ -274,48 +275,10 @@ impl TabBinding {
             saved_profile_id: Mutex::new(None),
             quick_connect_target: Mutex::new(None),
             jump_host_route: Mutex::new(None),
-            sftp_connection: Mutex::new(None),
+            remote: Mutex::new(None),
             serial: SerialBinding::default(),
             local_has_exited: AtomicBool::new(false),
         }
-    }
-
-    /// Records whether this tab can open an SFTP drawer, keeping the options
-    /// that connect it.
-    ///
-    /// Only SSH sessions get one: a local session opened into a reused tab
-    /// clears the previous connection, so its passwords cannot be used again
-    /// by a drawer.
-    fn set_sftp_connection(&self, connection: &PtyConnectionOptions) {
-        let ssh = connection.connection_type.as_deref() == Some("ssh");
-        *self
-            .sftp_connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = ssh.then(|| connection.clone());
-    }
-
-    /// The connection an SFTP drawer of this tab reuses, when the tab is an
-    /// SSH session.
-    pub fn sftp_connection(&self) -> Option<PtyConnectionOptions> {
-        self.sftp_connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone()
-    }
-
-    /// Records an SSH connection on a tab that was opened locally, so SFTP
-    /// window tests never reach a server.
-    #[cfg(test)]
-    pub(crate) fn set_test_sftp_connection(&self, connection: &PtyConnectionOptions) {
-        self.set_sftp_connection(connection);
-    }
-
-    /// Whether this tab runs an SSH session and can show a file drawer.
-    pub fn is_ssh(&self) -> bool {
-        self.sftp_connection
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some()
     }
 
     /// The saved SSH profile this session was opened from, when there is one.

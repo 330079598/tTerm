@@ -57,15 +57,26 @@ pub enum ProfileKind {
     Ssh,
     /// A serial port with its line settings.
     Serial,
+    /// An unencrypted Telnet session.
+    Telnet,
+    /// A direct TCP byte stream.
+    RawTcp,
     /// A local shell with its own working directory and startup commands.
     Local,
 }
 
 impl ProfileKind {
+    /// Whether the form requires just a host and port.
+    pub fn is_plain_tcp(self) -> bool {
+        matches!(self, Self::Telnet | Self::RawTcp)
+    }
+
     /// The value a saved profile stores for this kind.
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Ssh => CONNECTION_TYPE,
+            Self::Telnet => "telnet",
+            Self::RawTcp => "tcp",
             Self::Serial => SERIAL_CONNECTION_TYPE,
             Self::Local => "terminal",
         }

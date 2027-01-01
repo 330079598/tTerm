@@ -120,6 +120,7 @@ sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
 <details>
 <summary><strong>终端</strong>：Shell 集成、自定义快捷键、会话日志</summary>
 
+- **Telnet 和 Raw TCP**。在「新建连接」中选择 Telnet（默认端口 23）或 Raw TCP（需填写设备端口）。两者均以明文传输密码和其他数据，请仅在可信网络中使用。回车键在 Telnet 下发送 CRLF，在 Raw TCP 下发送 CR。
 - 本地 Shell 自动检测，也可手动选择（Windows 下支持 cmd、PowerShell、PowerShell 7、WSL、Git Bash 或自定义程序）
 - 终端内搜索，实时高亮匹配结果
 - **命令标记**（Shell 集成，OSC 133）：按 `Ctrl/Cmd+↑/↓` 在命令之间跳转，一键复制上一条命令的输出，滚动条上标出成功和失败的命令。Windows 和 macOS 的本地 shell，以及使用 bash、zsh、fish 的 SSH 会话自动启用（Linux 本地 shell 可在设置中开启，每个连接可单独关闭）；其他服务器可在设置中复制脚本，加到 `~/.bashrc`、`~/.zshrc` 或 fish 的 `config.fish`

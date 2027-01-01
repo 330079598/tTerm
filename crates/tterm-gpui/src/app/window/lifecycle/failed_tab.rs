@@ -74,7 +74,7 @@ pub(in crate::app::window) fn failed(
     let is_connection = tab
         .binding
         .as_ref()
-        .is_some_and(|binding| binding.is_ssh() || binding.is_serial());
+        .is_some_and(|binding| binding.capabilities().reconnect);
     // The pane's alert reads the failure from the generation that could not
     // start, so the tab can be retried or replaced without losing its slot.
     if let Some(binding) = tab.binding.as_ref() {

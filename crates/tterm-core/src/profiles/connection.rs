@@ -3,7 +3,7 @@
 use crate::core::session::types::{JumpHostOptions, PtyConnectionOptions};
 use crate::profiles::types::SavedProfile;
 
-/// Builds the connection a saved SSH or serial profile describes.
+/// Builds the connection a saved remote or serial profile describes.
 ///
 /// Secrets are left unset; `resolve_ssh_password` fills them from the store.
 pub fn connection_options_for_profile(
@@ -11,9 +11,19 @@ pub fn connection_options_for_profile(
 ) -> Result<PtyConnectionOptions, String> {
     match profile.connection_type.as_str() {
         "ssh" => ssh_connection_options_for_profile(profile),
+        "telnet" | "tcp" => Ok(PtyConnectionOptions {
+            connection_type: Some(profile.connection_type.clone()),
+            profile_id: Some(profile.id.clone()),
+            profile_name: Some(profile.name.clone()),
+            host: profile.host.clone(),
+            port: profile.port,
+            encoding: profile.encoding.clone(),
+            session_log: profile.session_log.clone(),
+            ..Default::default()
+        }),
         "serial" => Ok(serial_connection_options_for_profile(profile)),
         _ => Err(format!(
-            "'{}' is not an SSH or serial connection",
+            "'{}' is not a supported remote or serial connection",
             profile.name
         )),
     }
@@ -184,7 +194,10 @@ mod tests {
             "id": "p1", "name": "local", "connection_type": "terminal"
         }));
         let error = connection_options_for_profile(&profile).expect_err("rejected");
-        assert_eq!(error, "'local' is not an SSH or serial connection");
+        assert_eq!(
+            error,
+            "'local' is not a supported remote or serial connection"
+        );
         assert!(ssh_connection_options_for_profile(&profile).is_err());
     }
 

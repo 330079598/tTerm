@@ -44,7 +44,7 @@ impl TabFactory {
         config: &AppConfig,
         cx: &mut Context<Prototype>,
     ) -> Option<Entity<ServerMonitorView>> {
-        if !binding.is_ssh() {
+        if !binding.capabilities().monitor {
             return None;
         }
         let visible = saved

@@ -235,7 +235,9 @@ impl Session {
             queue: pipeline.queue.clone(),
             input_open: Arc::clone(&input_open),
             ssh_visible: is_ssh.then(|| Arc::clone(&visible)),
-            announces_exit: !matches!(kind, Some("ssh" | "serial")),
+            announces_exit: !kind
+                .and_then(tterm_core::workspace::tab::ConnectionType::parse)
+                .is_some_and(|kind| kind.capabilities().reconnect),
         });
 
         if let Err(error) = services.create_pty_blocking(

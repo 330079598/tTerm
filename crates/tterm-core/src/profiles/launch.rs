@@ -12,7 +12,7 @@ use crate::profiles::groups::{group_paths, list_groups};
 use crate::profiles::storage::{find_profile, normalize_profile};
 use crate::profiles::types::SavedProfile;
 use crate::serial::settings::{normalize_serial_settings, serial_summary};
-use crate::workspace::tab::Tab;
+use crate::workspace::tab::{ConnectionType, Tab};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -292,7 +292,7 @@ fn launch_from_lookup(
 pub struct SavedProfileSummary {
     pub id: String,
     pub name: String,
-    /// `ssh` or `serial`; other profile kinds never reach the picker.
+    /// The saved connection protocol.
     pub connection_type: String,
     /// The SSH host's last recognized distribution, when available.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -403,7 +403,7 @@ impl From<SavedSshLaunch> for SavedProfileLaunch {
 pub enum SavedProfileLaunchError {
     /// The exact saved id no longer exists.
     NotFound,
-    /// The exact saved id names a connection that is neither SSH nor serial.
+    /// The saved profile uses an unsupported transport.
     UnsupportedType,
     /// The saved profile could not be read or prepared for a connection.
     Unavailable(String),
@@ -442,7 +442,7 @@ pub fn list_saved_profile_summaries(
                     json_extract(data, '$.serial'), \
                     json_extract(data, '$.distro') \
              FROM profiles \
-             WHERE json_extract(data, '$.connection_type') IN ('ssh', 'serial', 'terminal') \
+             WHERE json_extract(data, '$.connection_type') IN ('ssh', 'serial', 'terminal', 'telnet', 'tcp') \
              ORDER BY position, rowid",
         )
         .map_err(sql_error("Failed to read saved connection profiles"))?;
@@ -482,17 +482,12 @@ pub fn list_saved_profile_summaries(
         .map_err(sql_error("Failed to read saved connection profiles"))
 }
 
-/// Keeps SSH, local and serial profiles in their saved order and maps only
+/// Keeps supported profiles in their saved order and maps only
 /// display-safe fields.
 pub fn summarize_saved_profiles(profiles: &[SavedProfile]) -> Vec<SavedProfileSummary> {
     profiles
         .iter()
-        .filter(|profile| {
-            matches!(
-                profile.connection_type.as_str(),
-                "ssh" | "serial" | "terminal"
-            )
-        })
+        .filter(|profile| ConnectionType::parse(&profile.connection_type).is_some())
         .map(summarize_connection_profile)
         .collect()
 }
@@ -509,15 +504,13 @@ pub fn load_saved_profile_launch(
 
 /// Builds a launch from a profile that was already read from storage.
 ///
-/// Only SSH, local and serial profiles open a tab; every other connection type is
+/// Only supported profiles open a tab. Every other connection type is
 /// rejected instead of being guessed at.
 pub fn launch_from_saved_connection_profile(
     profile: &SavedProfile,
 ) -> Result<SavedProfileLaunch, SavedProfileLaunchError> {
-    match profile.connection_type.as_str() {
-        "ssh" | "serial" | "terminal" => {}
-        _ => return Err(SavedProfileLaunchError::UnsupportedType),
-    }
+    ConnectionType::parse(&profile.connection_type)
+        .ok_or(SavedProfileLaunchError::UnsupportedType)?;
     let mut normalized = profile.clone();
     normalize_profile(&mut normalized);
     let connection = if normalized.connection_type == "terminal" {

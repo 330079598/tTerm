@@ -245,9 +245,10 @@ pub(in crate::app::window) fn handle_event(
             // reconnects it. A local shell that ran and then ended waits for
             // an explicit restart, while a start failure that never ran keeps
             // its own failed bar.
-            if binding.is_ssh() || binding.is_serial() {
+            if binding.capabilities().reconnect {
                 let connection = binding
                     .sftp_connection()
+                    .or_else(|| binding.network_connection())
                     .or_else(|| binding.serial_connection());
                 let banner =
                     closed_banner(locale, connection.as_ref(), needs_leading_newline(&session));

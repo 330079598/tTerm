@@ -157,16 +157,13 @@ pub struct ChannelContext {
     pub tasks: SessionTasks,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SessionKind {
-    Terminal,
-    Ssh,
-    Serial,
-}
+/// Session plans use the same protocol identities as saved connections.
+pub type SessionKind = crate::workspace::tab::ConnectionType;
 
 pub enum ActiveSession {
     Local(crate::terminal::types::ActivePty),
     Ssh(ActiveSsh),
+    Network(crate::network::ActiveNetwork),
     Serial(crate::serial::session::ActiveSerial),
 }
 
@@ -254,6 +251,7 @@ impl PtySession {
             ActiveSession::Ssh(ssh) => {
                 let _ = ssh.resize_tx.send((rows, cols));
             }
+            ActiveSession::Network(net) => net.resize(rows, cols),
             // A serial line has no terminal size.
             ActiveSession::Serial(_) => {}
         }

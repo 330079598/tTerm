@@ -633,7 +633,7 @@ impl Prototype {
             return false;
         };
         let scoped = binding.scoped_state();
-        if !(binding.is_ssh() || binding.is_serial()) || !scoped.waiting_for_reconnect() {
+        if !binding.capabilities().reconnect || !scoped.waiting_for_reconnect() {
             return false;
         }
         binding.set_waiting_for_reconnect(scoped.session_nonce(), false);

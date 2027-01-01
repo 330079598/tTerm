@@ -88,6 +88,8 @@ pub mod paste_guard;
 /// Application directories resolved by the client at startup.
 pub mod paths;
 
+/// Telnet and plain TCP sessions.
+pub mod network;
 /// Saved connection profiles and the OpenSSH config import.
 pub mod profiles;
 /// Prompt lifetimes shared by host keys, authentication and proxies.

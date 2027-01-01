@@ -182,8 +182,7 @@ impl SessionMetadata {
             session_nonce,
             session_type: match plan.kind {
                 SessionKind::Terminal => "local",
-                SessionKind::Ssh => "ssh",
-                SessionKind::Serial => "serial",
+                kind => kind.as_str(),
             }
             .to_string(),
             profile: plan.profile_name.clone(),

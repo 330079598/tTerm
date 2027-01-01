@@ -66,8 +66,9 @@ fn base_connection(profile: &SavedProfile, connection_type: TabType) -> Map<Stri
     connection
 }
 
-fn serial_connection(profile: &SavedProfile) -> Map<String, Value> {
-    let mut connection = base_connection(profile, TabType::Serial);
+fn device_connection(profile: &SavedProfile, kind: TabType) -> Map<String, Value> {
+    let serial = kind == TabType::Serial;
+    let mut connection = base_connection(profile, kind);
     insert_optional(
         &mut connection,
         "terminalTheme",
@@ -82,6 +83,11 @@ fn serial_connection(profile: &SavedProfile) -> Map<String, Value> {
         "highlightSet",
         profile.highlight_set.as_ref(),
     );
+    if !serial {
+        insert_optional(&mut connection, "host", profile.host.as_ref());
+        insert_optional(&mut connection, "port", profile.port.as_ref());
+        return connection;
+    }
     let raw = serde_json::to_value(&profile.serial).unwrap_or(Value::Null);
     insert(&mut connection, "serial", &normalize_serial_settings(&raw));
     connection
@@ -264,8 +270,11 @@ pub fn profile_tab_icon(profile: &SavedProfile) -> ProfileTabIcon {
 /// A tab that opens a saved profile.
 pub fn build_connection_from_profile(profile: &SavedProfile) -> Tab {
     let tab_type = TabType::from(profile.connection_type.clone());
-    let connection = if tab_type == TabType::Serial {
-        serial_connection(profile)
+    let connection = if matches!(
+        tab_type,
+        TabType::Serial | TabType::Telnet | TabType::RawTcp
+    ) {
+        device_connection(profile, tab_type.clone())
     } else if tab_type == TabType::Terminal {
         local_connection(profile)
     } else {
@@ -347,6 +356,9 @@ fn merge_connection(
         connection.insert(key.clone(), value.clone());
     }
     let optional: &[&str] = match next_type {
+        TabType::Telnet | TabType::RawTcp => {
+            &["encoding", "terminalTheme", "sessionLog", "highlightSet"]
+        }
         TabType::Ssh => &SSH_OPTIONAL_FIELDS,
         // A removed script or shell link must not survive in the workspace.
         TabType::Terminal => &[

@@ -300,6 +300,9 @@ impl Prototype {
     /// The session a tab-scoped ZMODEM event names, when it is still live.
     fn zmodem_session(&self, tab_id: &str) -> Option<(String, u32)> {
         let binding = self.factory.sessions.tab(tab_id)?;
+        if !binding.capabilities().zmodem {
+            return None;
+        }
         let session_nonce = binding.session()?.session_nonce();
         Some((binding.tab_id().to_owned(), session_nonce))
     }
@@ -307,6 +310,9 @@ impl Prototype {
     /// The session the window tab `tab_id` currently runs, when it has one.
     fn zmodem_tab_session(&self, tab_id: usize) -> Option<(String, u32)> {
         let binding = self.tabs.get(tab_id)?.binding.clone()?;
+        if !binding.capabilities().zmodem {
+            return None;
+        }
         let session_nonce = binding.session()?.session_nonce();
         Some((binding.tab_id().to_owned(), session_nonce))
     }

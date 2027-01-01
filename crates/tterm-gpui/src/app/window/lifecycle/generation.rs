@@ -26,6 +26,8 @@ pub(in crate::app::window) enum GenerationKind {
     Ssh,
     /// A serial generation, which has no shell and so no agent to resume.
     Serial,
+    /// A plain TCP transport without a shell controller.
+    Network,
     /// A local generation restarted after its shell failed to start.
     Local {
         shell: Option<String>,
@@ -192,7 +194,7 @@ fn attach_agent(
     let (is_ssh, local_shell, local_custom_path) = match kind {
         GenerationKind::Ssh => (true, None, None),
         // A serial port carries no shell, so there is no agent to resume.
-        GenerationKind::Serial => return None,
+        GenerationKind::Serial | GenerationKind::Network => return None,
         GenerationKind::Local { shell, custom_path } => (false, shell, custom_path),
     };
     Controller::attach(

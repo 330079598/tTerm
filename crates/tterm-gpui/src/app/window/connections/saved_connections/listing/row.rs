@@ -348,7 +348,7 @@ impl SavedConnectionsUi {
         // React omits the default port from the address line while the core
         // endpoint formatter always appends the stored port. A serial profile
         // shows its port path as it is.
-        let endpoint = if !serial && summary.port == Some(22) {
+        let endpoint = if !serial && summary.connection_type == "ssh" && summary.port == Some(22) {
             endpoint
                 .strip_suffix(":22")
                 .unwrap_or(&endpoint)
@@ -439,7 +439,7 @@ impl SavedConnectionsUi {
     /// A serial row names its framing where an SSH row names its sign-in.
     pub(super) fn metadata_items(&self, summary: &SavedProfileSummary, cx: &App) -> Vec<String> {
         let mut items = vec![self.type_badge(summary, cx)];
-        if summary.is_local() {
+        if summary.is_local() || matches!(summary.connection_type.as_str(), "tcp" | "telnet") {
             return items;
         }
         if summary.is_serial() {
@@ -483,7 +483,12 @@ impl SavedConnectionsUi {
         } else if summary.is_serial() {
             self.text(cx, keys::profile_groups::SERIAL_BADGE)
         } else {
-            "SSH".to_string()
+            match summary.connection_type.as_str() {
+                "telnet" => "Telnet",
+                "tcp" => "Raw TCP",
+                _ => "SSH",
+            }
+            .to_string()
         }
     }
 

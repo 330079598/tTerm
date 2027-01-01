@@ -57,6 +57,19 @@ impl WorkspaceHost {
         .unwrap_or(false)
     }
 
+    /// Whether this transport lacks in-band file transfer.
+    pub(super) fn lacks_zmodem(&self, cx: &App) -> bool {
+        self.read(cx, |prototype, _| {
+            prototype
+                .tabs
+                .get(self.tab)
+                .and_then(|tab| tab.saved.connection.as_ref())
+                .and_then(|connection| connection.connection_type)
+                .is_some_and(|kind| !kind.capabilities().zmodem)
+        })
+        .unwrap_or(false)
+    }
+
     /// Whether the compose bar is on screen.
     pub(super) fn composer_open(&self, cx: &App) -> bool {
         self.read(cx, |prototype, cx| {

@@ -57,9 +57,10 @@ impl Prototype {
         let tab = self.tabs.get(tab_id)?;
         // A tab whose local shell already ran and ended is handled by the
         // ended bar, so the failed alert never offers its fallback shell there.
-        let binding = tab.binding.as_ref().filter(|binding| {
-            !binding.is_ssh() && !binding.is_serial() && !binding.local_has_exited()
-        })?;
+        let binding = tab
+            .binding
+            .as_ref()
+            .filter(|binding| !binding.capabilities().reconnect && !binding.local_has_exited())?;
         let error = binding.scoped_state().start_error()?.to_string();
         let (own, fallback) = {
             let config = self.factory.config.read(cx).config();

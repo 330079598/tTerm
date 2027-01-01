@@ -122,6 +122,7 @@ Enter your **Mac login password** and click **Always Allow**. tTerm won't ask ag
 <details>
 <summary><strong>Terminal</strong>: shell integration, custom shortcuts, session logs</summary>
 
+- **Telnet and Raw TCP**. In New Connection, choose Telnet (default port 23) or Raw TCP (enter the device port). Both send passwords and other traffic in plain text. Use them only on trusted networks. Enter sends CRLF over Telnet and CR over Raw TCP.
 - Local shells: the ones found on the machine (on Windows: cmd, PowerShell, PowerShell 7, WSL, Git Bash) plus your own list of programs with arguments, with a starred default and the rest a pick away in the new tab list
 - Search with real-time highlighting
 - **Command marks** (shell integration, OSC 133): jump between commands with `Ctrl/Cmd+Up` and `Down`, copy the last command's output, and see succeeded and failed commands on the scrollbar. Local shells on Windows and macOS and SSH sessions with bash, zsh or fish are set up automatically (Settings turns it on for Linux shells, and each connection can turn it off); for other hosts, Settings has a script to add to `~/.bashrc`, `~/.zshrc`, or fish's `config.fish`

@@ -624,7 +624,16 @@ fn parse_active_index(value: Option<&Value>, panes: usize) -> usize {
 /// Whether a saved tab is an object naming one of the session kinds.
 fn is_session_record(value: &Value) -> bool {
     serde_json::from_value::<TabType>(value.get("type").cloned().unwrap_or(Value::Null)).is_ok_and(
-        |tab_type| matches!(tab_type, TabType::Terminal | TabType::Ssh | TabType::Serial),
+        |tab_type| {
+            matches!(
+                tab_type,
+                TabType::Terminal
+                    | TabType::Ssh
+                    | TabType::Serial
+                    | TabType::Telnet
+                    | TabType::RawTcp
+            )
+        },
     )
 }
 

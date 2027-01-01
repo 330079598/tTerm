@@ -325,7 +325,7 @@ impl Editor {
         self.loaded_group_path = draft.group_path.clone();
         self.set_field(&self.group_path, draft.group_path.clone(), window, cx);
         self.set_field(&self.host, draft.host.clone(), window, cx);
-        let port = if draft.port.trim().is_empty() {
+        let port = if draft.port.trim().is_empty() && !draft.kind.is_plain_tcp() {
             DEFAULT_PORT.to_string()
         } else {
             draft.port.clone()

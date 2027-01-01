@@ -497,6 +497,7 @@ pub fn has_tab_icon(tab: &Tab) -> bool {
 pub fn inherited_tab_icon(tab: &Tab, config: &TabIconConfig) -> ResolvedTabIcon {
     match tab.tab_type {
         TabType::Ssh => ssh_tab_icon(tab.distro_id.as_deref()),
+        TabType::Telnet | TabType::RawTcp => ssh_tab_icon(None),
         TabType::Serial => serial_icon(),
         _ => local_tab_icon(config, tab.shell_name.as_deref(), tab.distro_id.as_deref()),
     }

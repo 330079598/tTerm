@@ -76,6 +76,6 @@ fn drop_active_session(active: ActiveSession) {
             ssh.task.abort();
         }
         // Dropping it closes the port.
-        ActiveSession::Serial(_) => {}
+        ActiveSession::Network(_) | ActiveSession::Serial(_) => {}
     }
 }

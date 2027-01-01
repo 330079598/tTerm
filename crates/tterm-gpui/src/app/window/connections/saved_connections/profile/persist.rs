@@ -86,7 +86,10 @@ pub(super) async fn load(services: &AppServices, id: String) -> Result<ProfileDr
         .runtime
         .spawn_blocking(move || {
             let profile = db::read(|connection| load_profile(connection, &id))?;
-            if matches!(profile.connection_type.trim(), "serial" | "terminal") {
+            if matches!(
+                profile.connection_type.trim(),
+                "serial" | "terminal" | "telnet" | "tcp"
+            ) {
                 return Ok::<_, String>((profile, Vec::new()));
             }
             let saved_keys = secrets.saved_keys()?;
@@ -290,7 +293,7 @@ fn checked_existing<'a>(
     }
 }
 
-/// Local and serial profiles never own SSH credentials or jump hosts.
+/// Only SSH profiles can own credentials and jump hosts.
 fn build_non_ssh_profile(
     existing: Option<&SavedProfile>,
     draft: NormalizedDraft,
@@ -311,7 +314,8 @@ fn build_non_ssh_profile(
     profile.name = draft.name;
     let local = draft.draft.kind == ProfileKind::Local;
     profile.connection_type = draft.draft.kind.as_str().to_string();
-    profile.serial = (!local).then(|| normalized_serial(&draft.draft.serial));
+    profile.serial =
+        (draft.draft.kind == ProfileKind::Serial).then(|| normalized_serial(&draft.draft.serial));
     profile.remember_password = false;
     profile.password = None;
     profile.ignore_saved_password = false;
@@ -322,16 +326,16 @@ fn build_non_ssh_profile(
     profile.highlight_set = normalize_highlight_set(&draft.draft.highlight_set);
     profile.session_log = normalize_session_log(draft.draft.session_log.as_deref());
     profile.tab_icon = draft.draft.tab_icon.clone();
-    // Everything below belongs to an SSH host, not to a port.
-    profile.host = None;
-    profile.port = None;
+    let network = draft.draft.kind.is_plain_tcp();
+    profile.host = network.then_some(draft.host);
+    profile.port = network.then_some(draft.port);
     profile.username = None;
     profile.auth_method = None;
     profile.agent_forward = false;
     profile.private_key_path = None;
     profile.private_key_passphrase = None;
     profile.certificate_path = None;
-    profile.sudo_autofill = true;
+    profile.sudo_autofill = !network;
     profile.sudo_password = None;
     profile.clear_sudo_password = false;
     profile.server_monitor_visible = false;
@@ -539,6 +543,23 @@ pub(super) fn draft_from_profile(
             kind: ProfileKind::Local,
             local: profile.local_terminal.clone(),
             login_script: profile.login_script.clone().unwrap_or_default(),
+            ..serial_draft_from_profile(profile)
+        });
+    }
+    if matches!(profile.connection_type.trim(), "telnet" | "tcp") {
+        let telnet = profile.connection_type.trim() == "telnet";
+        return Ok(ProfileDraft {
+            kind: if telnet {
+                ProfileKind::Telnet
+            } else {
+                ProfileKind::RawTcp
+            },
+            host: profile.host.clone().unwrap_or_default(),
+            port: profile
+                .port
+                .or(telnet.then_some(23))
+                .map(|p| p.to_string())
+                .unwrap_or_default(),
             ..serial_draft_from_profile(profile)
         });
     }

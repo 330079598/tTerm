@@ -24,7 +24,7 @@ use tterm_core::monitor::compute::MetricSeverity;
 use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_core::monitor::{GetServerMetricsSnapshotInput, ReleaseServerMonitorSessionInput};
 use tterm_core::services::AppServices;
-use tterm_core::workspace::tab::{ConnectionType, TabConnection, TerminalShellType};
+use tterm_core::workspace::tab::{TabConnection, TerminalShellType};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
@@ -143,14 +143,9 @@ impl MonitorBackend for LiveMonitorBackend {
 /// tab's saved fields.
 pub fn connection_options_from_tab(connection: &TabConnection) -> PtyConnectionOptions {
     PtyConnectionOptions {
-        connection_type: connection.connection_type.map(|kind| {
-            match kind {
-                ConnectionType::Terminal => "terminal",
-                ConnectionType::Ssh => "ssh",
-                ConnectionType::Serial => "serial",
-            }
-            .to_owned()
-        }),
+        connection_type: connection
+            .connection_type
+            .map(|kind| kind.as_str().to_owned()),
         profile_id: connection.profile_id.clone(),
         profile_name: connection.profile_name.clone(),
         host: connection.host.clone(),

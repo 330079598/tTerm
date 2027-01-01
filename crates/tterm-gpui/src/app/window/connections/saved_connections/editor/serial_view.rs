@@ -73,12 +73,22 @@ impl SavedConnectionsUi {
                 ProfileKind::Local,
             ),
             (
+                "saved-connections-editor-kind-telnet",
+                keys::serial::CONNECTION_TYPE_TELNET,
+                ProfileKind::Telnet,
+            ),
+            (
+                "saved-connections-editor-kind-tcp",
+                keys::serial::CONNECTION_TYPE_TCP,
+                ProfileKind::RawTcp,
+            ),
+            (
                 EDITOR_KIND_SERIAL_ID,
                 keys::serial::CONNECTION_TYPE_SERIAL,
                 ProfileKind::Serial,
             ),
         ];
-        let mut row = div().flex().items_center().gap(px(6.0));
+        let mut row = div().flex().flex_wrap().items_center().gap(px(6.0));
         for (id, key, kind) in choices {
             let label = self.text(cx, key);
             let on_click: ChipCallback = Box::new(cx.listener(move |this, _, window, cx| {

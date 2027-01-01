@@ -15,7 +15,7 @@ impl WindowTab {
             return false;
         }
         match self.saved().tab_type {
-            TabType::Ssh | TabType::Serial => true,
+            TabType::Ssh | TabType::Serial | TabType::Telnet | TabType::RawTcp => true,
             TabType::Terminal => self.live_default_shell(),
             _ => false,
         }

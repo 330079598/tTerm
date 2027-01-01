@@ -109,7 +109,7 @@ pub fn zmodem_cancel_service(
                     .writer
                     .write_all(&crate::zmodem::session::abort_sequence());
             }
-            None => {}
+            Some(ActiveSession::Network(_)) | None => {}
         }
     }
 

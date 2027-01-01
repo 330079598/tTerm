@@ -587,7 +587,7 @@ impl TabFactory {
                 .and_then(|binding| self.serial_bar_for(binding, id, locale, cx));
             let press_any_key_hint = binding
                 .as_ref()
-                .is_some_and(|binding| binding.is_ssh() || binding.is_serial())
+                .is_some_and(|binding| binding.capabilities().reconnect)
                 .then(|| reconnect::press_any_key_hint_for_locale(locale.read(cx)));
             return failed(
                 cx,

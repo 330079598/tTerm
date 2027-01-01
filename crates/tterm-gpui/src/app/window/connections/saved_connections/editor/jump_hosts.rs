@@ -376,7 +376,7 @@ fn jump_host_candidates<'a>(
 ) -> Vec<&'a SavedProfileSummary> {
     profiles
         .iter()
-        .filter(|profile| !profile.is_serial())
+        .filter(|profile| profile.connection_type == "ssh")
         .filter(|profile| Some(profile.id.as_str()) != edited_id)
         .collect()
 }

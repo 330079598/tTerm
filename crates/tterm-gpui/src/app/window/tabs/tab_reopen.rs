@@ -156,7 +156,9 @@ pub(in crate::app::window) fn session_launch(
             Ok(options) => TabLaunch::selected_shell(saved, options),
             Err(reason) => TabLaunch::unsupported(saved, reason),
         },
-        TabType::Ssh | TabType::Serial => session_workspace::launch::launch_for_tab(&saved, config),
+        TabType::Ssh | TabType::Serial | TabType::Telnet | TabType::RawTcp => {
+            session_workspace::launch::launch_for_tab(&saved, config)
+        }
         _ => TabLaunch::unsupported(
             saved,
             "The saved tab is not a session this window can open again.".to_string(),

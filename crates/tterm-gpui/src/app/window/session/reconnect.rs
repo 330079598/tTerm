@@ -37,6 +37,9 @@ const HINT_TEXT_MAX_WIDTH: f32 = 360.0;
 pub(in crate::app::window) fn reconnect_plan(
     binding: &TabBinding,
 ) -> Option<(PtyConnectionOptions, GenerationKind)> {
+    if let Some(connection) = binding.network_connection() {
+        return Some((connection, GenerationKind::Network));
+    }
     if binding.is_serial() {
         return binding
             .serial_connection()
@@ -153,6 +156,7 @@ impl Prototype {
             use tterm_core::workspace::tab::TabType;
             let kind = match tab.saved.tab_type {
                 TabType::Ssh => GenerationKind::Ssh,
+                TabType::Telnet | TabType::RawTcp => GenerationKind::Network,
                 TabType::Serial => GenerationKind::Serial,
                 TabType::Terminal => GenerationKind::Local {
                     shell: pending.terminal_shell.clone(),
@@ -209,7 +213,7 @@ impl Prototype {
     ) -> Option<Stateful<Div>> {
         let tab = self.tabs.get(tab_id)?;
         let binding = tab.binding.as_ref()?;
-        if !(binding.is_ssh() || binding.is_serial()) {
+        if !binding.capabilities().reconnect {
             return None;
         }
         let scoped = binding.scoped_state();
@@ -228,6 +232,7 @@ impl Prototype {
         let retry_hint = self.press_any_key_hint(cx);
         let connection = binding
             .sftp_connection()
+            .or_else(|| binding.network_connection())
             .or_else(|| binding.serial_connection());
         let content = reconnect_hint_content(
             self.ui.locale.read(cx),

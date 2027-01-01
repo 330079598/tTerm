@@ -598,6 +598,7 @@
     "select": "选择 {{name}}",
     "editNamed": "编辑 {{name}}",
     "editorDescription": "保存地址和登录方式。连接时会询问密码，不会在此保存。",
+    "editorNetworkDescription": "连接未经加密，密码和其他内容将以明文传输。请仅在可信网络中使用。",
     "editorSerialDescription": "保存端口及其线路设置。连接时才会打开端口。",
     "passwordHint": "连接时会询问密码，此表单不会保存密码。",
     "hostRequired": "请输入要连接的主机。",
@@ -1986,6 +1987,8 @@
     "types": {
       "terminal": "OS terminal",
       "ssh": "SSH 连接",
+      "telnet": "Telnet",
+      "tcp": "Raw TCP",
       "serial": "串口"
     },
     "terminalShell": "终端 Shell",

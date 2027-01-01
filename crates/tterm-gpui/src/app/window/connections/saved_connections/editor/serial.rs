@@ -283,6 +283,16 @@ impl SavedConnectionsUi {
             return;
         }
         if let Some(editor) = self.editor.as_mut() {
+            if kind.is_plain_tcp() || editor.kind.is_plain_tcp() {
+                let port = match kind {
+                    ProfileKind::Telnet => "23",
+                    ProfileKind::RawTcp => "",
+                    _ => "22",
+                };
+                editor.port.update(cx, |state, cx| {
+                    state.set_value(port.to_string(), window, cx)
+                });
+            }
             editor.kind = kind;
             editor.error = None;
         }

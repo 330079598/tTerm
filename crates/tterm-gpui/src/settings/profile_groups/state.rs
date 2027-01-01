@@ -316,6 +316,8 @@ pub(crate) enum ProfileBadge {
     Local,
     /// A serial port.
     Serial,
+    /// A plain network terminal.
+    Network(&'static str),
     /// An SSH connection.
     Ssh,
 }
@@ -324,6 +326,8 @@ pub(crate) enum ProfileBadge {
 pub(crate) fn profile_badge(profile: &SavedProfile) -> ProfileBadge {
     match profile.connection_type.as_str() {
         "terminal" => ProfileBadge::Local,
+        "tcp" => ProfileBadge::Network("Raw TCP"),
+        "telnet" => ProfileBadge::Network("Telnet"),
         "serial" => ProfileBadge::Serial,
         _ => ProfileBadge::Ssh,
     }
@@ -340,22 +344,26 @@ pub(crate) fn profile_detail(profile: &SavedProfile) -> ProfileDetail {
                 .map(|serial| serial.port.clone())
                 .unwrap_or_default(),
         ),
-        ProfileBadge::Ssh => match profile.host.as_deref().filter(|host| !host.is_empty()) {
-            Some(host) => {
-                let username = profile
-                    .username
-                    .as_deref()
-                    .filter(|name| !name.is_empty())
-                    .map(|name| format!("{name}@"))
-                    .unwrap_or_default();
-                let port = match profile.port {
-                    Some(port) if port != 22 => format!(":{port}"),
-                    _ => String::new(),
-                };
-                ProfileDetail::Host(format!("{username}{host}{port}"))
+        ProfileBadge::Ssh | ProfileBadge::Network(_) => {
+            match profile.host.as_deref().filter(|host| !host.is_empty()) {
+                Some(host) => {
+                    let username = profile
+                        .username
+                        .as_deref()
+                        .filter(|name| !name.is_empty())
+                        .map(|name| format!("{name}@"))
+                        .unwrap_or_default();
+                    let port = match profile.port {
+                        Some(port) if port != 22 || profile.connection_type != "ssh" => {
+                            format!(":{port}")
+                        }
+                        _ => String::new(),
+                    };
+                    ProfileDetail::Host(format!("{username}{host}{port}"))
+                }
+                None => ProfileDetail::Unavailable,
             }
-            None => ProfileDetail::Unavailable,
-        },
+        }
     }
 }
 

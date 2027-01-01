@@ -598,6 +598,7 @@
     "select": "Select {{name}}",
     "editNamed": "Edit {{name}}",
     "editorDescription": "Save the address and sign-in method. Passwords are requested when you connect and are never stored here.",
+    "editorNetworkDescription": "Traffic including passwords is sent in plain text. Only connect on trusted networks.",
     "editorSerialDescription": "Save the port and its line settings. The port opens when you connect.",
     "passwordHint": "Your password is requested when the connection opens. This form never stores it.",
     "hostRequired": "Enter the host to connect to.",
@@ -2002,6 +2003,8 @@
     "types": {
       "terminal": "OS terminal",
       "ssh": "SSH Connection",
+      "telnet": "Telnet",
+      "tcp": "Raw TCP",
       "serial": "Serial port"
     },
     "terminalShell": "Terminal shell",

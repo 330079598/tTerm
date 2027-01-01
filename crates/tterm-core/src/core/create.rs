@@ -211,6 +211,11 @@ fn spawn_initial_session(
 
             Ok((0, ActiveSession::Ssh(ssh), None))
         }
+        crate::core::state::SessionKind::Telnet | crate::core::state::SessionKind::RawTcp => Ok((
+            0,
+            ActiveSession::Network(crate::network::spawn(tab, rows, cols)),
+            None,
+        )),
         crate::core::state::SessionKind::Serial => {
             let serial = crate::serial::session::spawn_first_serial_attempt(tab)?;
 

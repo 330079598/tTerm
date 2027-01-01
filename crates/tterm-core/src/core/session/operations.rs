@@ -50,6 +50,7 @@ pub fn write_pty(
             .input
             .send(ssh.encoding.encode_input(data).into_owned())
             .map_err(|_| format!("PTY session {} is not writable", key.tab_id)),
+        ActiveSession::Network(net) => net.send(data).map_err(|error| error.to_string()),
         ActiveSession::Serial(serial) => serial
             .input
             .send(serial.encode_input(data).into_owned())
@@ -101,6 +102,10 @@ pub fn resize_pty(
             .send((rows, cols))
             .map_err(|_| format!("PTY session {} is not resizable", key.tab_id)),
         // A serial line has no terminal size, but the size is still logged.
+        ActiveSession::Network(net) => {
+            net.resize(rows, cols);
+            Ok(())
+        }
         ActiveSession::Serial(_) => Ok(()),
     };
     if result.is_ok() {
@@ -268,7 +273,7 @@ fn intercept_zmodem_input(
                     .writer
                     .write_all(&crate::zmodem::session::abort_sequence());
             }
-            None => {}
+            Some(ActiveSession::Network(_)) | None => {}
         }
     }
     true

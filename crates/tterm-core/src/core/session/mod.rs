@@ -43,11 +43,11 @@ pub fn normalize_connection(
     connection: Option<PtyConnectionOptions>,
 ) -> Result<SessionPlan, String> {
     let connection = connection.unwrap_or_default();
-    let kind = match connection.connection_type.as_deref() {
-        Some("ssh") => SessionKind::Ssh,
-        Some("serial") => SessionKind::Serial,
-        _ => SessionKind::Terminal,
-    };
+    let kind = connection
+        .connection_type
+        .as_deref()
+        .and_then(SessionKind::parse)
+        .unwrap_or(SessionKind::Terminal);
 
     let keepalive_interval_secs = connection.keepalive_interval_secs.unwrap_or(15).max(5);
     let session_log =
@@ -59,40 +59,47 @@ pub fn normalize_connection(
         .clone()
         .filter(|value| !value.trim().is_empty());
 
-    let terminal_shell = Some(terminal_shell_config(&connection, cwd));
+    let terminal_shell =
+        (kind == SessionKind::Terminal).then(|| terminal_shell_config(&connection, cwd));
 
     match kind {
-        SessionKind::Terminal => Ok(SessionPlan {
-            kind,
-            profile_id: None,
-            profile_name: "terminal".to_string(),
-            host: None,
-            port: 0,
-            username: None,
-            password: None,
-            ignore_saved_password: false,
-            remember_password: false,
-            keepalive_interval_secs,
-            keepalive_count_max,
-            reconnect_enabled: false,
-            reconnect_max_attempts: 0,
-            private_key_path: None,
-            private_key_passphrase: None,
-            certificate_path: None,
-            use_agent: false,
-            keyboard_interactive: false,
-            auto_auth: false,
-            agent_forward: false,
-            terminal_shell,
-            jump_hosts: Vec::new(),
-            encoding: Default::default(),
-            shell_integration: false,
-            session_log,
-            proxy_choice: Default::default(),
-            proxy: None,
-            serial: None,
-            sftp_sudo: false,
-        }),
+        SessionKind::Terminal | SessionKind::Telnet | SessionKind::RawTcp => {
+            let mut plan = SessionPlan {
+                kind,
+                profile_id: None,
+                profile_name: "terminal".to_string(),
+                host: None,
+                port: 0,
+                username: None,
+                password: None,
+                ignore_saved_password: false,
+                remember_password: false,
+                keepalive_interval_secs,
+                keepalive_count_max,
+                reconnect_enabled: false,
+                reconnect_max_attempts: 0,
+                private_key_path: None,
+                private_key_passphrase: None,
+                certificate_path: None,
+                use_agent: false,
+                keyboard_interactive: false,
+                auto_auth: false,
+                agent_forward: false,
+                terminal_shell,
+                jump_hosts: Vec::new(),
+                encoding: Default::default(),
+                shell_integration: false,
+                session_log,
+                proxy_choice: Default::default(),
+                proxy: None,
+                serial: None,
+                sftp_sudo: false,
+            };
+            if kind.is_plain_tcp() {
+                crate::network::configure(&mut plan, connection)?;
+            }
+            Ok(plan)
+        }
         SessionKind::Ssh => normalize_ssh(
             connection,
             session_log,

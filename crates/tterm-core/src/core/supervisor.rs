@@ -337,6 +337,7 @@ pub fn spawn_supervisor(
                 ..tab.clone()
             };
             let next = match plan.kind {
+                SessionKind::Telnet | SessionKind::RawTcp => None,
                 SessionKind::Serial => {
                     crate::serial::reconnect::reopen(&attempt_tab, &reason, &mut stop_rx)
                         .await

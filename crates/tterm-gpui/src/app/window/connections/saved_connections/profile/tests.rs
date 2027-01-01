@@ -2127,3 +2127,52 @@ fn a_serial_draft_does_not_overwrite_an_ssh_profile() {
     assert_eq!(error, super::ERR_NOT_EDITABLE);
     assert_eq!(existing.connection_type, "ssh");
 }
+
+#[test]
+fn plain_network_profiles_round_trip_without_inheriting_ssh_secrets() {
+    use tterm_core::profiles::launch::launch_from_saved_connection_profile;
+    for kind in [ProfileKind::Telnet, ProfileKind::RawTcp] {
+        let mut draft = ProfileDraft {
+            kind,
+            host: " device.test ".into(),
+            port: "".into(),
+            password: "do-not-use".into(),
+            username: "root".into(),
+            remember_password: true,
+            login_script: "secret".into(),
+            ..Default::default()
+        };
+        assert!(NormalizedDraft::parse(draft.clone()).is_err());
+        draft.port = "2323".into();
+        let profile = build_profile(None, NormalizedDraft::parse(draft).unwrap()).unwrap();
+        assert!(
+            profile.username.is_none()
+                && profile.password.is_none()
+                && profile.login_script.is_none()
+        );
+        assert!(profile.serial.is_none() && !profile.remember_password);
+        let loaded = draft_from_profile(&profile, &[]).unwrap();
+        assert_eq!(
+            (loaded.kind, loaded.host.as_str(), loaded.port.as_str()),
+            (kind, "device.test", "2323")
+        );
+        let launch = launch_from_saved_connection_profile(&profile).unwrap();
+        assert_eq!(
+            launch.connection.connection_type.as_deref(),
+            Some(kind.as_str())
+        );
+        assert_eq!(launch.connection.port, Some(2323));
+        let json = serde_json::to_string(&launch.saved_tab).unwrap();
+        assert!(!json.contains("secret") && !json.contains("do-not-use"));
+        let saved = serde_json::from_str(&json).unwrap();
+        let restored = crate::app::window::session::session_workspace::launch::launch_for_tab(
+            &saved,
+            &Default::default(),
+        );
+        assert!(!restored.may_resume_agent() && !restored.is_ssh());
+        let options = restored.connection_options().unwrap();
+        assert_eq!(options.connection_type.as_deref(), Some(kind.as_str()));
+        assert_eq!(options.host.as_deref(), Some("device.test"));
+        assert_eq!(options.port, Some(2323));
+    }
+}

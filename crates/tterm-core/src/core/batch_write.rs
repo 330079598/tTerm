@@ -120,6 +120,7 @@ fn write_active_session(
     let write_result = match active {
         ActiveSession::Local(local) => local.input.send(data.to_vec()),
         ActiveSession::Ssh(ssh) => ssh.input.send(ssh.encoding.encode_input(data).into_owned()),
+        ActiveSession::Network(net) => net.send(data),
         ActiveSession::Serial(serial) => serial.input.send(serial.encode_input(data).into_owned()),
     };
 

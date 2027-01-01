@@ -160,6 +160,8 @@ pub(super) enum LaunchSource {
     SshOptions(Box<PtyConnectionOptions>),
     /// A serial tab reopens the connection its workspace entry resolved to.
     Serial(Box<PtyConnectionOptions>),
+    /// A plain socket restored from its saved endpoint.
+    Network(Box<PtyConnectionOptions>),
     Unsupported {
         reason: String,
     },
@@ -218,7 +220,8 @@ impl TabLaunch {
     ) -> Self {
         let saved_id = saved_id.into();
         let launch = launch.into();
-        let may_resume_agent = !launch.summary.is_serial();
+        let may_resume_agent = ConnectionType::parse(&launch.summary.connection_type)
+            .is_some_and(|kind| kind.capabilities().shell);
         let mut saved = launch.saved_tab.clone();
         saved.set_id(saved_id.clone());
         Self {
@@ -364,7 +367,8 @@ impl TabLaunch {
             | LaunchSource::QuickConnection(_)
             | LaunchSource::SshOptions(_) => true,
             LaunchSource::SavedProfile(launch) => launch.summary.connection_type == "ssh",
-            LaunchSource::Serial(_)
+            LaunchSource::Network(_)
+            | LaunchSource::Serial(_)
             | LaunchSource::Command(_)
             | LaunchSource::Local(_)
             | LaunchSource::Unsupported { .. } => false,
@@ -389,12 +393,7 @@ impl TabLaunch {
     /// saved serial profile keeps its id too, so its recents and identity work
     /// the same way an SSH profile's do.
     pub(super) fn saved_profile_id(&self, options: &PtyConnectionOptions) -> Option<String> {
-        if !matches!(
-            options.connection_type.as_deref(),
-            Some("ssh" | "serial" | "terminal")
-        ) {
-            return None;
-        }
+        ConnectionType::parse(options.connection_type.as_deref()?)?;
         let from_source = match &self.source {
             LaunchSource::SavedProfile(launch) => Some(launch.summary.id.clone()),
             LaunchSource::SshProfile {
@@ -411,6 +410,11 @@ impl TabLaunch {
     }
 
     pub(super) fn search_kind(&self) -> &'static str {
+        match self.saved.tab_type {
+            TabType::Telnet => return "telnet",
+            TabType::RawTcp => return "tcp",
+            _ => {}
+        }
         if self.is_serial() {
             return "serial";
         }
@@ -466,7 +470,9 @@ impl TabLaunch {
             LaunchSource::Local(options) => Ok(options.as_ref().clone()),
             LaunchSource::SshProfile { selector } => saved_ssh_profile(selector),
             LaunchSource::SavedProfile(launch) => Ok(launch.connection.clone()),
-            LaunchSource::Serial(connection) => Ok(connection.as_ref().clone()),
+            LaunchSource::Network(connection) | LaunchSource::Serial(connection) => {
+                Ok(connection.as_ref().clone())
+            }
             LaunchSource::QuickConnection(connection) => {
                 Ok(connection_options_for_quick(connection))
             }
@@ -495,11 +501,11 @@ fn saved_tab_for_command(
 
 fn connection_from_options(options: &PtyConnectionOptions) -> TabConnection {
     let mut connection = TabConnection::default();
-    let connection_type = match options.connection_type.as_deref() {
-        Some("ssh") => ConnectionType::Ssh,
-        Some("serial") => ConnectionType::Serial,
-        _ => ConnectionType::Terminal,
-    };
+    let connection_type = options
+        .connection_type
+        .as_deref()
+        .and_then(ConnectionType::parse)
+        .unwrap_or(ConnectionType::Terminal);
     connection.set_connection_type(Some(connection_type));
     connection.set_profile_id(options.profile_id.clone());
     connection.set_profile_name(options.profile_name.clone());

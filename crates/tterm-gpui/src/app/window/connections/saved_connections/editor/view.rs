@@ -70,7 +70,9 @@ impl SavedConnectionsUi {
         } else {
             self.text(cx, keys::PROFILES_NEW_CONNECTION)
         };
-        let description = if editor.kind == ProfileKind::Local {
+        let description = if editor.kind.is_plain_tcp() {
+            self.text(cx, keys::serial::NETWORK_DESCRIPTION)
+        } else if editor.kind == ProfileKind::Local {
             self.text(cx, keys::LOCAL_START_DIRECTORY_DESC)
         } else if editor.kind == ProfileKind::Serial {
             self.text(cx, keys::serial::EDITOR_DESCRIPTION)
@@ -151,7 +153,10 @@ impl SavedConnectionsUi {
         cx: &mut Context<Self>,
         editor: &Editor,
     ) -> ScrollContainer {
-        let columns = if editor.kind == ProfileKind::Local {
+        let columns = if editor.kind.is_plain_tcp() {
+            self.editor_connection_column(window, cx, editor)
+                .into_any_element()
+        } else if editor.kind == ProfileKind::Local {
             self.local_columns(cx, editor).into_any_element()
         } else if editor.kind == ProfileKind::Serial {
             self.serial_editor_columns(cx, editor).into_any_element()
@@ -189,7 +194,7 @@ impl SavedConnectionsUi {
         let host_label = self.text(cx, keys::CONNECTION_HOST);
         let port_label = self.text(cx, keys::CONNECTION_PORT);
         let username_label = self.text(cx, keys::CONNECTION_USERNAME);
-        div()
+        let address = div()
             .flex()
             .flex_col()
             .flex_1()
@@ -219,7 +224,14 @@ impl SavedConnectionsUi {
                         &editor.port,
                         theme,
                     ))),
-            )
+            );
+        if editor.kind.is_plain_tcp() {
+            let description = self.text(cx, keys::serial::ENCODING_DESC);
+            return address
+                .child(self.encoding_field_with(cx, editor, description))
+                .child(self.editor_serial_session_section(cx, editor));
+        }
+        address
             .child(labeled_input(
                 EDITOR_USERNAME_ID,
                 username_label,

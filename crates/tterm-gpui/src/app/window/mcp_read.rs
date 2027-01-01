@@ -43,6 +43,10 @@ impl Prototype {
             let Some(session) = binding.session() else {
                 continue;
             };
+            // Plain network targets have no MCP grant model.
+            if binding.network_connection().is_some() {
+                continue;
+            }
             let kind = if binding.is_ssh() {
                 "ssh"
             } else if binding.is_serial() {

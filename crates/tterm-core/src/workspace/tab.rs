@@ -6,10 +6,11 @@ use serde_json::{Map, Value};
 use crate::keymap::actions::KeymapActionId;
 use crate::workspace::tab_icons::TabIconStyle;
 
+pub mod capabilities;
 mod fields;
 mod serde_impl;
 
-/// A tab that runs a terminal, an SSH connection or a serial connection.
+/// The transport used by a terminal tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ConnectionType {
@@ -19,6 +20,11 @@ pub enum ConnectionType {
     Ssh,
     /// A session over a serial port.
     Serial,
+    /// An unencrypted Telnet terminal.
+    Telnet,
+    /// An unframed TCP byte stream.
+    #[serde(rename = "tcp")]
+    RawTcp,
 }
 
 /// Every kind of tab the bar can hold.
@@ -31,6 +37,10 @@ pub enum TabType {
     Ssh,
     /// A session over a serial port.
     Serial,
+    /// An unencrypted Telnet terminal.
+    Telnet,
+    /// An unframed TCP byte stream.
+    RawTcp,
     /// The settings page.
     Settings,
     /// The tunnels page.
@@ -48,6 +58,8 @@ impl From<String> for TabType {
         match value.as_str() {
             "terminal" => Self::Terminal,
             "ssh" => Self::Ssh,
+            "telnet" => Self::Telnet,
+            "tcp" => Self::RawTcp,
             "serial" => Self::Serial,
             "settings" => Self::Settings,
             "tunnels" => Self::Tunnels,
@@ -63,6 +75,8 @@ impl From<TabType> for String {
         match value {
             TabType::Terminal => "terminal".into(),
             TabType::Ssh => "ssh".into(),
+            TabType::Telnet => "telnet".into(),
+            TabType::RawTcp => "tcp".into(),
             TabType::Serial => "serial".into(),
             TabType::Settings => "settings".into(),
             TabType::Tunnels => "tunnels".into(),
@@ -298,6 +312,6 @@ pub fn is_page_tab(tab: &Tab) -> bool {
 pub fn is_session_tab(tab: &Tab) -> bool {
     matches!(
         tab.tab_type,
-        TabType::Terminal | TabType::Ssh | TabType::Serial
+        TabType::Terminal | TabType::Ssh | TabType::Serial | TabType::Telnet | TabType::RawTcp
     )
 }

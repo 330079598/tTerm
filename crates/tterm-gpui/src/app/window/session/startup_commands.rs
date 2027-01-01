@@ -31,7 +31,7 @@ impl Prototype {
         if lines.is_empty() || connection.profile_id.is_none() {
             return;
         }
-        let Some(binding) = tab.binding.as_ref().filter(|b| !b.is_serial()) else {
+        let Some(binding) = tab.binding.as_ref().filter(|b| b.capabilities().shell) else {
             return;
         };
         let Some(session) = binding.session() else {

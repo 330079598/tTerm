@@ -103,7 +103,7 @@ fn type_icon(profile: &SavedProfile) -> &'static [u8] {
     match profile_badge(profile) {
         ProfileBadge::Local => TERMINAL,
         ProfileBadge::Serial => USB,
-        ProfileBadge::Ssh => SERVER,
+        ProfileBadge::Ssh | ProfileBadge::Network(_) => SERVER,
     }
 }
 
@@ -190,6 +190,7 @@ fn content(
     let badge_label = match profile_badge(profile) {
         ProfileBadge::Local => page.text(cx, keys::profile_groups::LOCAL_BADGE),
         ProfileBadge::Serial => page.text(cx, keys::profile_groups::SERIAL_BADGE),
+        ProfileBadge::Network(label) => label.into(),
         ProfileBadge::Ssh => "SSH".to_owned(),
     };
     let detail = match profile_detail(profile) {

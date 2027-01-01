@@ -65,6 +65,7 @@ pub(super) struct MenuState {
     pub(super) is_ssh: bool,
     /// A serial tab has a send bar of its own, so it gets no compose row.
     pub(super) is_serial: bool,
+    pub(super) lacks_zmodem: bool,
     /// The chord each row shows beside its label.
     pub(super) shortcuts: MenuShortcuts,
 }
@@ -177,19 +178,21 @@ pub(super) fn rows(link_uri: Option<&str>, state: &MenuState, cx: &App) -> Vec<M
             chords.toggle_composer.as_deref(),
         ));
     }
-    rows.push(separator());
-    rows.push(row(
-        label(cx, keys::terminal_context::ZMODEM_SEND),
-        ZMODEM_SEND,
-        Some(MenuIcon::Upload),
-        chords.zmodem_send.as_deref(),
-    ));
-    rows.push(row(
-        label(cx, keys::terminal_context::ZMODEM_RECEIVE),
-        ZMODEM_RECEIVE,
-        Some(MenuIcon::Download),
-        chords.zmodem_receive.as_deref(),
-    ));
+    if !state.lacks_zmodem {
+        rows.push(separator());
+        rows.push(row(
+            label(cx, keys::terminal_context::ZMODEM_SEND),
+            ZMODEM_SEND,
+            Some(MenuIcon::Upload),
+            chords.zmodem_send.as_deref(),
+        ));
+        rows.push(row(
+            label(cx, keys::terminal_context::ZMODEM_RECEIVE),
+            ZMODEM_RECEIVE,
+            Some(MenuIcon::Download),
+            chords.zmodem_receive.as_deref(),
+        ));
+    }
     rows.push(separator());
     rows.push(row(
         label(cx, keys::terminal_context::SAVE_CONTENTS),

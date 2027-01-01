@@ -433,6 +433,6 @@ fn write_back(active: &Arc<TokioMutex<Option<ActiveSession>>>, bytes: &[u8]) {
         Some(ActiveSession::Serial(serial)) => {
             let _ = serial.writer.write_all(bytes);
         }
-        None => {}
+        Some(ActiveSession::Network(_)) | None => {}
     }
 }

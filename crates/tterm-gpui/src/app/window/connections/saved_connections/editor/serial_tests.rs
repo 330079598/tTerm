@@ -554,3 +554,36 @@ fn a_serial_baud_rate_can_be_typed_beyond_the_presets(cx: &mut TestAppContext) {
     });
     harness.visual.update(|window, _| window.remove_window());
 }
+
+#[gpui_kit::test]
+fn network_forms_have_protocol_specific_ports_and_no_ssh_login(cx: &mut TestAppContext) {
+    let mut harness = harness(cx);
+    let root = harness.root.clone();
+    open_picker(&mut harness);
+    click(harness.visual, NEW_BUTTON_ID);
+    for (id, kind, port) in [
+        (
+            "saved-connections-editor-kind-telnet",
+            ProfileKind::Telnet,
+            "23",
+        ),
+        ("saved-connections-editor-kind-tcp", ProfileKind::RawTcp, ""),
+    ] {
+        click(harness.visual, id);
+        assert!(harness.visual.debug_bounds(EDITOR_HOST_ID).is_some());
+        assert!(harness.visual.debug_bounds(EDITOR_TEST_ID).is_none());
+        harness.visual.update(|_, cx| {
+            let editor = picker(&root, cx).editor.as_ref().unwrap();
+            assert_eq!(editor.kind, kind);
+            assert_eq!(editor.values(cx).port, port);
+        });
+    }
+    type_into(&mut harness, EditorField::Host, "localhost");
+    type_into(&mut harness, EditorField::Port, "9001");
+    harness.visual.update(|window, cx| {
+        let draft = picker(&root, cx).editor_draft_for_test(cx).unwrap();
+        assert_eq!(draft.host, "localhost");
+        assert_eq!(draft.port, "9001");
+        window.remove_window();
+    });
+}

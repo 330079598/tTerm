@@ -80,7 +80,7 @@ impl Prototype {
             }
             match &tab.saved.tab_type {
                 TabType::Terminal => local_ids.push(tab_id),
-                TabType::Ssh | TabType::Serial => {
+                TabType::Ssh | TabType::Serial | TabType::Telnet | TabType::RawTcp => {
                     close_ids.push(tab_id);
                     if let Some(binding) = tab.binding.as_ref() {
                         broadcast_ids.push(binding.tab_id().to_owned());

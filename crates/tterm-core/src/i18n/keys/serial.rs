@@ -12,6 +12,9 @@ translation_keys! {
     CONNECTION_TYPE => "connection.type",
     CONNECTION_TYPE_TERMINAL => "connection.types.terminal",
     CONNECTION_TYPE_SSH => "connection.types.ssh",
+    CONNECTION_TYPE_TELNET => "connection.types.telnet",
+    CONNECTION_TYPE_TCP => "connection.types.tcp",
+    NETWORK_DESCRIPTION => "savedConnections.editorNetworkDescription",
     CONNECTION_TYPE_SERIAL => "connection.types.serial",
     // What the saved-connection editor says when it edits a port.
     EDITOR_DESCRIPTION => "savedConnections.editorSerialDescription",
