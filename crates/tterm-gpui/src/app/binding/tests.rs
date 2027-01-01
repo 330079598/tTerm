@@ -279,6 +279,34 @@ fn reattaching_a_view_keeps_content_parsed_while_it_was_gone() {
 }
 
 #[test]
+fn reconnect_and_close_retire_both_generation_watchers() {
+    let runtime = test_runtime();
+    let manager = manager(&runtime);
+    let id = "retire-watches";
+    let binding = manager.open(id, quiet_connection(), GRID, CELL);
+    let old = binding.attach().expect("attach old generation");
+    let output = old.subscribe();
+    let prompts = old.session().subscribe_prompts();
+    let replacement = manager.open(id, quiet_connection(), GRID, CELL);
+    let current = replacement.attach().expect("attach current generation");
+    let new_output = current.subscribe();
+    let new_prompts = current.session().subscribe_prompts();
+    manager.close_tab(id).expect("close tab");
+
+    // An attachment may outlive the tab. Listeners must still exit, even
+    // when a late subscriber has already seen the last notification.
+    for mut watch in [output, prompts, old.subscribe(), new_output, new_prompts] {
+        let result = runtime._runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(1), watch.changed()).await
+        });
+        assert!(
+            matches!(result, Ok(false)),
+            "listener stayed live: {result:?}"
+        );
+    }
+}
+
+#[test]
 fn late_output_from_an_old_nonce_is_discarded() {
     let runtime = test_runtime();
     let manager = manager(&runtime);

@@ -277,6 +277,16 @@ impl RefreshSignal {
             return;
         }
         self.sends.fetch_add(1, Ordering::Relaxed);
+        self.wake_receivers();
+    }
+
+    /// Closing must wake even a listener whose previous refresh is still
+    /// coalesced into a frame that will no longer be drawn.
+    pub(super) fn wake_on_close(&self) {
+        self.wake_receivers();
+    }
+
+    fn wake_receivers(&self) {
         self.generation
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }

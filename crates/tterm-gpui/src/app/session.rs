@@ -5,7 +5,7 @@
 //! sees every byte parsed while it was gone.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread::JoinHandle;
 
 use tokio::sync::watch;
@@ -34,6 +34,7 @@ use crate::app::binding::serial::SerialDisplayState;
 mod close;
 mod export;
 mod input;
+mod refresh;
 pub(crate) mod reports;
 mod resize;
 mod serial;
@@ -330,10 +331,7 @@ impl Session {
 
     /// The watch channel that wakes every attached view for new output.
     pub fn subscribe(&self) -> RefreshWatch {
-        RefreshWatch {
-            receiver: self.refresh.subscribe(),
-            refresh: Arc::clone(&self.refresh),
-        }
+        RefreshWatch::new(&self.refresh, &self.alive)
     }
 
     /// Wakes the password-prompt check for SSH output, even without a line feed.
@@ -341,10 +339,7 @@ impl Session {
     /// A tab in the background still waits at its prompt, and its card has to
     /// say so before the user looks at it.
     pub(crate) fn subscribe_prompts(&self) -> RefreshWatch {
-        RefreshWatch {
-            receiver: self.state.prompt_refresh.subscribe(),
-            refresh: Arc::clone(&self.state.prompt_refresh),
-        }
+        RefreshWatch::new(&self.state.prompt_refresh, &self.alive)
     }
 
     /// Whether a view currently shows this session.
@@ -516,20 +511,8 @@ impl Session {
 /// A view's subscription to the session's coalesced frame wake-ups.
 pub struct RefreshWatch {
     receiver: watch::Receiver<u64>,
-    refresh: Arc<RefreshSignal>,
-}
-
-impl RefreshWatch {
-    /// Waits for the next refresh, returning false once the session is gone.
-    pub async fn changed(&mut self) -> bool {
-        self.receiver.changed().await.is_ok()
-    }
-
-    /// Marks the current refresh as handled, so the next parsed batch can
-    /// request another frame.
-    pub fn acknowledge(&self) {
-        self.refresh.acknowledge();
-    }
+    refresh: Weak<RefreshSignal>,
+    alive: Arc<AtomicBool>,
 }
 
 /// The sender a transport writes its output through.

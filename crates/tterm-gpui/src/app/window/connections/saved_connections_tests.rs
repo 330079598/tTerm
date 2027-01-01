@@ -3,6 +3,7 @@
 mod composer;
 mod early_query;
 mod first_trust;
+mod lifecycle;
 mod server;
 mod ssh_query;
 mod tab_menu;

@@ -26,6 +26,9 @@ impl Session {
     }
 
     fn stop_local(&self) {
+        // A detached view or a draining parser can outlive the generation.
+        self.refresh.wake_on_close();
+        self.state.prompt_refresh.wake_on_close();
         self.visible.store(false, Ordering::Release);
         self.input_open.store(false, Ordering::Release);
         self.flow.close();

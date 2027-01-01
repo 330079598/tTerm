@@ -1,6 +1,7 @@
 //! A loopback-only SSH fixture. Scripted sessions never start a process.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -16,6 +17,7 @@ use tokio::task::JoinHandle;
 #[derive(Default)]
 struct Activity {
     connections: AtomicUsize,
+    peers: Mutex<HashMap<usize, TcpStream>>,
     shells: AtomicUsize,
     inputs: Mutex<Vec<u8>>,
 }
@@ -107,7 +109,10 @@ impl ShellServer {
         let scheduled = Arc::clone(&after_input);
         let task = runtime.spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
-                counts.connections.fetch_add(1, Ordering::SeqCst);
+                let id = counts.connections.fetch_add(1, Ordering::SeqCst);
+                let peer = stream.into_std().unwrap();
+                let stream = tokio::net::TcpStream::from_std(peer.try_clone().unwrap()).unwrap();
+                counts.peers.lock().unwrap().insert(id, peer);
                 let handler = Shell {
                     #[cfg(unix)]
                     vim: script.vim.clone(),
@@ -121,10 +126,12 @@ impl ShellServer {
                     after_input: Arc::clone(&scheduled),
                 };
                 let config = config.clone();
+                let peers = counts.clone();
                 tokio::spawn(async move {
                     if let Ok(session) = russh::server::run_stream(config, stream, handler).await {
                         let _ = session.await;
                     }
+                    peers.peers.lock().unwrap().remove(&id);
                 });
             }
         });
@@ -149,6 +156,17 @@ impl ShellServer {
     pub(super) fn connections(&self) -> usize {
         self.activity.connections.load(Ordering::SeqCst)
     }
+    pub(super) fn active(&self) -> usize {
+        self.activity.peers.lock().unwrap().len()
+    }
+    /// Break the TCP transport without sending an SSH exit or disconnect.
+    pub(super) fn drop_connections(&self) {
+        let peers = self.activity.peers.lock().unwrap();
+        assert!(!peers.is_empty());
+        for peer in peers.values() {
+            peer.shutdown(Shutdown::Both).unwrap();
+        }
+    }
     pub(super) fn shells(&self) -> usize {
         self.activity.shells.load(Ordering::SeqCst)
     }
@@ -157,6 +175,16 @@ impl ShellServer {
     }
     pub(super) fn script_remaining(&self) -> usize {
         self.script.lock().unwrap().len()
+    }
+    pub(super) fn expect_round_trip(&self, count: usize, gate: &[u8], reply: &[u8]) {
+        let mut script = self.script.lock().unwrap();
+        assert!(script.is_empty());
+        for _ in 0..count {
+            script.push_back(ShellStep {
+                gate: gate.to_vec(),
+                packets: vec![reply.to_vec()],
+            });
+        }
     }
 }
 
