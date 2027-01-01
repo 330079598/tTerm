@@ -177,7 +177,8 @@ impl TunnelManager {
             .is_some_and(|running| !running.task.is_finished())
     }
 
-    pub(crate) fn active_count(&self) -> usize {
+    /// Counts active forwarding rules for exit and restart confirmations.
+    pub fn active_count(&self) -> usize {
         self.reporters
             .lock()
             .unwrap_or_else(|e| e.into_inner())

@@ -24,6 +24,14 @@ struct Notification {
 }
 
 impl UpdateManager {
+    /// The toast action closes its card before the confirmation has a result.
+    pub(in crate::app::window) fn restore_restart_toast(&mut self, cx: &mut Context<Self>) {
+        if self.state.status == UpdateStatus::Ready {
+            self.dismissed_toast_status = None;
+            self.sync_toast(cx);
+        }
+    }
+
     /// Replaces, dismisses or leaves the updater's toast for the current state.
     pub(super) fn sync_toast(&mut self, cx: &mut Context<Self>) {
         let status = self.state.status;
@@ -112,7 +120,9 @@ impl UpdateManager {
         ToastAction {
             label: self.text(cx, keys::updates::RESTART).into(),
             on_click: Rc::new(move |_window, cx| {
-                let _ = this.update(cx, |manager, cx| manager.request_restart(cx));
+                let _ = this.update(cx, |manager, cx| manager.settings_page.update(cx,|_,cx|{
+                    cx.emit(crate::app::window::settings::settings_page::SettingsPageEvent::RequestAppRestart);
+                }));
             }),
         }
     }

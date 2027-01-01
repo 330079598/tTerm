@@ -373,6 +373,11 @@ impl TransferManagerView {
         self.store.has_active()
     }
 
+    /// Counts transfers across all tabs for the restart confirmation.
+    pub fn active_transfer_count(&self) -> usize {
+        self.store.active_count()
+    }
+
     /// How many active transfers the tabs `tab_ids` own.
     ///
     /// Closing a tab asks with this count, so the user learns the progress

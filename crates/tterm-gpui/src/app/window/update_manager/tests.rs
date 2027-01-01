@@ -488,6 +488,16 @@ fn a_manual_check_downloads_installs_and_restarts_from_the_toast(cx: &mut TestAp
     assert_eq!(action.label.as_ref(), "Restart");
 
     click_toast_action(visual, &toast);
+    visual.run_until_parked();
+    assert!(!exit::restart_requested());
+    visual.simulate_prompt_answer("Cancel");
+    visual.run_until_parked();
+    assert!(!exit::restart_requested());
+    let toast = update_toast(visual, &root).expect("cancelling preserves the restart action");
+    click_toast_action(visual, &toast);
+    visual.run_until_parked();
+    visual.simulate_prompt_answer("Restart anyway");
+    visual.run_until_parked();
     assert!(
         exit::restart_requested(),
         "the toast action must ask the process to restart"

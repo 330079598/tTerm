@@ -105,9 +105,87 @@ impl Prototype {
                 self.request_update_action(UpdateAction::Retry, cx);
             }
             SettingsPageEvent::RequestAppRestart => {
-                self.request_update_action(UpdateAction::Restart, cx);
+                self.confirm_session_restart(window, cx);
             }
         }
+    }
+
+    /// Ask once for both the settings and notification actions. Dismissing
+    /// the platform prompt must leave the sessions and the updater untouched.
+    fn confirm_session_restart(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use gpui_kit::{PromptButton, PromptLevel};
+        use tterm_core::i18n::keys;
+        use tterm_core::i18n::translate::{ArgumentValue, TranslationRequest};
+        let count = self
+            .tabs
+            .ordered()
+            .filter(|(_, tab)| {
+                tab.binding
+                    .as_ref()
+                    .and_then(|binding| binding.session())
+                    .is_some_and(|session| session.is_live())
+            })
+            .count();
+        let context = self.background_context(cx);
+        let tunnels = context.tunnels.active_count();
+        let transfers = self.ui.transfer_manager.read(cx).active_transfer_count();
+        if count == 0 && transfers == 0 && tunnels == 0 && context.unuploaded_files.is_empty() {
+            self.request_update_action(UpdateAction::Restart, cx);
+            return;
+        }
+        let locale = self.ui.locale.read(cx);
+        let text = |key| {
+            locale
+                .text(key)
+                .unwrap_or_else(|_| key.as_str().to_string())
+        };
+        let title = text(keys::updates::RESTART_SESSIONS_TITLE);
+        let counted = |key, n: usize| {
+            locale
+                .translate(
+                    TranslationRequest::new(key)
+                        .count(n as f64)
+                        .arguments(&[("count", ArgumentValue::Number(n as f64))]),
+                )
+                .unwrap_or_else(|_| text(key))
+        };
+        let mut details = Vec::new();
+        if count > 0 {
+            details.push(counted(keys::updates::RESTART_SESSIONS_DESC, count));
+        }
+        if tunnels > 0 {
+            details.push(counted(keys::QUIT_GUARD_TUNNELS, tunnels));
+        }
+        if transfers > 0 {
+            details.push(counted(
+                keys::window::TABS_CLOSE_ACTIVE_TRANSFER_TITLE,
+                transfers,
+            ));
+        }
+        if !context.unuploaded_files.is_empty() {
+            details.push(text(keys::sftp::REMOTE_EDITOR_CLOSE_UNSAVED_DESCRIPTION));
+            details.push(context.unuploaded_files.join(", "));
+        }
+        let detail = details.join("\n");
+        let answers = [
+            PromptButton::cancel(text(keys::COMMON_CANCEL)),
+            PromptButton::new(text(keys::updates::RESTART_ANYWAY)),
+        ];
+        let answer = window.prompt(PromptLevel::Warning, &title, Some(&detail), &answers, cx);
+        cx.spawn(async move |this, cx| {
+            if matches!(answer.await, Ok(1)) {
+                let _ = this.update(cx, |this, cx| {
+                    this.request_update_action(UpdateAction::Restart, cx)
+                });
+            } else {
+                let _ = this.update(cx, |this, cx| {
+                    this.ui
+                        .update_manager
+                        .update(cx, |manager, cx| manager.restore_restart_toast(cx))
+                });
+            }
+        })
+        .detach();
     }
 
     /// Hands one update operation to the window's updater.

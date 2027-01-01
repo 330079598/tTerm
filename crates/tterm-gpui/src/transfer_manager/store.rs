@@ -597,6 +597,14 @@ impl TransferStore {
         self.transfers.iter().any(|task| task.status.is_active())
     }
 
+    /// Counts transfers a restart would interrupt, including hidden batch children.
+    pub fn active_count(&self) -> usize {
+        self.transfers
+            .iter()
+            .filter(|task| task.status.is_active())
+            .count()
+    }
+
     /// How many active transfers the tabs `tab_ids` own.
     ///
     /// Only top-level rows count: a batch and its files share one card, so
