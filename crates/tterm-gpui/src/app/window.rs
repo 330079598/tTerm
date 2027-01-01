@@ -249,7 +249,11 @@ impl Prototype {
                 Some(sessions.services()),
                 cx,
             );
-            page.set_on_sync_applied(settings::settings_page::sync_applied_hook(root.clone()), cx);
+            page.set_on_sync_applied(
+                settings::settings_page::sync_applied_hook(root.clone()),
+                workspace.persistence.imported.clone(),
+                cx,
+            );
             page
         });
         let theme_subscriptions = Subscriptions::install(cx, &page, &config);

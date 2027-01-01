@@ -46,6 +46,9 @@ impl DataMigrationSetting {
         }
         if let Some(result) = &self.inspect_result {
             card = card.child(self.inspect_summary(cx, result));
+            if let Some(warning) = self.account_change_warning(cx) {
+                card = card.child(hint(self.theme, warning));
+            }
             if result.requires_password && !result.password_verified {
                 let password = self
                     .inputs
@@ -96,6 +99,10 @@ impl DataMigrationSetting {
             cx,
             |this, window, cx| this.request_import(window, cx),
         ));
+        self.import_outcome(card, cx)
+    }
+
+    fn import_outcome(&self, mut card: Stateful<Div>, cx: &mut Context<Self>) -> Stateful<Div> {
         if let Some(result) = &self.import_result {
             let arguments = [
                 (
@@ -113,6 +120,46 @@ impl DataMigrationSetting {
             ];
             let summary = self.translated(cx, keys::DATA_MIGRATION_IMPORT_SUMMARY, &arguments);
             card = card.child(hint(self.theme, summary));
+            if !result.pre_import_backup_path.is_empty() {
+                card = card.child(hint(
+                    self.theme,
+                    format!(
+                        "{} · {}",
+                        self.text(cx, keys::DATA_MIGRATION_HISTORY_TITLE),
+                        result.pre_import_backup_path
+                    ),
+                ));
+            }
+            if result.requires_restart {
+                card = card.child(hint(
+                    self.theme,
+                    self.text(cx, keys::SETTINGS_RESTART_TO_APPLY),
+                ));
+                card = card.child(action_button(
+                    self.theme,
+                    "settings-data-migration-restart",
+                    self.text(cx, keys::DATA_MIGRATION_RESTART_NOW),
+                    Variant::Default,
+                    self.busy.is_some() || self.request_restart.is_none(),
+                    cx,
+                    |this, _, cx| {
+                        if let Some(restart) = &this.request_restart {
+                            restart(cx);
+                        }
+                    },
+                ));
+            }
+            if !result.missing_key_files.is_empty() {
+                card = card
+                    .child(hint(
+                        self.theme,
+                        self.text(cx, keys::DATA_MIGRATION_MISSING_KEY_FILES),
+                    ))
+                    .child(hint(
+                        self.theme,
+                        self.text(cx, keys::DATA_MIGRATION_MISSING_KEY_FILES_DESC),
+                    ));
+            }
             for key_file in &result.missing_key_files {
                 card = card.child(hint(
                     self.theme,
@@ -121,6 +168,27 @@ impl DataMigrationSetting {
             }
         }
         card
+    }
+
+    pub(in crate::settings::data_migration) fn account_change_warning(
+        &self,
+        cx: &App,
+    ) -> Option<String> {
+        if !self.selection.settings {
+            return None;
+        }
+        let change = self.inspect_result.as_ref()?.diff.webdav_account.as_ref()?;
+        let from = change
+            .from
+            .clone()
+            .unwrap_or_else(|| self.text(cx, keys::DATA_MIGRATION_WEBDAV_ACCOUNT_NONE));
+        Some(format!(
+            "{}\n{} → {}\n{}",
+            self.text(cx, keys::DATA_MIGRATION_WEBDAV_ACCOUNT_TITLE),
+            from,
+            change.to,
+            self.text(cx, keys::DATA_MIGRATION_WEBDAV_ACCOUNT_DESCRIPTION)
+        ))
     }
 
     fn inspect_summary(
@@ -138,7 +206,22 @@ impl DataMigrationSetting {
                 ArgumentValue::Number(result.diff.profiles.updated as f64),
             ),
         ];
-        let profile_changes = self.translated(cx, keys::DATA_MIGRATION_PROFILE_CHANGES, &arguments);
+        let mut profile_changes =
+            self.translated(cx, keys::DATA_MIGRATION_PROFILE_CHANGES, &arguments);
+        let changes = &result.diff.commands;
+        let commands = self.translated(
+            cx,
+            keys::DATA_MIGRATION_COMMAND_CHANGES,
+            &[
+                ("added", ArgumentValue::Number(changes.added as f64)),
+                ("updated", ArgumentValue::Number(changes.updated as f64)),
+            ],
+        );
+        profile_changes.push_str(&format!(" · {commands}"));
+        if self.selection.settings && result.diff.settings_changed {
+            profile_changes.push_str(" · ");
+            profile_changes.push_str(&self.text(cx, keys::DATA_MIGRATION_SETTINGS_WILL_CHANGE));
+        }
         hint(
             self.theme,
             format!(

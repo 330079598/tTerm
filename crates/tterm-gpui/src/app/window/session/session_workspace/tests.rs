@@ -1607,3 +1607,32 @@ fn a_second_close_while_the_gate_is_busy_saves_and_removes_once(cx: &mut TestApp
         "one accepted close writes one snapshot and one geometry, so it removes the window once"
     );
 }
+
+#[test]
+fn workspace_import_serializes_with_saves_and_blocks_stale_quit_writes() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let writes = std::sync::Arc::new(AtomicUsize::new(0));
+    let count = writes.clone();
+    let saver = super::save::test_persistence(runtime.handle(), true, move |_| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(()) })
+    });
+    let layout = WorkspaceSnapshot {
+        tabs: vec![],
+        groups: vec![],
+        active_tab_id: None,
+    };
+    runtime.block_on(async {
+        saver.flush(layout.clone()).await.unwrap();
+        let mut lock = saver.imported.lock().await;
+        let copy = saver.clone();
+        let pending = tokio::spawn(async move { copy.flush(layout).await });
+        tokio::task::yield_now().await;
+        *lock = true;
+        drop(lock);
+        pending.await.unwrap().unwrap();
+        saver.flush_latest_with_scrollback(vec![]).await.unwrap();
+        assert_eq!(writes.load(Ordering::SeqCst), 1);
+    });
+}

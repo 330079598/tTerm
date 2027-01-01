@@ -144,7 +144,11 @@ fn make_workspace(
         cx,
         PrototypeStartup {
             command: test_shell(),
-            workspace: session_workspace::test_startup(handle),
+            workspace: if std::env::var_os("TTERM_TEST_WORKSPACE_IMPORT").is_some() {
+                session_workspace::startup(handle, true, true)
+            } else {
+                session_workspace::test_startup(handle)
+            },
             sessions: Rc::new(SessionManager::new(
                 runtime.services.clone(),
                 Default::default(),
@@ -395,6 +399,9 @@ fn harness_with_secrets<'a>(
     } = writers;
     let mut runtime = match secrets {
         Some(secrets) => test_runtime_with_secrets(secrets),
+        None if std::env::var_os("TTERM_TEST_WORKSPACE_IMPORT").is_some() => {
+            test_runtime_with_secrets(SecretStoreState::with_keyring_available(false))
+        }
         None => test_runtime(),
     };
     let events = std::mem::replace(

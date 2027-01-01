@@ -180,10 +180,16 @@ impl DataMigrationSetting {
         cx.notify();
         let generation = self.generation;
         let is_open = self.open;
+        let workspace = self.workspace_imported.clone();
+        let themes = options.selection.themes;
         let task = self.run_service(async move {
+            // Serialize imports with the whole writer, including scrollback and the quit flush.
+            let mut imported = workspace.lock().await;
             let result =
                 backup_service::import_backup(app_version, input_path.clone(), options, &secrets)
                     .await?;
+            *imported |= result.session_imported;
+            drop(imported);
             let refreshed = {
                 backup_service::inspect_backup(
                     BackupInspectInput {
@@ -228,6 +234,9 @@ impl DataMigrationSetting {
                                 keys::DATA_MIGRATION_IMPORT_SUMMARY,
                                 &arguments,
                             );
+                            if themes && let Some(hook) = this.on_sync_applied.clone() {
+                                hook(vec!["themes".into()], window, cx);
+                            }
                             this.import_result = Some(result);
                             this.inspect_result = refreshed;
                             this.set_notice(summary, cx);
@@ -267,6 +276,13 @@ impl DataMigrationSetting {
             self.confirmation.as_ref(),
             Some(PendingConfirmation::Import)
         )
-        .then(|| self.text(cx, keys::DATA_MIGRATION_IMPORT_CONFIRM))
+        .then(|| {
+            let mut text = self.text(cx, keys::DATA_MIGRATION_IMPORT_CONFIRM);
+            if let Some(warning) = self.account_change_warning(cx) {
+                text.push_str("\n\n");
+                text.push_str(&warning);
+            }
+            text
+        })
     }
 }

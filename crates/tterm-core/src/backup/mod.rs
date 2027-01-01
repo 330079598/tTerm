@@ -290,6 +290,8 @@ pub struct BackupExportResult {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackupImportResult {
+    /// A running window must stop writing its previous layout after a session was replaced.
+    pub session_imported: bool,
     pub profiles_imported: usize,
     pub commands_imported: usize,
     pub secrets_imported: usize,
@@ -519,6 +521,7 @@ fn import_backup_blocking(
         .map(|profiles| missing_key_files(&profiles))
         .unwrap_or_default();
     Ok(BackupImportResult {
+        session_imported: options.selection.session && payload.session.is_some(),
         missing_key_files,
         profiles_imported,
         commands_imported,

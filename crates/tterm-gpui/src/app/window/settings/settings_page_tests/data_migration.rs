@@ -422,8 +422,31 @@ fn a_webdav_upload_with_an_invalid_form_keeps_the_draft(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn clicking_import_selected_data_shows_confirmation_and_runs_import(cx: &mut TestAppContext) {
-    use tterm_core::backup::{BackupExportOptions, BackupSelection, service as backup_service};
+    check_selected_import(cx, None);
+}
 
+// The database and startup path are process-wide, so each archive needs its own test process.
+#[gpui_kit::test]
+fn importing_layout_survives_final_save(cx: &mut TestAppContext) {
+    const KEY: &str = "TTERM_TEST_WORKSPACE_IMPORT";
+    if let Ok(strategy) = std::env::var(KEY) {
+        check_selected_import(cx, Some(&strategy));
+        return;
+    }
+    for strategy in ["merge", "replace"] {
+        let output=std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact","app::window::settings::settings_page_tests::data_migration::importing_layout_survives_final_save","--nocapture"])
+            .env(KEY,strategy).output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{strategy} {stdout} {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+fn check_selected_import(cx: &mut TestAppContext, strategy: Option<&str>) {
     crate::app::window::connections::saved_connections_tests::ensure_storage();
     let mut harness = harness(cx, AppConfig::default());
     install_vault_status_fixture(&mut harness);
@@ -460,38 +483,13 @@ fn clicking_import_selected_data_shows_confirmation_and_runs_import(cx: &mut Tes
     let services = harness
         .visual
         .update(|_, cx| data.read(cx).services.clone());
-    let secrets = services.shared.secrets.clone();
-    let export_path = archive_path_string.clone();
-    let export_result = services.shared.runtime.block_on(async move {
-        backup_service::export_backup(
-            "0.0.0-test".to_string(),
-            export_path,
-            BackupExportOptions {
-                selection: BackupSelection {
-                    settings: false,
-                    profiles: false,
-                    session: false,
-                    known_hosts: false,
-                    sftp_directories: false,
-                    command_library: true,
-                    themes: false,
-                    logs: false,
-                    secrets: false,
-                },
-                backup_password: None,
-                frontend_state: None,
-            },
-            &secrets,
-        )
-        .await
-    });
-    assert!(
-        export_result.is_ok(),
-        "exporting test archive failed: {export_result:?}"
-    );
-
+    let open = harness
+        .visual
+        .update(|_, cx| root.read(cx).workspace_snapshot(cx).unwrap());
+    export_selected(&services, archive_path_string.clone(), strategy, open);
     harness.visual.update(|window, cx| {
         data.update(cx, |setting, cx| {
+            setting.conflict_strategy = strategy.unwrap_or("merge").to_owned();
             setting.import_path = archive_path_string.clone();
             setting.inspect(archive_path_string, String::new(), false, None, window, cx);
         });
@@ -544,7 +542,29 @@ fn clicking_import_selected_data_shows_confirmation_and_runs_import(cx: &mut Tes
     assert!(harness.visual.update(|_, cx| data.read(cx).error.is_none()));
 
     let _ = std::fs::remove_file(&archive_path);
-    harness.visual.update(|window, _| window.remove_window());
+    harness.visual.update(|_, cx| {
+        let result = data.read(cx).import_result.as_ref().unwrap();
+        assert_eq!(result.session_imported, strategy.is_some());
+        if strategy.is_some() {
+            assert!(result.requires_restart);
+        }
+    });
+    if strategy.is_some() {
+        assert_eq!(stored_workspace_id(&services), "B-from-archive");
+        harness.visual.update(|window, cx| {
+            root.update(cx, |workspace, cx| {
+                workspace.mark_workspace_dirty(cx);
+                workspace.begin_close(window, cx);
+            })
+        });
+        wait_until("the final save and close", || {
+            harness.visual.run_until_parked();
+            harness.visual.cx.windows().is_empty()
+        });
+        assert_eq!(stored_workspace_id(&services), "B-from-archive");
+    } else {
+        harness.visual.update(|window, _| window.remove_window());
+    }
 }
 
 fn wheel_at(
@@ -675,4 +695,89 @@ fn data_migration_scrolls_on_compact_windows_and_keeps_confirmation_above_conten
     });
     assert!(harness.visual.debug_bounds(CONFIRMATION_ID).is_none());
     harness.visual.update(|window, _| window.remove_window());
+}
+
+fn stored_workspace_id(services: &tterm_core::services::AppServices) -> String {
+    use tterm_core::session_restore::workspace::{WorkspaceLoad, load_workspace_service};
+    match services
+        .shared
+        .runtime
+        .block_on(load_workspace_service())
+        .unwrap()
+    {
+        WorkspaceLoad::Readable { snapshot, can_save } => {
+            assert!(can_save);
+            snapshot.active_tab_id.unwrap()
+        }
+        other => panic!("workspace not readable: {other:?}"),
+    }
+}
+
+fn export_selected(
+    services: &tterm_core::services::AppServices,
+    export_path: String,
+    strategy: Option<&str>,
+    open: tterm_core::session_restore::workspace::WorkspaceSnapshot,
+) {
+    use tterm_core::backup::{BackupExportOptions, BackupSelection, service as backup_service};
+    let secrets = services.shared.secrets.clone();
+
+    use tterm_core::session_restore::workspace::{WorkspaceSnapshot, save_workspace_service};
+    use tterm_core::workspace::tab::{Tab, TabType};
+
+    let original = open.active_tab_id.clone().unwrap();
+
+    if strategy.is_some() {
+        let mut other = Tab::new("B-from-archive", "B", TabType::Terminal);
+        other.set_saved_field(
+            "connection",
+            Some(serde_json::json!({"type":"terminal","terminalShell":"auto"})),
+        );
+        services
+            .shared
+            .runtime
+            .block_on(save_workspace_service(WorkspaceSnapshot {
+                tabs: vec![other],
+                active_tab_id: Some("B-from-archive".to_owned()),
+                groups: vec![],
+            }))
+            .unwrap();
+        assert_eq!(stored_workspace_id(services), "B-from-archive");
+    }
+    let export_result = services.shared.runtime.block_on(async move {
+        backup_service::export_backup(
+            "0.0.0-test".to_string(),
+            export_path,
+            BackupExportOptions {
+                selection: BackupSelection {
+                    settings: false,
+                    profiles: false,
+                    session: strategy.is_some(),
+                    known_hosts: false,
+                    sftp_directories: false,
+                    command_library: strategy.is_none(),
+                    themes: false,
+                    logs: false,
+                    secrets: false,
+                },
+                backup_password: None,
+                frontend_state: None,
+            },
+            &secrets,
+        )
+        .await
+    });
+    assert!(
+        export_result.is_ok(),
+        "exporting test archive failed: {export_result:?}"
+    );
+
+    if strategy.is_some() {
+        services
+            .shared
+            .runtime
+            .block_on(save_workspace_service(open))
+            .unwrap();
+        assert_eq!(stored_workspace_id(services), original);
+    }
 }

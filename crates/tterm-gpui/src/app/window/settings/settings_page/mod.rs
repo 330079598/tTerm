@@ -176,6 +176,15 @@ pub(in crate::app::window) fn sync_applied_hook(
     root: WeakEntity<crate::app::window::Prototype>,
 ) -> SyncAppliedHook {
     Rc::new(move |changed, _window, cx| {
+        if changed.iter().any(|category| category == "themes") {
+            let _ = root.update(cx, |prototype, cx| {
+                prototype
+                    .factory
+                    .config
+                    .update(cx, |config, cx| config.reload_custom_themes(cx))
+                    .detach();
+            });
+        }
         if changed
             .iter()
             .any(|category| category == "collapsedTabsPinned" || category == "collapsedTabsRecent")
@@ -210,10 +219,18 @@ impl SettingsPage {
     pub(in crate::app::window) fn set_on_sync_applied(
         &mut self,
         hook: SyncAppliedHook,
+        imported: Arc<tokio::sync::Mutex<bool>>,
         cx: &mut Context<Self>,
     ) {
         if let Some(setting) = &self.data_migration {
-            setting.update(cx, |setting, _| setting.set_on_sync_applied(hook));
+            let page = cx.weak_entity();
+            setting.update(cx, |setting, _| {
+                setting.set_on_sync_applied(hook);
+                setting.workspace_imported = imported;
+                setting.request_restart = Some(Rc::new(move |cx| {
+                    let _ = page.update(cx, |_, cx| cx.emit(SettingsPageEvent::RequestAppRestart));
+                }));
+            });
         }
     }
 

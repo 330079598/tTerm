@@ -29,6 +29,9 @@ pub(in crate::app::window) struct WorkspaceSave {
 pub(in crate::app::window) struct WorkspacePersistence {
     shared: Arc<Mutex<Option<WorkspaceSave>>>,
     queue: Option<WorkspaceQueue>,
+    /// Shares a barrier with imports so an in-flight save completes before
+    /// the restore, and the quit fallback cannot overwrite the imported data.
+    pub(in crate::app::window) imported: Arc<tokio::sync::Mutex<bool>>,
     can_save: bool,
     #[cfg(test)]
     publishes: Arc<std::sync::atomic::AtomicUsize>,
@@ -50,9 +53,13 @@ impl WorkspacePersistence {
         writer: Writer,
         scrollback_writer: ScrollbackWriter,
     ) -> Self {
+        let imported = Arc::new(tokio::sync::Mutex::new(false));
         Self {
             shared: shared_slot(),
-            queue: can_save.then(|| WorkspaceQueue::start(runtime, writer, scrollback_writer)),
+            queue: can_save.then(|| {
+                WorkspaceQueue::start(runtime, writer, scrollback_writer, imported.clone())
+            }),
+            imported,
             can_save,
             #[cfg(test)]
             publishes: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
@@ -209,10 +216,20 @@ pub(super) struct WorkspaceQueue {
 }
 
 impl WorkspaceQueue {
-    fn start(runtime: &Handle, writer: Writer, scrollback_writer: ScrollbackWriter) -> Self {
+    fn start(
+        runtime: &Handle,
+        writer: Writer,
+        scrollback_writer: ScrollbackWriter,
+        imported: Arc<tokio::sync::Mutex<bool>>,
+    ) -> Self {
         let (sender, mut receiver) = mpsc::unbounded_channel::<SaveRequest>();
         runtime.spawn(async move {
             while let Some(request) = receiver.recv().await {
+                let replaced = imported.lock().await;
+                if *replaced {
+                    let _ = request.acknowledge.send(Ok(()));
+                    continue;
+                }
                 if let Err(error) = scrollback_writer(request.save.scrollback).await {
                     eprintln!("tterm-gpui: failed to save terminal content: {error}");
                 }

@@ -392,8 +392,12 @@ impl MigrationInputs {
 /// The window's callback after a sync writes local categories.
 pub(crate) type SyncAppliedHook = Rc<dyn Fn(Vec<String>, &mut Window, &mut App) + 'static>;
 
+type RestartHook = Rc<dyn Fn(&mut App)>;
+
 /// A native migration editor sharing the production backup and sync services.
 pub(crate) struct DataMigrationSetting {
+    pub(crate) workspace_imported: Arc<tokio::sync::Mutex<bool>>,
+    pub(crate) request_restart: Option<RestartHook>,
     pub(crate) services: Arc<AppServices>,
     pub(crate) locale: Entity<Locale>,
     pub(crate) theme: Theme,
@@ -485,6 +489,8 @@ impl DataMigrationSetting {
             remote_row_action: None,
             sync: None,
             on_sync_applied: None,
+            workspace_imported: Default::default(),
+            request_restart: None,
             export_result: None,
             import_path: String::new(),
             import_source: None,
