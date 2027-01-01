@@ -186,6 +186,8 @@ struct TabFactory {
 }
 
 struct WindowTab {
+    /// A profile edit must not redirect the running session's SFTP or monitor.
+    pending_connection: Option<Box<tterm_core::core::session::types::PtyConnectionOptions>>,
     saved_id: String,
     saved: Tab,
     /// Whether the user named this tab, so its title outranks the shell's.
@@ -672,6 +674,7 @@ impl TabFactory {
         let view = cx.new(|cx| TerminalView::new(cx, model, config));
         generation::spawn_output_wake(id, attachment.subscribe(), Arc::clone(&title), cx);
         WindowTab {
+            pending_connection: None,
             saved_id,
             saved,
             custom_title,

@@ -23,6 +23,7 @@ pub(in crate::app::window) mod session_workspace;
 pub(in crate::app::window) mod split_session_tests;
 pub(in crate::app::window) mod split_state;
 pub(in crate::app::window) mod split_ui;
+mod startup_commands;
 pub(in crate::app::window) mod terminal_actions;
 #[cfg(test)]
 pub(in crate::app::window) mod terminal_actions_tests;

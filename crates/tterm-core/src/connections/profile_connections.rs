@@ -346,11 +346,24 @@ fn merge_connection(
     for (key, value) in next {
         connection.insert(key.clone(), value.clone());
     }
-    if next_type == TabType::Ssh {
-        for key in SSH_OPTIONAL_FIELDS {
-            if !next.contains_key(key) {
-                connection.shift_remove(key);
-            }
+    let optional: &[&str] = match next_type {
+        TabType::Ssh => &SSH_OPTIONAL_FIELDS,
+        // A removed script or shell link must not survive in the workspace.
+        TabType::Terminal => &[
+            "terminalShellCustomPath",
+            "terminalShellCustomArgs",
+            "terminalShellId",
+            "terminalShellWslDistro",
+            "terminalTheme",
+            "loginScript",
+            "sessionLog",
+            "highlightSet",
+        ],
+        _ => &[],
+    };
+    for &key in optional {
+        if !next.contains_key(key) {
+            connection.shift_remove(key);
         }
     }
     connection

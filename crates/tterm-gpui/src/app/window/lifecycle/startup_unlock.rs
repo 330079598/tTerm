@@ -351,6 +351,7 @@ impl TabFactory {
             )
         });
         WindowTab {
+            pending_connection: None,
             saved_id: launch.saved_id().to_string(),
             saved,
             custom_title,

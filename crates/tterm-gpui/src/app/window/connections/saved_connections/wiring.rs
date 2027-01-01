@@ -100,6 +100,7 @@ impl Prototype {
             let Some(mut connection) = tab.saved.connection.clone() else {
                 continue;
             };
+            tab.pending_connection = None;
             connection.set_profile_id(None);
             connection.set_profile_name(None);
             tab.saved.set_connection(Some(connection));

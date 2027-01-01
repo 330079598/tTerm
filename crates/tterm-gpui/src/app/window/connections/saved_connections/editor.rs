@@ -21,6 +21,7 @@ mod duplicate;
 mod jump_hosts;
 #[cfg(test)]
 mod jump_proxy_tests;
+mod local;
 mod mcp_access;
 mod proxy;
 mod serial;
@@ -161,6 +162,30 @@ impl SavedConnectionsUi {
         self.edit_after_load = Some(id);
         if !self.loading {
             self.load(window, cx);
+        }
+    }
+
+    /// Keep the originating tab even if the user changes the active pane before Save.
+    pub(super) fn open_tab_form(
+        &mut self,
+        tab: usize,
+        record: &tterm_core::workspace::tab::Tab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let id = record
+            .connection
+            .as_ref()
+            .and_then(|value| value.profile_id.clone())
+            .filter(|id| !id.is_empty());
+        let creating = id.is_none();
+        if self.start_editor(id, false, window, cx)
+            && let Some(editor) = self.editor.as_mut()
+        {
+            editor.source_tab = Some(tab);
+            if creating {
+                editor.apply_draft(super::profile::tab_draft(record), window, cx);
+            }
         }
     }
 
@@ -511,6 +536,7 @@ impl SavedConnectionsUi {
         if editor.loading || editor.load_failed || editor.saving {
             return;
         }
+        let source = editor.source_tab;
         let values = editor.values(cx);
         if let Some(field) = invalid_field(&values) {
             let message = self.editor_field_message(cx, field);
@@ -550,12 +576,38 @@ impl SavedConnectionsUi {
             return;
         }
         let services = Arc::clone(&self.services);
+        let workspace = self.workspace.clone();
+        let typed_tab = source.and_then(|id| {
+            workspace
+                .upgrade()?
+                .read(cx)
+                .tabs
+                .get(id)?
+                .binding
+                .as_ref()
+                .map(|b| b.tab_id().to_owned())
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let result = super::profile::save(services.as_ref(), draft).await;
+            let saved = super::profile::save(services.as_ref(), draft, typed_tab).await;
+            let result = saved
+                .as_ref()
+                .map(|profile| profile.id.clone())
+                .map_err(Clone::clone);
             let _ = cx.update(|window, app| {
                 let _ = this.update(app, |this, cx| {
                     this.finish_editor_save(generation, result, window, cx);
                 });
+                if let Ok(profile) = saved {
+                    let _ = workspace.update(app, |workspace, cx| {
+                        workspace.apply_saved_profile(
+                            &profile,
+                            source,
+                            connect_after_save,
+                            window,
+                            cx,
+                        );
+                    });
+                }
             });
         })
         .detach();
@@ -632,7 +684,6 @@ impl SavedConnectionsUi {
             | EditorField::SudoPassword
             | EditorField::KeepaliveInterval
             | EditorField::KeepaliveCount
-            | EditorField::LoginScript
             | EditorField::SerialPort
             | EditorField::SerialBaudRate => keys::SAVED_CONNECTIONS_HOST_REQUIRED,
         };
@@ -656,6 +707,7 @@ impl SavedConnectionsUi {
         match result {
             Ok(id) => {
                 let connect_after_save = editor.connect_after_save;
+                let from_tab = editor.source_tab.is_some();
                 let group_path = editor.group_path.read(cx).value().to_string();
                 let mcp_update = editor
                     .mcp_access
@@ -674,7 +726,9 @@ impl SavedConnectionsUi {
                 if let Some((group_id, groups)) = group_notice {
                     self.announce_inherited_group_mcp(group_id, groups, cx);
                 }
-                if connect_after_save {
+                if connect_after_save && from_tab {
+                    self.close(window, cx);
+                } else if connect_after_save {
                     self.open_profile_in_tab(id, true, window, cx);
                 } else {
                     self.loading = true;

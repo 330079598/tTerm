@@ -25,6 +25,7 @@ use tterm_ui::tokens::theme::Theme;
 use crate::app::window::session::profile_launch;
 use crate::app::window::{Locale, Prototype};
 
+mod apply;
 mod delete_selected;
 mod editor;
 mod group_admin;

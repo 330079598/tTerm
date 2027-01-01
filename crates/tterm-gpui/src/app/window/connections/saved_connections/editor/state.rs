@@ -63,7 +63,6 @@ pub(crate) enum EditorField {
     SudoPassword,
     KeepaliveInterval,
     KeepaliveCount,
-    LoginScript,
     SerialPort,
     SerialBaudRate,
 }
@@ -72,10 +71,12 @@ pub(crate) enum EditorField {
 pub(crate) struct Editor {
     /// `None` creates a profile; `Some` edits that exact saved id.
     pub(super) id: Option<String>,
+    pub(super) source_tab: Option<usize>,
     /// Whether the form edits an SSH host or a serial port.
     pub(super) kind: ProfileKind,
     /// The serial port picker and its line settings.
     pub(super) serial: SerialEditorState,
+    pub(super) local: super::local::LocalEditor,
     /// Whether the loaded draft is a copy, so saving always creates a profile.
     pub(super) duplicate: bool,
     pub(super) name: Entity<InputState>,
@@ -207,6 +208,7 @@ impl Editor {
             id,
             kind: ProfileKind::Ssh,
             serial,
+            local: super::local::LocalEditor::new(window, cx),
             duplicate: false,
             name,
             group_path,
@@ -242,6 +244,7 @@ impl Editor {
             loading: false,
             load_failed: false,
             saving: false,
+            source_tab: None,
             connect_after_save: false,
             error: None,
             session,
@@ -268,6 +271,7 @@ impl Editor {
         EditorValues {
             kind: self.kind,
             serial: self.serial.options(cx),
+            local: (self.kind == ProfileKind::Local).then(|| self.local.options(cx)),
             name: text(&self.name),
             host: text(&self.host),
             port: text(&self.port),
@@ -314,6 +318,9 @@ impl Editor {
     ) {
         self.kind = draft.kind;
         self.serial.apply(&draft.serial, window, cx);
+        if let Some(local) = &draft.local {
+            self.local.apply(local, window, cx);
+        }
         self.set_field(&self.name, draft.name.clone(), window, cx);
         self.loaded_group_path = draft.group_path.clone();
         self.set_field(&self.group_path, draft.group_path.clone(), window, cx);
@@ -393,7 +400,6 @@ impl Editor {
             EditorField::SudoPassword => &self.sudo_password,
             EditorField::KeepaliveInterval => &self.keepalive_interval,
             EditorField::KeepaliveCount => &self.keepalive_count,
-            EditorField::LoginScript => &self.session.login_script,
             EditorField::SerialPort => &self.serial.port_path,
             EditorField::SerialBaudRate => &self.serial.baud_rate,
         }
@@ -518,11 +524,6 @@ impl SavedConnectionsUi {
     }
 }
 
-/// A stored login script on one line, for the form's single-line field.
-fn single_line_script(script: &str) -> String {
-    script.replace(['\r', '\n'], " ")
-}
-
 /// The seven session choices the form edits, at the moment it reads them.
 pub(crate) struct SessionEditorValues {
     pub(crate) terminal_theme: String,
@@ -540,13 +541,7 @@ pub(super) struct SessionEditorState {
     pub(super) terminal_theme: String,
     /// A highlight set id, `off`, or [`DEFAULT_HIGHLIGHT_SET`].
     pub(super) highlight_set: String,
-    pub(super) login_script: Entity<InputState>,
-    /// The script exactly as stored, line breaks included. The field is
-    /// single-line, so the stored text is kept until the field is edited.
-    login_script_text: String,
-    /// What the field showed when the draft was loaded, so an untouched field
-    /// keeps the stored line breaks.
-    shown_login_script: String,
+    pub(super) login_script: Entity<gpui_kit::component::input::TextareaState>,
     /// `None` follows the app setting.
     pub(super) ssh_shell_integration: Option<bool>,
     /// `always`, `never` or `None` to follow the app setting.
@@ -569,7 +564,7 @@ impl SessionEditorState {
         window: &mut Window,
         cx: &mut Context<SavedConnectionsUi>,
     ) -> Self {
-        let login_script = cx.new(|cx| InputState::new(window, cx));
+        let login_script = cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx));
         // A placeholder cannot hold a line break, so it shows the first line.
         let placeholder = login_script_placeholder
             .lines()
@@ -583,8 +578,6 @@ impl SessionEditorState {
             terminal_theme: String::new(),
             highlight_set: DEFAULT_HIGHLIGHT_SET.to_string(),
             login_script,
-            login_script_text: String::new(),
-            shown_login_script: String::new(),
             ssh_shell_integration: None,
             session_log: None,
             sftp_start_directory: None,
@@ -599,7 +592,7 @@ impl SessionEditorState {
         SessionEditorValues {
             terminal_theme: self.terminal_theme.clone(),
             highlight_set: self.highlight_set.clone(),
-            login_script: self.login_script_value(cx),
+            login_script: self.login_script.read(cx).value().to_string(),
             ssh_shell_integration: self.ssh_shell_integration,
             session_log: self.session_log.clone(),
             sftp_start_directory: self.sftp_start_directory.clone(),
@@ -621,10 +614,8 @@ impl SessionEditorState {
         } else {
             highlight_set.to_string()
         };
-        self.login_script_text = draft.login_script.clone();
-        self.shown_login_script = single_line_script(&draft.login_script);
         self.login_script.update(cx, |state, cx| {
-            state.set_value(self.shown_login_script.clone(), window, cx);
+            state.set_value(draft.login_script.clone(), window, cx);
         });
         self.ssh_shell_integration = draft.ssh_shell_integration;
         self.session_log = draft.session_log.clone();
@@ -640,17 +631,6 @@ impl SessionEditorState {
         };
         let value = self.tab_icon.as_ref().map(picker_style);
         picker.update(cx, |picker, cx| picker.set_value(value, cx));
-    }
-
-    /// The script the form holds: the field's text once it was edited, and the
-    /// stored script verbatim while the field still shows what loading wrote.
-    fn login_script_value(&self, cx: &App) -> String {
-        let typed = self.login_script.read(cx).value().to_string();
-        if typed == self.shown_login_script {
-            self.login_script_text.clone()
-        } else {
-            typed
-        }
     }
 
     /// Chooses a tab icon and tint from the picker.

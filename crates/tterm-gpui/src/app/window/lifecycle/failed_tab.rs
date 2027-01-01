@@ -115,6 +115,7 @@ pub(in crate::app::window) fn failed(
         view.update(cx, |view, cx| view.set_text_input_enabled(false, cx));
     }
     WindowTab {
+        pending_connection: None,
         saved_id: tab.saved_id,
         saved: tab.saved,
         custom_title: tab.custom_title,

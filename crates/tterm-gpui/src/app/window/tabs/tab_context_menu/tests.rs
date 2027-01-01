@@ -362,7 +362,7 @@ fn a_saved_ssh_tab_offers_editing_its_connection_before_the_header_row() {
 }
 
 #[test]
-fn only_an_ssh_tab_offers_a_connection_row() {
+fn local_and_ssh_can_be_saved_and_linked_serial_tabs_can_be_edited() {
     fn ssh(profile_id: Option<&str>) -> Tab {
         let mut tab = Tab::new("tab", "example", TabType::Ssh);
         let mut connection = TabConnection::default();
@@ -385,8 +385,11 @@ fn only_an_ssh_tab_offers_a_connection_row() {
     );
     assert_eq!(
         connection_action(&Tab::new("tab", "shell", TabType::Terminal)),
-        None
+        Some(TabConnectionAction::SaveLocal)
     );
+    let mut serial = Tab::new("tab", "serial", TabType::Serial);
+    serial.set_connection(ssh(Some("serial-id")).connection.clone());
+    assert_eq!(connection_action(&serial), Some(TabConnectionAction::Edit));
     assert_eq!(
         connection_action(&Tab::new("tab", "serial", TabType::Serial)),
         None

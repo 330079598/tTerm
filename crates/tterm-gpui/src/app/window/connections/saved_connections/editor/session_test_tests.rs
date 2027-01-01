@@ -340,7 +340,18 @@ fn editing_all_seven_session_fields_saves_them_exactly(cx: &mut TestAppContext) 
             color: None,
         })
     );
-    focus_field(&mut harness, EditorField::LoginScript);
+    let root = harness.root.clone();
+    harness.visual.update(|window, cx| {
+        with_picker(&root, cx, |picker, cx| {
+            picker
+                .editor
+                .as_ref()
+                .expect("editor")
+                .session
+                .login_script
+                .update(cx, |state, cx| state.focus(window, cx));
+        });
+    });
     harness.visual.simulate_input("cd /srv/app");
     assert_eq!(editor_values(&harness).login_script, "cd /srv/app");
     let draft = editor_draft(&harness);
@@ -407,13 +418,11 @@ fn loading_a_profile_shows_its_session_customization(cx: &mut TestAppContext) {
     let values = editor_values(&harness);
     assert_eq!(values.terminal_theme, "midnight");
     assert_eq!(values.highlight_set, "ops");
-    // The field is single-line, so it shows the script joined; the draft keeps
-    // the stored line breaks as long as the field is not edited.
     assert_eq!(
         harness
             .visual
             .read(|cx| picker(&harness.root, cx).editor_login_script_for_test(cx)),
-        Some("cd /srv/app sudo -i".to_string())
+        Some("cd /srv/app\nsudo -i".to_string())
     );
     assert_eq!(
         values.login_script, "cd /srv/app\nsudo -i",
@@ -864,6 +873,7 @@ fn a_test_target_names_the_port_the_form_holds() {
 /// The minimum values Save accepts, so a unit test can change one field.
 fn blank_values() -> EditorValues {
     EditorValues {
+        local: None,
         kind: super::super::profile::ProfileKind::Ssh,
         serial: tterm_core::serial::settings::default_serial_options(),
         name: "Box".to_string(),

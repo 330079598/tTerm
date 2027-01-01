@@ -450,7 +450,7 @@ fn a_non_ssh_profile_is_not_overwritten_and_a_missing_id_is_not_resurrected() {
             upsert_profile(connection, &local)?;
 
             let error = save_error(Some(&local), base_draft(Some("local-1")));
-            assert!(error.contains("Only SSH"), "{error}");
+            assert_eq!(error, super::ERR_NOT_EDITABLE);
             let stored = get_profile(connection, "local-1")?.expect("local profile");
             assert_eq!(stored.connection_type, "terminal");
 
@@ -2124,6 +2124,6 @@ fn a_serial_profile_survives_the_database_as_serial() {
 fn a_serial_draft_does_not_overwrite_an_ssh_profile() {
     let existing = profile();
     let error = save_error(Some(&existing), serial_draft(Some("profile-1")));
-    assert!(error.contains("Only SSH"), "{error}");
+    assert_eq!(error, super::ERR_NOT_EDITABLE);
     assert_eq!(existing.connection_type, "ssh");
 }

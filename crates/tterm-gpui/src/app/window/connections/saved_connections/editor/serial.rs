@@ -274,6 +274,7 @@ impl SavedConnectionsUi {
             return;
         };
         if editor.id.is_some()
+            || editor.source_tab.is_some()
             || editor.loading
             || editor.load_failed
             || editor.saving

@@ -70,7 +70,9 @@ impl SavedConnectionsUi {
         } else {
             self.text(cx, keys::PROFILES_NEW_CONNECTION)
         };
-        let description = if editor.kind == ProfileKind::Serial {
+        let description = if editor.kind == ProfileKind::Local {
+            self.text(cx, keys::LOCAL_START_DIRECTORY_DESC)
+        } else if editor.kind == ProfileKind::Serial {
             self.text(cx, keys::serial::EDITOR_DESCRIPTION)
         } else {
             self.text(cx, keys::SAVED_CONNECTIONS_EDITOR_DESCRIPTION)
@@ -149,7 +151,9 @@ impl SavedConnectionsUi {
         cx: &mut Context<Self>,
         editor: &Editor,
     ) -> ScrollContainer {
-        let columns = if editor.kind == ProfileKind::Serial {
+        let columns = if editor.kind == ProfileKind::Local {
+            self.local_columns(cx, editor).into_any_element()
+        } else if editor.kind == ProfileKind::Serial {
             self.serial_editor_columns(cx, editor).into_any_element()
         } else {
             div()
@@ -437,7 +441,7 @@ impl SavedConnectionsUi {
         let save_button = button(
             EDITOR_SAVE_ID,
             save.clone(),
-            if editor.id.is_none() {
+            if editor.id.is_none() || editor.source_tab.is_some() {
                 Variant::Outline
             } else {
                 Variant::Default
@@ -463,8 +467,15 @@ impl SavedConnectionsUi {
             .gap(px(8.0))
             .child(cancel_button)
             .child(save_button);
-        if editor.id.is_none() {
-            let connect_label = self.text(cx, keys::connection::QUICK_CONNECT_SAVE_AND_CONNECT);
+        if editor.id.is_none() || editor.source_tab.is_some() {
+            let connect_label = self.text(
+                cx,
+                if editor.source_tab.is_some() {
+                    keys::window::SAVE_AND_RECONNECT
+                } else {
+                    keys::connection::QUICK_CONNECT_SAVE_AND_CONNECT
+                },
+            );
             let connect_button = button(
                 EDITOR_SAVE_AND_CONNECT_ID,
                 connect_label.clone(),
@@ -488,7 +499,7 @@ impl SavedConnectionsUi {
         }
         // A serial port is tested by opening it; the SSH connection test has
         // nothing to dial for a port.
-        let test = if editor.kind == ProfileKind::Serial {
+        let test = if editor.kind != ProfileKind::Ssh {
             div()
         } else {
             self.editor_test_button(cx, editor)

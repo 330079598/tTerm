@@ -287,6 +287,8 @@ impl Prototype {
         }
         if !self.install_generation(tab_id, binding, kind, Some(window), cx) {
             cx.notify();
+        } else {
+            self.review_startup_commands(tab_id, window, cx);
         }
     }
 

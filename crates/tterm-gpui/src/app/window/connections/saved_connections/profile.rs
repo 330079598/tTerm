@@ -30,7 +30,8 @@ pub(crate) const DEFAULT_ENCODING: &str = "utf-8";
 pub(crate) const DEFAULT_HIGHLIGHT_SET: &str = "default";
 pub(crate) const ERR_NOT_FOUND: &str =
     "The saved connection no longer exists. Choose another saved connection.";
-pub(crate) const ERR_NOT_EDITABLE: &str = "Only SSH and serial connections can be edited here.";
+pub(crate) const ERR_NOT_EDITABLE: &str =
+    "The saved connection type cannot be changed. Create a new connection instead.";
 pub(crate) const ERR_UNSUPPORTED_AUTH: &str =
     "This SSH connection uses an authentication method this form cannot edit.";
 
@@ -56,6 +57,8 @@ pub enum ProfileKind {
     Ssh,
     /// A serial port with its line settings.
     Serial,
+    /// A local shell with its own working directory and startup commands.
+    Local,
 }
 
 impl ProfileKind {
@@ -64,6 +67,7 @@ impl ProfileKind {
         match self {
             Self::Ssh => CONNECTION_TYPE,
             Self::Serial => SERIAL_CONNECTION_TYPE,
+            Self::Local => "terminal",
         }
     }
 }
@@ -258,6 +262,8 @@ pub struct ProfileDraft {
     pub name: String,
     /// The serial port and its line settings; unused for SSH drafts.
     pub serial: SerialOptions,
+    /// Shell settings used only by a local connection.
+    pub local: Option<tterm_core::profiles::types::LocalTerminalOptions>,
     /// The target host name or IP address.
     pub host: String,
     /// The target port as typed.
@@ -334,6 +340,7 @@ impl Default for ProfileDraft {
         Self {
             id: None,
             kind: ProfileKind::Ssh,
+            local: None,
             name: String::new(),
             serial: default_serial_options(),
             host: String::new(),
@@ -386,8 +393,12 @@ pub async fn load(services: &AppServices, id: String) -> Result<ProfileDraft, St
 /// The exact id that was saved is returned. A draft without an id always
 /// creates a new profile; a draft with an id updates only that profile and
 /// fails when it no longer exists or is not an SSH or serial connection.
-pub async fn save(services: &AppServices, draft: ProfileDraft) -> Result<String, String> {
-    persist::save(services, draft).await
+pub async fn save(
+    services: &AppServices,
+    draft: ProfileDraft,
+    typed_tab: Option<String>,
+) -> Result<SavedProfile, String> {
+    persist::save(services, draft, typed_tab).await
 }
 
 /// Reads the saved proxy servers the form's picker offers.
@@ -423,11 +434,12 @@ pub async fn test_connection(
         .map_err(|error| format!("Failed to test the SSH connection: {error}"))?
 }
 
-/// The new-connection form's draft for the profile core parsed from the
-/// launcher. Only the name and address cross over: the sign-in choice keeps
-/// this form's password default, no secret is read, and the draft carries no
-/// id so opening it can only ever create a profile the user saves.
+/// Preserve the endpoint, key and jump hosts without transferring a profile id or secrets.
 pub(super) fn draft_from_quick_profile(profile: SavedProfile) -> ProfileDraft {
+    if let Ok(mut draft) = persist::draft_from_profile(&profile, &[]) {
+        draft.id = None;
+        return draft;
+    }
     ProfileDraft {
         id: None,
         name: profile.name,
@@ -461,3 +473,33 @@ const _: () = {
     let _ = load_proxies;
     let _ = JumpHostDraft::new_with_id;
 };
+
+/// Seed a new profile from the selected tab, including a custom local shell.
+pub(super) fn tab_draft(tab: &tterm_core::workspace::tab::Tab) -> ProfileDraft {
+    use tterm_core::profiles::types::LocalTerminalOptions;
+    if tab.tab_type != tterm_core::workspace::tab::TabType::Terminal {
+        return draft_from_quick_profile(
+            tterm_core::connections::quick_connect::draft_profile_from_tab(tab),
+        );
+    }
+    let field = |name: &str| {
+        tab.connection
+            .as_ref()?
+            .saved_field(name)?
+            .as_str()
+            .map(str::to_owned)
+    };
+    ProfileDraft {
+        kind: ProfileKind::Local,
+        name: tab.title.clone(),
+        local: Some(LocalTerminalOptions {
+            shell: field("terminalShell").unwrap_or_else(|| "auto".into()),
+            custom_path: field("terminalShellCustomPath"),
+            custom_args: field("terminalShellCustomArgs"),
+            shell_id: field("terminalShellId"),
+            wsl_distro: field("terminalShellWslDistro"),
+            start_directory: field("cwd"),
+        }),
+        ..Default::default()
+    }
+}

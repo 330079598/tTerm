@@ -21,6 +21,7 @@ pub(crate) struct EditorValues {
     pub(crate) kind: ProfileKind,
     /// The serial port and framing; unused for an SSH draft.
     pub(crate) serial: SerialOptions,
+    pub(crate) local: Option<tterm_core::profiles::types::LocalTerminalOptions>,
     pub(crate) name: String,
     pub(crate) host: String,
     pub(crate) port: String,
@@ -65,7 +66,7 @@ pub(crate) struct EditorValues {
 pub(crate) fn invalid_field(values: &EditorValues) -> Option<EditorField> {
     // A serial draft has no host, user or key field to check; the profile
     // rules validate its port and framing and name the field they failed on.
-    if values.kind == ProfileKind::Serial {
+    if values.kind != ProfileKind::Ssh {
         return None;
     }
     if values.host.is_empty() || has_whitespace_or_at(&values.host) {
@@ -100,6 +101,7 @@ pub(crate) fn build_draft(id: Option<String>, values: EditorValues) -> ProfileDr
         id,
         kind: values.kind,
         serial: values.serial,
+        local: values.local,
         name: values.name,
         host: values.host,
         port,

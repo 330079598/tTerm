@@ -1,4 +1,4 @@
-//! Loads and opens confirmed saved SSH and serial profiles without blocking
+//! Loads and opens confirmed saved profiles without blocking
 //! the window.
 
 use gpui_kit::{Context, Task, Window};
@@ -68,6 +68,45 @@ impl Prototype {
         })
     }
 
+    /// A linked shell follows Settings even when the profile was saved on another device.
+    pub(in crate::app::window) fn resolve_profile_shell(
+        &self,
+        launch: &mut SavedProfileLaunch,
+        cx: &gpui_kit::App,
+    ) {
+        if !launch.summary.is_local() {
+            return;
+        }
+        let Some(connection) = launch.saved_tab.connection.as_ref() else {
+            return;
+        };
+        let Some(id) = connection
+            .saved_field("terminalShellId")
+            .and_then(|id| id.as_str())
+        else {
+            return;
+        };
+        let Some(shell) = self
+            .factory
+            .config
+            .read(cx)
+            .config()
+            .local_shells
+            .iter()
+            .find(|shell| shell.id == id)
+        else {
+            return;
+        };
+        let path = Some(shell.path.trim().to_string());
+        let args = (!shell.args.trim().is_empty()).then(|| shell.args.trim().to_string());
+        launch.connection.terminal_shell_custom_path = path.clone();
+        launch.connection.terminal_shell_custom_args = args.clone();
+        let mut current = connection.clone();
+        current.set_terminal_shell_custom_path(path);
+        current.set_terminal_shell_custom_args(args);
+        launch.saved_tab.set_connection(Some(current));
+    }
+
     /// Opens a prepared launch in one new tab without changing existing panes.
     pub(in crate::app::window) fn open_saved_profile_launch(
         &mut self,
@@ -75,7 +114,8 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let launch = launch.into();
+        let mut launch = launch.into();
+        self.resolve_profile_shell(&mut launch, cx);
         self.tabs.next_id()?;
         let previous = self.leave_overlay_pages(cx);
         let saved_id = self.next_saved_id();
@@ -89,6 +129,7 @@ impl Prototype {
         });
         let new_id = self.tabs.active_id();
         self.splits.open(new_id);
+        self.review_startup_commands(new_id, window, cx);
         self.refresh_panes(previous, window, cx);
         self.mark_workspace_dirty(cx);
         Some(new_id)
@@ -169,7 +210,7 @@ fn saved_launch_error(error: SavedProfileLaunchError) -> String {
             "The saved connection no longer exists. Choose another saved connection.".to_string()
         }
         SavedProfileLaunchError::UnsupportedType => {
-            "The selected saved connection is not an SSH or serial connection.".to_string()
+            "Choose a saved SSH, serial or local terminal connection.".to_string()
         }
         SavedProfileLaunchError::Unavailable(error) => error,
     }
@@ -185,7 +226,7 @@ mod tests {
         assert!(saved_launch_error(SavedProfileLaunchError::NotFound).contains("no longer exists"));
         assert!(
             saved_launch_error(SavedProfileLaunchError::UnsupportedType)
-                .contains("not an SSH or serial")
+                .contains("SSH, serial or local")
         );
         assert_eq!(
             saved_launch_error(SavedProfileLaunchError::Unavailable(

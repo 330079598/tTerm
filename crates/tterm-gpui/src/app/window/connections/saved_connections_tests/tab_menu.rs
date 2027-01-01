@@ -261,6 +261,154 @@ fn a_quick_tab_opens_the_save_form_with_its_endpoint(cx: &mut TestAppContext) {
             "the other tab is not the form's source"
         );
         assert_eq!(root.read(cx).tabs.active_id(), other_tab);
+    });
+    harness.visual.simulate_input(" Renamed");
+    click(harness.visual, EDITOR_SAVE_ID);
+    pump_until(harness.visual, "save connection", {
+        let root = root.clone();
+        move |cx| !picker(&root, cx).editor_is_open()
+    });
+    harness.visual.update(|window, cx| window.render_frame(cx));
+    let profiles = tterm_core::profiles::storage::load_profiles().unwrap();
+    let saved = profiles
+        .iter()
+        .find(|p| p.host.as_deref() == Some("quick.example"))
+        .unwrap();
+    let tab_id = tab_connection_id(&harness, quick_card);
+    harness.visual.update(|window, _| window.remove_window());
+    assert_eq!(
+        tab_id.as_deref(),
+        Some(saved.id.as_str()),
+        "The source tab should reflect the profile just saved."
+    );
+}
+
+#[gpui_kit::test]
+fn save_shortcut_links_a_local_shell_and_preserves_its_program(cx: &mut TestAppContext) {
+    ensure_storage();
+    let mut h = harness(cx);
+    let mut local = Tab::new("local-shortcut", "Menu Local Shell", TabType::Terminal);
+    let mut conn = TabConnection::default();
+    conn.set_connection_type(Some(ConnectionType::Terminal));
+    for (key, value) in [
+        ("terminalShell", "custom"),
+        ("terminalShellCustomPath", "/opt/example-shell"),
+        ("terminalShellCustomArgs", "--login"),
+        ("cwd", "/work"),
+    ] {
+        conn.set_saved_field(key, Some(serde_json::json!(value)));
+    }
+    local.set_connection(Some(conn));
+    let id = add_saved_tab(local, &mut h);
+    let root = h.root.clone();
+    h.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| workspace.select_tab(id, window, cx));
+        window.render_frame(cx);
+    });
+    h.visual.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-shift-o"
+    } else {
+        "ctrl-shift-o"
+    });
+    h.visual.run_until_parked();
+    h.visual.update(|window, cx| {
+        window.render_frame(cx);
+        let values = picker(&root, cx)
+            .editor_values_for_test(cx)
+            .expect("save shortcut opens editor");
+        assert_eq!(
+            values.local.unwrap().custom_path.as_deref(),
+            Some("/opt/example-shell")
+        );
+    });
+    click(h.visual, EDITOR_SAVE_ID);
+    pump_until(h.visual, "save local shell", |cx| {
+        !picker(&root, cx).editor_is_open()
+    });
+    let profile = stored_profile(&tab_connection_id(&h, id).expect("linked to saved profile"));
+    let launch =
+        tterm_core::profiles::launch::launch_from_saved_connection_profile(&profile).unwrap();
+    assert!(launch.summary.is_local());
+    assert_eq!(
+        launch.connection.terminal_shell_custom_args.as_deref(),
+        Some("--login")
+    );
+    assert_eq!(launch.connection.cwd.as_deref(), Some("/work"));
+    h.visual.update(|window, _| window.remove_window());
+}
+
+#[gpui_kit::test]
+fn edits_stage_the_new_port_on_each_tab_until_reconnect(cx: &mut TestAppContext) {
+    let mut h = harness(cx);
+    let old = ShellServer::start(h._runtime._runtime.handle());
+    let next = ShellServer::start(h._runtime._runtime.handle());
+    let name = "Menu staged reconnect";
+    let profile = "menu-staged-reconnect";
+    trust_server(profile, name, &old);
+    seed_profile(profile, name, next.port());
+    let root = h.root.clone();
+    let ids = h.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            [0, 1].map(|_| {
+                workspace
+                    .open_saved_profile_launch(direct_launch(profile, name, &old), window, cx)
+                    .unwrap()
+            })
+        })
+    });
+    pump_until(h.visual, "two live SSH shells", |_| old.shells() == 2);
+    open_connection_form(&mut h, ids[0]);
+    pump_until(h.visual, "the updated profile", |cx| {
+        picker(&root, cx)
+            .editor_values_for_test(cx)
+            .is_some_and(|v| v.port == next.port().to_string())
+    });
+    click(h.visual, EDITOR_SAVE_ID);
+    pump_until(h.visual, "saving changes without disconnecting", |cx| {
+        !picker(&root, cx).editor_is_open()
+    });
+    h.visual.simulate_prompt_answer("Cancel");
+    h.visual.run_until_parked();
+    h.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            for id in ids {
+                let tab = workspace.tabs.get(id).unwrap();
+                assert_eq!(
+                    tab.pending_connection.as_ref().unwrap().port,
+                    Some(next.port())
+                );
+                assert_eq!(
+                    tab.binding
+                        .as_ref()
+                        .unwrap()
+                        .sftp_connection()
+                        .unwrap()
+                        .port,
+                    Some(old.port())
+                );
+            }
+            assert_eq!(next.connections(), 0);
+            workspace.reconnect_tab(ids[0], Some(window), cx);
+            let tab = workspace.tabs.get(ids[0]).unwrap();
+            assert!(tab.pending_connection.is_none());
+            assert_eq!(
+                tab.binding
+                    .as_ref()
+                    .unwrap()
+                    .sftp_connection()
+                    .unwrap()
+                    .port,
+                Some(next.port())
+            );
+            assert!(
+                workspace
+                    .tabs
+                    .get(ids[1])
+                    .unwrap()
+                    .pending_connection
+                    .is_some()
+            );
+        });
         window.remove_window();
     });
 }

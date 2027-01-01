@@ -286,6 +286,7 @@ fn clear_sudo_password_flag(harness: &Harness<'_>) -> bool {
 
 fn blank_values() -> EditorValues {
     EditorValues {
+        local: None,
         kind: super::super::profile::ProfileKind::Ssh,
         serial: tterm_core::serial::settings::default_serial_options(),
         name: "Box".to_string(),

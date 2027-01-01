@@ -7,6 +7,7 @@
 //! value this build does not offer (a theme, highlight set or icon installed
 //! later) keeps its place, so opening and saving the form never drops it.
 
+use gpui_kit::component::input::Textarea;
 use gpui_kit::prelude::*;
 use gpui_kit::{App, ClickEvent, Context, Div, Role, Stateful, Window, div, px};
 use tterm_core::config::keyword_highlight::KeywordHighlightConfig;
@@ -14,15 +15,16 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::{ArgumentValue, TranslationKey};
 use tterm_core::theme::types::PRESET_THEME_IDS;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
-use tterm_ui::components::input::{InputOptions, input};
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::SavedConnectionsUi;
 use super::super::profile::DEFAULT_HIGHLIGHT_SET;
+use super::Editor;
+#[cfg(test)]
+use super::EditorField;
 use super::state::SessionEditorState;
 use super::view::{field_hint, labeled_control, section_label};
-use super::{Editor, EditorField};
 
 mod tab_icon_field;
 
@@ -403,19 +405,45 @@ impl SavedConnectionsUi {
     }
 
     /// The commands typed into the shell once it is ready.
-    fn session_login_script_field(&self, cx: &mut Context<Self>, editor: &Editor) -> Div {
+    pub(super) fn session_login_script_field(
+        &self,
+        cx: &mut Context<Self>,
+        editor: &Editor,
+    ) -> Div {
         let theme = self.theme;
-        let label = self.text(cx, keys::CONNECTION_LOGIN_SCRIPT);
-        let description = self.text(cx, keys::CONNECTION_LOGIN_SCRIPT_DESC);
-        let input = input(
-            editor.field_input(EditorField::LoginScript),
-            InputOptions {
-                theme: Some(theme),
-                disabled: editor.saving,
-                ..InputOptions::default()
+        let local = editor.kind == super::super::profile::ProfileKind::Local;
+        let label = self.text(
+            cx,
+            if local {
+                keys::LOCAL_START_COMMANDS
+            } else {
+                keys::CONNECTION_LOGIN_SCRIPT
             },
-        )
-        .into_any_element();
+        );
+        let description = self.text(
+            cx,
+            if local {
+                keys::LOCAL_START_COMMANDS_DESC
+            } else {
+                keys::CONNECTION_LOGIN_SCRIPT_DESC
+            },
+        );
+        let input = div()
+            .h(px(72.0))
+            .w_full()
+            .border_1()
+            .border_color(hsla(theme.colors.input, 1.0))
+            .rounded(px(6.0))
+            .child(
+                Textarea::new(&editor.session.login_script)
+                    .appearance(false)
+                    .bordered(false)
+                    .size_full()
+                    .p(px(8.0))
+                    .text_size(px(12.0))
+                    .text_color(hsla(theme.colors.foreground, 1.0)),
+            )
+            .into_any_element();
         div()
             .flex()
             .flex_col()

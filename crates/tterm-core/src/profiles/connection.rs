@@ -75,6 +75,49 @@ pub fn ssh_connection_options_for_profile(
     })
 }
 
+/// Only the desktop picker may launch local programs. SSH-only callers must
+/// continue to reject local profiles, even on a name collision.
+pub(super) fn local_connection_options(
+    profile: &SavedProfile,
+) -> Result<PtyConnectionOptions, String> {
+    let mut options = PtyConnectionOptions {
+        connection_type: Some("terminal".into()),
+        profile_id: Some(profile.id.clone()),
+        profile_name: Some(profile.name.clone()),
+        session_log: profile.session_log.clone(),
+        terminal_shell: Some("auto".into()),
+        ..Default::default()
+    };
+    if let Some(local) = profile
+        .local_terminal
+        .clone()
+        .map(|value| value.normalized())
+    {
+        if local.shell == "custom" && local.custom_path.is_none() {
+            return Err("Choose a program for the custom shell.".into());
+        }
+        if [
+            Some(&local.shell),
+            local.custom_path.as_ref(),
+            local.start_directory.as_ref(),
+            local.custom_args.as_ref(),
+            local.wsl_distro.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|s| s.chars().any(char::is_control))
+        {
+            return Err("Remove control characters from the local shell settings.".into());
+        }
+        options.terminal_shell = Some(local.shell);
+        options.terminal_shell_custom_path = local.custom_path;
+        options.terminal_shell_custom_args = local.custom_args;
+        options.terminal_shell_wsl_distro = local.wsl_distro;
+        options.cwd = local.start_directory;
+    }
+    Ok(options)
+}
+
 /// Builds the connection a saved serial profile describes.
 ///
 /// Saved settings are normalized first, so a record written by an older

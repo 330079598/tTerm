@@ -7,7 +7,6 @@
 //! screen. The rows themselves are built in [`rows`].
 
 use gpui_kit::{App, AppContext as _, Context, Entity, SharedString, Window};
-use tterm_core::connections::quick_connect::draft_profile_from_tab;
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::keymap::actions::KeymapActionId;
@@ -64,7 +63,7 @@ pub(in crate::app::window) struct TabMenuState {
     /// Whether the clicked card's session is being logged; `None` while it has
     /// no session, which leaves the log rows out.
     log_recording: Option<bool>,
-    /// The saved-connection row an SSH card offers.
+    /// The saved-connection row a session card offers.
     connection: Option<TabConnectionAction>,
     /// The SSH header is pinned, which turns the pin row into its unpin form.
     header_pinned: bool,
@@ -175,6 +174,7 @@ pub(in crate::app::window) enum TabConnectionAction {
     Edit,
     /// The card has no saved profile and can save one.
     Save,
+    SaveLocal,
 }
 
 impl TabConnectionAction {
@@ -183,20 +183,20 @@ impl TabConnectionAction {
         match self {
             Self::Edit => keys::window::CONTEXT_EDIT_CONNECTION,
             Self::Save => keys::window::CONTEXT_SAVE_CONNECTION,
+            Self::SaveLocal => keys::window::CONTEXT_SAVE_LOCAL_CONNECTION,
         }
     }
 }
 
-/// The saved-connection row a card offers, only for SSH.
+/// The saved-connection row a session card offers.
 fn connection_action(tab: &Tab) -> Option<TabConnectionAction> {
-    if tab.tab_type != TabType::Ssh {
-        return None;
-    }
     let label = tab_connection_action_label(tab)?;
     if label == keys::window::CONTEXT_EDIT_CONNECTION.as_str() {
         Some(TabConnectionAction::Edit)
     } else if label == keys::window::CONTEXT_SAVE_CONNECTION.as_str() {
         Some(TabConnectionAction::Save)
+    } else if label == keys::window::CONTEXT_SAVE_LOCAL_CONNECTION.as_str() {
+        Some(TabConnectionAction::SaveLocal)
     } else {
         None
     }
@@ -361,7 +361,7 @@ impl Prototype {
         }
     }
 
-    /// Opens the saved-connection form for the SSH card the menu opened on.
+    /// Opens the saved-connection form for the session card the menu opened on.
     ///
     /// The card is read again here instead of using the state the rows were
     /// built from, so a menu left open while its tab goes away never edits the
@@ -378,31 +378,27 @@ impl Prototype {
         let Some(saved) = self.tabs.get(tab).map(|entry| entry.saved.clone()) else {
             return;
         };
-        let Some(action) = connection_action(&saved) else {
-            return;
-        };
-        match action {
-            TabConnectionAction::Edit => {
-                let Some(profile_id) = saved
-                    .connection
-                    .as_ref()
-                    .and_then(|connection| connection.profile_id.as_deref())
-                    .filter(|id| !id.is_empty())
-                    .map(str::to_owned)
-                else {
-                    return;
-                };
-                self.open_saved_connections(window, cx);
-                self.ui
-                    .saved_connections
-                    .update(cx, |saved_connections, cx| {
-                        saved_connections.open_edit_profile_by_id(profile_id, window, cx);
-                    });
-            }
-            TabConnectionAction::Save => {
-                self.open_new_saved_connection(Some(draft_profile_from_tab(&saved)), window, cx)
-            }
+        if connection_action(&saved).is_some() {
+            self.open_tab_editor(tab, &saved, window, cx);
         }
+    }
+
+    pub(in crate::app::window) fn edit_active_connection(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let tab = self.tabs.active_id();
+        if self
+            .tabs
+            .get(tab)
+            .and_then(|entry| connection_action(&entry.saved))
+            .is_none()
+        {
+            return false;
+        }
+        self.open_menu_connection(TabMenuTarget::Session(tab), window, cx);
+        true
     }
 
     /// Pins or unpins the connection header of the tab the menu opened on.

@@ -331,6 +331,12 @@ impl TabLaunch {
         }
     }
 
+    /// Replace a waiting launch while preserving its history and startup notice.
+    pub(super) fn update_profile(&mut self, saved: Tab, source: LaunchSource) {
+        self.saved = saved;
+        self.source = source;
+    }
+
     pub(super) fn saved_id(&self) -> &str {
         &self.saved_id
     }
@@ -383,7 +389,10 @@ impl TabLaunch {
     /// saved serial profile keeps its id too, so its recents and identity work
     /// the same way an SSH profile's do.
     pub(super) fn saved_profile_id(&self, options: &PtyConnectionOptions) -> Option<String> {
-        if !matches!(options.connection_type.as_deref(), Some("ssh" | "serial")) {
+        if !matches!(
+            options.connection_type.as_deref(),
+            Some("ssh" | "serial" | "terminal")
+        ) {
             return None;
         }
         let from_source = match &self.source {
@@ -418,6 +427,9 @@ impl TabLaunch {
     pub(super) fn local_shell(&self) -> Option<&str> {
         match &self.source {
             LaunchSource::Command(CommandSpec::Shell) => Some("auto"),
+            LaunchSource::SavedProfile(launch) if launch.summary.is_local() => {
+                launch.connection.terminal_shell.as_deref()
+            }
             LaunchSource::Local(options) => options.terminal_shell.as_deref(),
             _ => None,
         }
@@ -425,6 +437,9 @@ impl TabLaunch {
 
     pub(super) fn local_custom_path(&self) -> Option<&str> {
         match &self.source {
+            LaunchSource::SavedProfile(launch) if launch.summary.is_local() => {
+                launch.connection.terminal_shell_custom_path.as_deref()
+            }
             LaunchSource::Local(options) if options.terminal_shell.as_deref() == Some("custom") => {
                 options.terminal_shell_custom_path.as_deref()
             }

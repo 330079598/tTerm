@@ -286,7 +286,7 @@ fn launch_from_lookup(
     }
 }
 
-/// The metadata shown for a saved SSH or serial profile before it is opened.
+/// The metadata shown for a saved connection before it is opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedProfileSummary {
@@ -324,6 +324,11 @@ pub struct SavedProfileSummary {
 }
 
 impl SavedProfileSummary {
+    /// A local connection has no remote address or serial framing.
+    pub fn is_local(&self) -> bool {
+        self.connection_type == "terminal"
+    }
+
     /// Whether the profile opens a serial port instead of an SSH session.
     pub fn is_serial(&self) -> bool {
         self.connection_type == "serial"
@@ -331,6 +336,9 @@ impl SavedProfileSummary {
 
     /// The label shown in the picker, without secrets.
     pub fn endpoint(&self) -> String {
+        if self.is_local() {
+            return "Local terminal".to_owned();
+        }
         if self.is_serial() {
             return self
                 .serial_port
@@ -401,7 +409,7 @@ pub enum SavedProfileLaunchError {
     Unavailable(String),
 }
 
-/// Reads the safe metadata of every saved SSH and serial profile.
+/// Reads the safe metadata of every supported profile.
 ///
 /// This only reads the isolated profile database: it does not touch the
 /// keychain, resolve secrets, or open a network connection.
@@ -409,7 +417,7 @@ pub fn load_saved_profile_summaries() -> Result<Vec<SavedProfileSummary>, String
     crate::db::read(list_saved_profile_summaries)
 }
 
-/// Projects only the display fields of SSH and serial profiles, in their
+/// Projects only the display fields of supported profiles, in their
 /// saved order.
 ///
 /// The query keeps the rest of each JSON document, including secrets and
@@ -434,7 +442,7 @@ pub fn list_saved_profile_summaries(
                     json_extract(data, '$.serial'), \
                     json_extract(data, '$.distro') \
              FROM profiles \
-             WHERE json_extract(data, '$.connection_type') IN ('ssh', 'serial') \
+             WHERE json_extract(data, '$.connection_type') IN ('ssh', 'serial', 'terminal') \
              ORDER BY position, rowid",
         )
         .map_err(sql_error("Failed to read saved connection profiles"))?;
@@ -474,12 +482,17 @@ pub fn list_saved_profile_summaries(
         .map_err(sql_error("Failed to read saved connection profiles"))
 }
 
-/// Keeps SSH and serial profiles in their saved order and maps only
+/// Keeps SSH, local and serial profiles in their saved order and maps only
 /// display-safe fields.
 pub fn summarize_saved_profiles(profiles: &[SavedProfile]) -> Vec<SavedProfileSummary> {
     profiles
         .iter()
-        .filter(|profile| matches!(profile.connection_type.as_str(), "ssh" | "serial"))
+        .filter(|profile| {
+            matches!(
+                profile.connection_type.as_str(),
+                "ssh" | "serial" | "terminal"
+            )
+        })
         .map(summarize_connection_profile)
         .collect()
 }
@@ -496,19 +509,23 @@ pub fn load_saved_profile_launch(
 
 /// Builds a launch from a profile that was already read from storage.
 ///
-/// Only SSH and serial profiles open a tab; every other connection type is
+/// Only SSH, local and serial profiles open a tab; every other connection type is
 /// rejected instead of being guessed at.
 pub fn launch_from_saved_connection_profile(
     profile: &SavedProfile,
 ) -> Result<SavedProfileLaunch, SavedProfileLaunchError> {
     match profile.connection_type.as_str() {
-        "ssh" | "serial" => {}
+        "ssh" | "serial" | "terminal" => {}
         _ => return Err(SavedProfileLaunchError::UnsupportedType),
     }
     let mut normalized = profile.clone();
     normalize_profile(&mut normalized);
-    let connection = connection_options_for_profile(&normalized)
-        .map_err(SavedProfileLaunchError::Unavailable)?;
+    let connection = if normalized.connection_type == "terminal" {
+        super::connection::local_connection_options(&normalized)
+    } else {
+        connection_options_for_profile(&normalized)
+    }
+    .map_err(SavedProfileLaunchError::Unavailable)?;
     Ok(SavedProfileLaunch {
         summary: summarize_connection_profile(&normalized),
         connection,

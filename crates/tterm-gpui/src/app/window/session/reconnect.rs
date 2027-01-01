@@ -143,15 +143,27 @@ impl Prototype {
     pub(in crate::app::window) fn reconnect_tab(
         &mut self,
         tab_id: usize,
-        window: Option<&mut Window>,
+        mut window: Option<&mut Window>,
         cx: &mut Context<Self>,
     ) {
-        let Some((connection, kind)) = self
-            .tabs
-            .get(tab_id)
-            .and_then(|tab| tab.binding.as_ref())
-            .and_then(|binding| reconnect_plan(binding.as_ref()))
-        else {
+        let Some(tab) = self.tabs.get(tab_id) else {
+            return;
+        };
+        let (connection, kind) = if let Some(pending) = tab.pending_connection.as_deref() {
+            use tterm_core::workspace::tab::TabType;
+            let kind = match tab.saved.tab_type {
+                TabType::Ssh => GenerationKind::Ssh,
+                TabType::Serial => GenerationKind::Serial,
+                TabType::Terminal => GenerationKind::Local {
+                    shell: pending.terminal_shell.clone(),
+                    custom_path: pending.terminal_shell_custom_path.clone(),
+                },
+                _ => return,
+            };
+            (pending.clone(), kind)
+        } else if let Some(plan) = tab.binding.as_deref().and_then(reconnect_plan) {
+            plan
+        } else {
             return;
         };
         let Some(palette) = self
@@ -171,8 +183,13 @@ impl Prototype {
         );
         // A generation that could not start leaves the pane on the view it
         // had, so the failure and the next press go into that view.
-        if !self.install_generation(tab_id, Rc::clone(&binding), kind, window, cx) {
+        if !self.install_generation(tab_id, Rc::clone(&binding), kind, window.as_deref_mut(), cx) {
             self.fail_reconnect(tab_id, &binding, cx);
+        } else if let Some(tab) = self.tabs.get_mut(tab_id) {
+            tab.pending_connection = None;
+            if let Some(window) = window {
+                self.review_startup_commands(tab_id, window, cx);
+            }
         }
     }
 

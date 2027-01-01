@@ -35,6 +35,36 @@ pub(super) fn validate_draft(draft: &ProfileDraft) -> Result<ValidatedFields, Va
     match draft.kind {
         ProfileKind::Ssh => validate_ssh_draft(draft),
         ProfileKind::Serial => validate_serial_draft(draft),
+        ProfileKind::Local => {
+            let local = draft.local.as_ref();
+            if local.is_some_and(|v| {
+                v.shell == "custom" && v.custom_path.as_deref().is_none_or(|x| x.trim().is_empty())
+            }) {
+                return Err(ValidationError::new(
+                    DraftField::Name,
+                    "Choose a program for the custom shell.",
+                ));
+            }
+            let name = draft.name.trim();
+            let default = local
+                .and_then(|v| v.start_directory.as_deref())
+                .and_then(|path| {
+                    path.trim_end_matches(['/', '\\'])
+                        .rsplit(['/', '\\'])
+                        .next()
+                })
+                .filter(|name| !name.is_empty() && *name != "~")
+                .or_else(|| local.map(|v| v.shell.as_str()))
+                .unwrap_or("Local");
+            Ok(ValidatedFields {
+                name: if name.is_empty() { default } else { name }.to_owned(),
+                host: String::new(),
+                port: 0,
+                username: String::new(),
+                key_path: None,
+                certificate_path: None,
+            })
+        }
     }
 }
 

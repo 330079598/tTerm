@@ -500,7 +500,7 @@ fn browsing_projects_ssh_and_serial_profiles_in_saved_order() {
                     .iter()
                     .map(|entry| entry.id.as_str())
                     .collect::<Vec<_>>(),
-                vec!["ssh", "serial", "defaults"]
+                vec!["ssh", "serial", "local", "defaults"]
             );
             assert!(!summaries[0].is_serial());
             assert_eq!(summaries[0].connection_type, "ssh");
@@ -514,9 +514,9 @@ fn browsing_projects_ssh_and_serial_profiles_in_saved_order() {
             assert_eq!(serial.serial_summary.as_deref(), Some("9600 7E2"));
             assert_eq!(serial.endpoint(), "/dev/ttyUSB0");
 
-            assert_eq!(summaries[2].serial_port, None);
-            assert_eq!(summaries[2].serial_summary.as_deref(), Some("115200 8N1"));
-            assert_eq!(summaries[2].endpoint(), "not configured");
+            assert_eq!(summaries[3].serial_port, None);
+            assert_eq!(summaries[3].serial_summary.as_deref(), Some("115200 8N1"));
+            assert_eq!(summaries[3].endpoint(), "not configured");
 
             let serialized = serde_json::to_value(serial).expect("serial summary");
             assert_eq!(serialized["connectionType"], "serial");
@@ -528,7 +528,7 @@ fn browsing_projects_ssh_and_serial_profiles_in_saved_order() {
 }
 
 #[test]
-fn summarizing_saved_profiles_keeps_serial_metadata_and_skips_other_types() {
+fn summarizing_saved_profiles_keeps_serial_and_local_profiles() {
     let serial = profile(json!({
         "id": "console",
         "name": "Console",
@@ -543,7 +543,8 @@ fn summarizing_saved_profiles_keeps_serial_metadata_and_skips_other_types() {
 
     let summaries = summarize_saved_profiles(&[profile(json!({})), serial, local]);
 
-    assert_eq!(summaries.len(), 2);
+    assert_eq!(summaries.len(), 3);
+    assert!(summaries[2].is_local());
     assert_eq!(summaries[0].id, "prod");
     assert_eq!(summaries[0].connection_type, "ssh");
     assert_eq!(summaries[0].endpoint(), "deploy@example.com:2222");
@@ -612,10 +613,9 @@ fn other_connection_types_are_rejected_instead_of_guessed() {
     let local = profile(json!({ "connection_type": "terminal" }));
     let unknown = profile(json!({ "connection_type": "future-connection" }));
 
-    assert_eq!(
-        launch_from_saved_connection_profile(&local).unwrap_err(),
-        SavedProfileLaunchError::UnsupportedType
-    );
+    let launch = launch_from_saved_connection_profile(&local).unwrap();
+    assert!(launch.summary.is_local());
+    assert_eq!(launch.connection.terminal_shell.as_deref(), Some("auto"));
     assert_eq!(
         launch_from_saved_connection_profile(&unknown).unwrap_err(),
         SavedProfileLaunchError::UnsupportedType

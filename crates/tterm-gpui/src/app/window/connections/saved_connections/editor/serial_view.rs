@@ -56,12 +56,21 @@ impl SavedConnectionsUi {
         editor: &Editor,
     ) -> Stateful<Div> {
         let theme = self.theme;
-        let disabled = editor.id.is_some() || editor.saving || editor.loading || editor.load_failed;
+        let disabled = editor.id.is_some()
+            || editor.source_tab.is_some()
+            || editor.saving
+            || editor.loading
+            || editor.load_failed;
         let choices = [
             (
                 EDITOR_KIND_SSH_ID,
                 keys::serial::CONNECTION_TYPE_SSH,
                 ProfileKind::Ssh,
+            ),
+            (
+                "saved-connections-editor-kind-local",
+                keys::serial::CONNECTION_TYPE_TERMINAL,
+                ProfileKind::Local,
             ),
             (
                 EDITOR_KIND_SERIAL_ID,
@@ -602,7 +611,7 @@ fn serial_chip_row(theme: Theme, chips: Vec<Chip>, disabled: bool) -> Div {
 }
 
 /// One chip of a serial choice, filled while it is the selected one.
-fn serial_chip(
+pub(super) fn serial_chip(
     id: String,
     label: String,
     selected: bool,

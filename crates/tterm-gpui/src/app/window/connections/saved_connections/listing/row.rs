@@ -340,7 +340,11 @@ impl SavedConnectionsUi {
     ) -> Div {
         let colors = self.theme.colors;
         let serial = summary.is_serial();
-        let endpoint = summary.endpoint();
+        let endpoint = if summary.is_local() {
+            self.text(cx, keys::profile_groups::LOCAL_TERMINAL)
+        } else {
+            summary.endpoint()
+        };
         // React omits the default port from the address line while the core
         // endpoint formatter always appends the stored port. A serial profile
         // shows its port path as it is.
@@ -435,6 +439,9 @@ impl SavedConnectionsUi {
     /// A serial row names its framing where an SSH row names its sign-in.
     pub(super) fn metadata_items(&self, summary: &SavedProfileSummary, cx: &App) -> Vec<String> {
         let mut items = vec![self.type_badge(summary, cx)];
+        if summary.is_local() {
+            return items;
+        }
         if summary.is_serial() {
             if let Some(framing) = summary
                 .serial_summary
@@ -471,7 +478,9 @@ impl SavedConnectionsUi {
 
     /// The badge a row shows for its connection type.
     fn type_badge(&self, summary: &SavedProfileSummary, cx: &App) -> String {
-        if summary.is_serial() {
+        if summary.is_local() {
+            self.text(cx, keys::serial::CONNECTION_TYPE_TERMINAL)
+        } else if summary.is_serial() {
             self.text(cx, keys::profile_groups::SERIAL_BADGE)
         } else {
             "SSH".to_string()

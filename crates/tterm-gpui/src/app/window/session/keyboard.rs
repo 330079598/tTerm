@@ -738,6 +738,7 @@ impl Prototype {
                     return false;
                 }
             }
+            KeymapActionId::TabsSaveConnection => return self.edit_active_connection(window, cx),
             KeymapActionId::TabsRenameActive => {
                 let active = self.tabs.active_id();
                 if !self.open_tab_rename(active, window, cx) {

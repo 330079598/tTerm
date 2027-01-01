@@ -386,3 +386,16 @@ fn leaves_an_open_shell_in_the_directory_it_is_in_when_edited() {
         Some("dracula")
     );
 }
+
+#[test]
+fn removing_a_local_script_and_shell_does_not_restore_the_old_fields() {
+    let mut profile = local_profile();
+    let tab = build_connection_from_profile(&profile);
+    profile.local_terminal = None;
+    profile.login_script = None;
+    let next = apply_profile_to_tab(&tab, &profile);
+    let current = next.connection.as_ref().unwrap();
+    assert_eq!(current.login_script, None);
+    assert_eq!(current.terminal_shell_wsl_distro, None);
+    assert_eq!(current.cwd.as_deref(), Some("~/web"));
+}
