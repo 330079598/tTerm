@@ -18,7 +18,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/330079598/tTerm/releases/latest"><strong>下载</strong></a> ·
+  <a href="https://github.com/330079598/tTerm/releases/latest"><strong>下载</strong></a> · <a href="https://github.com/330079598/tTerm/releases">GPUI Beta</a> ·
   <a href="#安装">安装</a> ·
   <a href="#功能">功能</a> ·
   <a href="#常见问题">常见问题</a> ·
@@ -37,6 +37,8 @@
 - **为多服务器而生。** 分屏、多终端广播输入、带变量的命令库、可视化端口转发，以及服务器端无需安装任何东西的监控栏。
 
 ## 安装
+
+尝试 GPUI 测试版请到 [所有版本](https://github.com/330079598/tTerm/releases) 选择标注 GPUI 的预发布包。升级前请导出备份，并核对导入的启动命令。
 
 从 [最新版本](https://github.com/330079598/tTerm/releases/latest) 下载对应系统的安装包：
 
@@ -92,7 +94,7 @@
 - 本地 Shell 自动检测，也可手动选择（Windows 下支持 cmd、PowerShell、PowerShell 7、WSL、Git Bash 或自定义程序）
 - 终端内搜索，实时高亮匹配结果
 - **命令标记**（Shell 集成，OSC 133）：按 `Ctrl/Cmd+↑/↓` 在命令之间跳转，一键复制上一条命令的输出，滚动条上标出成功和失败的命令。Windows 和 macOS 的本地 shell，以及使用 bash、zsh、fish 的 SSH 会话自动启用（Linux 本地 shell 可在设置中开启，每个连接可单独关闭）；其他服务器可在设置中复制脚本，加到 `~/.bashrc`、`~/.zshrc` 或 fish 的 `config.fish`
-- WebGL / Canvas 渲染器可切换，回滚行数可配置（默认 10,000 行）
+- GPUI 原生终端渲染，回滚行数可配置（默认 10,000 行）
 - Web 链接识别，一键清空终端历史
 - 快捷键可完全自定义，带冲突检测；绑定会遮挡常用 Shell 按键（如 `Ctrl+A`、`Ctrl+R`）时会提示
 - macOS 下可将 Option 键用作 Meta 键（shell、Emacs、tmux 的 Alt 快捷键）
