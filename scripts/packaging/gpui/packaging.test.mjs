@@ -1876,17 +1876,6 @@ test("build scripts inject the release version and channel into cargo builds", (
   assert.ok(windows.includes("} finally {"))
   assert.ok(windows.includes(`Remove-Item -Path 'Env:${APP_VERSION_ENV}'`))
   assert.ok(windows.includes(`Remove-Item -Path 'Env:${APP_CHANNEL_ENV}'`))
-
-  const inno = readFileSync(
-    join(ROOT, "scripts", "packaging", "inno", "build-installer.ps1"),
-    "utf8"
-  )
-  assert.ok(inno.includes(`$env:${APP_VERSION_ENV} = $Version`))
-  assert.ok(inno.includes(`$env:${APP_CHANNEL_ENV} = 'gpui-dev'`))
-  assert.ok(inno.includes("try {"))
-  assert.ok(inno.includes("} finally {"))
-  assert.ok(inno.includes(`Remove-Item -Path 'Env:${APP_VERSION_ENV}'`))
-  assert.ok(inno.includes(`Remove-Item -Path 'Env:${APP_CHANNEL_ENV}'`))
 })
 
 test("every release workflow installs libudev-dev and pins cargo-packager 0.11.8", () => {

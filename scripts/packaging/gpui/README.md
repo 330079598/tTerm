@@ -58,8 +58,6 @@ Every build script builds the `dist` profile, which is `release` with
 incremental compilation, and injects `TTERM_APP_VERSION` and
 `TTERM_APP_CHANNEL` into the `cargo build` environment at compile
 time, so the binary embeds the exact release version and channel identity.
-The Inno installer build (`scripts/packaging/inno/build-installer.ps1`) always
-uses the `gpui-dev` channel identity.
 
 Linux writes AppImage and deb with cargo-packager, then generates the RPM with
 `rpm.mjs` and system `rpmbuild`. `rpm` is never passed to cargo-packager.

@@ -85,7 +85,6 @@ node scripts/tokens/generate.mjs --check  # tterm-ui constants match tokens.json
 node scripts/tokens/generate.mjs       # Regenerate them from crates/tterm-ui/tokens.json
 node scripts/update-themes.mjs         # Refresh the theme library from iTerm2-Color-Schemes
 node scripts/app-icon/build.mjs        # Regenerate the app, mascot and bundle icons
-pwsh -NoProfile -File scripts/packaging/inno/build-installer.ps1  # Build the local Windows self-test installer
 ```
 
 ## How tTerm is built
