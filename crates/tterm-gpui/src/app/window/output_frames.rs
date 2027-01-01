@@ -14,6 +14,8 @@ pub(super) struct OutputFrames {
     clock: Cell<Option<Deadline>>,
     #[cfg(windows)]
     coverage: Cell<Option<(Instant, bool)>>,
+    #[cfg(windows)]
+    pub(super) late_paint: crate::app_window::windows_paint::LatePaint,
 }
 
 #[derive(Clone, Copy)]
@@ -70,8 +72,12 @@ impl OutputFrames {
         }
     }
 
-    /// Reopen the wake path in time for a paced frame.
+    /// Reopen the wake path in time for a paced frame or a late paint.
     pub(super) fn wake_deadline(&self) -> Option<Instant> {
+        #[cfg(windows)]
+        if let Some(deadline) = self.late_paint.deadline() {
+            return Some(deadline);
+        }
         self.clock.get().map(|deadline| deadline.at)
     }
 
@@ -133,6 +139,8 @@ impl Prototype {
                     period,
                 }));
         }
+        #[cfg(windows)]
+        frames.late_paint.arm(window, cx);
         let root = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = root.update(cx, |root, cx| root.output_frame(window, cx));
@@ -142,6 +150,8 @@ impl Prototype {
     fn output_frame(&mut self, window: &Window, cx: &mut Context<Self>) {
         let frames = &mut self.output_frames;
         frames.armed.set(false);
+        #[cfg(windows)]
+        frames.late_paint.cancel();
         let deadline = frames.clock.take();
         if !window.is_visible() {
             frames.pending.clear();

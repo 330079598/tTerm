@@ -105,4 +105,4 @@ tiny-skia = { version = "=0.12.0", default-features = false, features = ["std"] 
 raw-window-handle = "=0.6.2"
 # Loads the bundled conpty.dll by full path; the version matches GPUI's
 # pinned `windows` dependency.
-windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows = { workspace = true, features = ["Win32_System_LibraryLoader", "Win32_Security_Cryptography", "Win32_System_Com", "Win32_System_Ole", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }

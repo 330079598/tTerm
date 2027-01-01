@@ -233,6 +233,13 @@ pub(in crate::app::window) fn spawn_output_wake(
                     // A queued frame resolves the whole split tree once. Only
                     // immediate updates need to walk it on this wake.
                     let immediate = redraw && !prototype.output_frames.defer(tab.view.entity_id());
+                    #[cfg(windows)]
+                    if redraw && !immediate {
+                        prototype
+                            .output_frames
+                            .late_paint
+                            .on_output(cx, |cx| tab.view.read(cx).is_visible());
+                    }
                     let prompt = tab.password_prompt.has_prompt();
                     if redraw
                         && !immediate

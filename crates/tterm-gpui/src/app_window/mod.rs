@@ -15,6 +15,8 @@ pub mod theme;
 pub(crate) mod windows_backdrop;
 #[cfg(windows)]
 pub(crate) mod windows_coverage;
+#[cfg(windows)]
+pub(crate) mod windows_paint;
 
 /// The desktop platform this build targets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
