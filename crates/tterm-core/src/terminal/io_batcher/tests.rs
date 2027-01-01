@@ -1,5 +1,45 @@
 use super::*;
 use crate::session::sink::INPUT_ANSWER_WINDOW;
+
+#[test]
+fn early_lines_need_a_continuous_stream_and_minimum_spacing() {
+    let start = Instant::now();
+    let line = "日志\r\n".as_bytes();
+    let ready = start + LINE_FLUSH_INTERVAL;
+    assert!(!can_flush_lines(line, None, ready));
+    assert!(!can_flush_lines(
+        line,
+        Some(start),
+        ready - Duration::from_nanos(1)
+    ));
+    assert!(can_flush_lines(line, Some(start), ready));
+    assert!(can_flush_lines(b"one\ntwo\n", Some(start), ready));
+    assert!(!can_flush_lines(line, Some(start), start + BATCH_INTERVAL));
+    assert!(!can_flush_lines(
+        line,
+        Some(start),
+        start + BATCH_INTERVAL * 2
+    ));
+}
+
+#[test]
+fn early_delivery_never_splits_a_pending_redraw_or_partial_character() {
+    let start = Instant::now();
+    for partial in [
+        &b"line\r\n\x1b[1G"[..],
+        b"line\n\x1b[0K",
+        b"line\n\xe4\xb8",
+        b"progress\r",
+        b"line\nmore",
+    ] {
+        assert!(!can_flush_lines(
+            partial,
+            Some(start),
+            start + LINE_FLUSH_INTERVAL
+        ));
+    }
+}
+
 #[test]
 fn utf8_prefix_keeps_complete_sequences() {
     assert_eq!(utf8_complete_prefix_len(b"abc"), 3);

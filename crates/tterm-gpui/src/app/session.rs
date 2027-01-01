@@ -144,11 +144,9 @@ impl Session {
         }
         // Only a local term session owns a process this client can inspect.
         // SSH, serial and unknown kinds must not run a host process check.
-        let local = matches!(
-            connection.connection_type.as_deref(),
-            None | Some("terminal")
-        );
-        let is_ssh = connection.connection_type.as_deref() == Some("ssh");
+        let kind = connection.connection_type.as_deref();
+        let local = matches!(kind, None | Some("terminal"));
+        let is_ssh = kind == Some("ssh");
         let key = SessionKey {
             tab_id,
             session_nonce,
@@ -230,17 +228,15 @@ impl Session {
         // An SSH or serial session is a connection the window draws itself,
         // with the localized closed banner and the reconnect hint, so the raw
         // exit notice must not land under it.
-        let sink = session_sink(
-            &key,
-            &services,
-            &output,
-            pipeline.queue.clone(),
-            Arc::clone(&input_open),
-            !matches!(
-                connection.connection_type.as_deref(),
-                Some("ssh" | "serial")
-            ),
-        );
+        let sink = Arc::new(GpuiSessionSink {
+            tab_id: key.tab_id.clone(),
+            events: Arc::clone(&services.shared.events),
+            output: output.clone(),
+            queue: pipeline.queue.clone(),
+            input_open: Arc::clone(&input_open),
+            ssh_visible: is_ssh.then(|| Arc::clone(&visible)),
+            announces_exit: !matches!(kind, Some("ssh" | "serial")),
+        });
 
         if let Err(error) = services.create_pty_blocking(
             PtyIdentity {
@@ -532,25 +528,6 @@ fn output_sender(queue: QueueSender, serial: Option<Arc<SerialSessionDisplay>>) 
     })
 }
 
-/// The sink that reports one generation's output, exit and connection phases.
-fn session_sink(
-    key: &SessionKey,
-    services: &AppServices,
-    output: &TerminalOutput,
-    queue: QueueSender,
-    input_open: Arc<AtomicBool>,
-    announces_exit: bool,
-) -> Arc<dyn SessionSink> {
-    Arc::new(GpuiSessionSink {
-        tab_id: key.tab_id.clone(),
-        events: Arc::clone(&services.shared.events),
-        output: output.clone(),
-        queue,
-        input_open,
-        announces_exit,
-    })
-}
-
 /// Replays a Tauri-era snapshot before the parser or transport exists, so the
 /// old content can never land below output from the new session.
 fn replay_restored(terminal: &Terminal, local: bool, restored: Option<RestoredHistory>) {
@@ -575,12 +552,14 @@ fn prepare_connection(connection: &mut PtyConnectionOptions) {
     }
 }
 
+/// Reports one generation's output, exit and connection phases.
 struct GpuiSessionSink {
     tab_id: String,
     events: Arc<dyn EventSink>,
     output: TerminalOutput,
     queue: QueueSender,
     input_open: Arc<AtomicBool>,
+    ssh_visible: Option<Arc<AtomicBool>>,
     /// Whether the session writes the generic exit notice when it ends. An
     /// SSH session's exit is drawn by the window instead.
     announces_exit: bool,
@@ -628,6 +607,12 @@ impl SessionSink for GpuiSessionSink {
 
     fn answers_input(&self) -> bool {
         self.output.answers_input()
+    }
+
+    fn prefers_line_flush(&self) -> bool {
+        self.ssh_visible
+            .as_ref()
+            .is_some_and(|v| v.load(Ordering::Acquire))
     }
 
     fn owns_ssh_queries(&self) -> bool {
@@ -751,6 +736,7 @@ mod tests {
             output,
             queue: pipeline.queue.clone(),
             input_open: Arc::new(AtomicBool::new(true)),
+            ssh_visible: None,
             announces_exit: true,
         };
 

@@ -39,6 +39,12 @@ pub trait SessionSink: EventSink {
     /// Checks whether output is within the existing input-answer window.
     fn answers_input(&self) -> bool;
 
+    /// Whether continuous output can be delivered early at line boundaries.
+    /// Hidden sessions and transports with chunk-based formatting keep batching.
+    fn prefers_line_flush(&self) -> bool {
+        false
+    }
+
     /// Whether the native parser handles all SSH queries in stream order.
     /// The default retains the transport replies expected by the web frontend.
     fn owns_ssh_queries(&self) -> bool {

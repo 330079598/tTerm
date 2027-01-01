@@ -22,6 +22,9 @@ const MAX_CHUNK_BYTES: usize = 512 * 1024;
 /// is sent at once instead, so the echo of a keystroke never waits out a
 /// window.
 pub const BATCH_INTERVAL: Duration = Duration::from_millis(8);
+/// Leave time for parsing and the next display tick within an 8.33 ms frame.
+/// This is a minimum spacing between early deliveries, not another timer.
+const LINE_FLUSH_INTERVAL: Duration = Duration::from_millis(3);
 /// Bytes sent to the webview but not yet acknowledged as parsed by xterm.js
 /// before the sender stops. Large enough to keep the IPC pipe busy, small
 /// enough that Ctrl+C reaches the screen within a frame or two.
@@ -228,6 +231,15 @@ impl Drop for TerminalOutputSender {
     }
 }
 
+/// A continuous log can advance on a complete line without waiting for the
+/// full timer. Keep the original window after silence and for partial redraws.
+fn can_flush_lines(pending: &[u8], last_flush: Option<Instant>, now: Instant) -> bool {
+    pending.ends_with(b"\n")
+        && last_flush.is_some_and(|last| {
+            (LINE_FLUSH_INTERVAL..BATCH_INTERVAL).contains(&now.duration_since(last))
+        })
+}
+
 fn sender_loop(rx: &Receiver<Vec<u8>>, channel: &dyn SessionSink) {
     let mut pending: Vec<u8> = Vec::with_capacity(FLUSH_THRESHOLD_BYTES);
     // Deadline of the open batching window: set when the first unwritten
@@ -267,9 +279,8 @@ fn sender_loop(rx: &Receiver<Vec<u8>>, channel: &dyn SessionSink) {
         if let Some(data) = message {
             pending.extend_from_slice(&data);
             if flush_deadline.is_none() {
-                // The window ends a full interval after the previous batch,
-                // not after this arrival, so a burst still goes out at most
-                // once per interval and never waits longer than one.
+                // Anchor the deadline to the previous batch so another
+                // arrival cannot postpone delivery.
                 let window_end = last_flush
                     .map(|at| at + BATCH_INTERVAL)
                     .filter(|&end| end > Instant::now());
@@ -307,6 +318,12 @@ fn sender_loop(rx: &Receiver<Vec<u8>>, channel: &dyn SessionSink) {
                 if alive && !pending.is_empty() {
                     flush_deadline = Some(Instant::now() + BATCH_INTERVAL);
                 }
+            } else if channel.prefers_line_flush()
+                && can_flush_lines(&pending, last_flush, Instant::now())
+            {
+                flush_all(&mut pending, channel);
+                last_flush = Some(Instant::now());
+                flush_deadline = None;
             }
         } else if flush_deadline.take().is_some() {
             // Batching window elapsed: deliver what accumulated.
