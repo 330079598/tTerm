@@ -75,7 +75,7 @@ pub(super) fn remove_client(env: &SetupEnvironment, client: McpClient) -> Result
     }
 }
 
-fn server_entry(client: McpClient, shim: &str) -> Json {
+pub(super) fn server_entry(client: McpClient, shim: &str) -> Json {
     let mut entry = Object::new();
     if client == McpClient::Cursor {
         entry.insert("type".to_string(), Json::String("stdio".to_string()));
@@ -256,12 +256,12 @@ fn remove_toml(env: &SetupEnvironment) -> Result<(), String> {
     Ok(())
 }
 
-fn parse_toml(path: &Path, text: &str) -> Result<DocumentMut, String> {
+pub(super) fn parse_toml(path: &Path, text: &str) -> Result<DocumentMut, String> {
     text.parse::<DocumentMut>()
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn read_text(path: &Path) -> Result<Option<String>, String> {
+pub(super) fn read_text(path: &Path) -> Result<Option<String>, String> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -285,7 +285,11 @@ fn read_object_for_edit(path: &Path) -> Result<(Option<String>, Object), String>
     Ok((Some(text), object))
 }
 
-fn write_text_with_backup(path: &Path, previous: Option<&str>, next: &str) -> Result<(), String> {
+pub(super) fn write_text_with_backup(
+    path: &Path,
+    previous: Option<&str>,
+    next: &str,
+) -> Result<(), String> {
     let target = resolve_symlink(path);
     if let Some(previous) = previous {
         let backup = backup_path(&target);
@@ -374,7 +378,7 @@ fn opencode_entry_command(entry: &Json) -> Option<String> {
     }
 }
 
-fn opencode_entry(shim: &str, v1: bool) -> Json {
+pub(super) fn opencode_entry(shim: &str, v1: bool) -> Json {
     let mut entry = Object::new();
     entry.insert("type".to_string(), Json::String("local".to_string()));
     entry.insert(

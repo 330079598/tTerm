@@ -62,6 +62,12 @@ The **One-click setup** section lists only the clients detected on this computer
 
 A damaged config file is never overwritten; the error names the file so you can fix it.
 
+### Uninstalling on Windows
+
+Uninstalling tTerm removes the current installation's MCP bridge and default entries added by one-click setup. Upgrades and reinstalls preserve them. If the bridge is in use, close the agents using it and click Retry.
+
+One-click setup records the configuration file path. Remove manually copied `tTerm` entries and entries with custom arguments yourself. Older versions did not track setup, so uninstall also removes lowercase `tterm` entries that exactly match the old default bridge path, arguments and fields, including identical manual entries.
+
 ### Client-side narrowing
 
 A client can restrict its own access with bridge arguments. They can only tighten the policy you set in tTerm, never widen it:

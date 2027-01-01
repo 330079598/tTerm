@@ -18,6 +18,15 @@ fn main() {
     if let Some(code) = tterm_core::terminal::console_reset::run_helper_if_requested() {
         std::process::exit(code);
     }
+    // Starting the desktop runtime during uninstall would recreate the MCP bridge.
+    #[cfg(windows)]
+    if std::env::args_os().skip(1).eq(["--uninstall-mcp"]) {
+        if let Err(error) = tterm_core::mcp::setup::uninstall_mcp() {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // The installer starts this executable to add or remove its shell command
     // and folder menu before any window, database or single-instance lock
     // exists.

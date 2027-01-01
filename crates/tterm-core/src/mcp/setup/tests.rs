@@ -596,3 +596,111 @@ fn unresolved_home_or_local_data_fails_without_fallback() {
     assert!(bridge::stable_bridge_path(&env).is_err());
     assert!(setup_status_in(&env).is_err());
 }
+
+#[test]
+fn uninstall_cleans_one_click_clients_and_only_owned_bridge_files() {
+    let f = Fixture::new();
+    f.write_config(
+        McpClient::Codex,
+        "# preserve\n[mcp_servers.other]\ncommand = 'other'\n",
+    );
+    f.write_config(
+        McpClient::OpenCode,
+        r#"{"mcp":{"other":{"type":"local","command":["other"]}}}"#,
+    );
+    for client in McpClient::ALL {
+        add_client_in(&f.env, &f.exe, client).unwrap();
+        assert_eq!(read_client(&f.env, client).unwrap().name, Some("tTerm"));
+    }
+    let shim = bridge::stable_bridge_path(&f.env).unwrap();
+    let other = shim.with_file_name("keep.txt");
+    fs::write(&other, "keep").unwrap();
+    uninstall::clean(&f.env, &f.exe).unwrap();
+    uninstall::clean(&f.env, &f.exe).unwrap();
+    for client in McpClient::ALL {
+        assert_eq!(read_client(&f.env, client).unwrap().name, None);
+    }
+    assert!(!shim.exists());
+    assert!(!desktop_path_file(&shim).exists());
+    assert_eq!(fs::read_dir(shim.parent().unwrap()).unwrap().count(), 1);
+    assert!(other.exists());
+    let codex = fs::read_to_string(f.config(McpClient::Codex)).unwrap();
+    assert!(codex.contains("# preserve") && codex.contains("mcp_servers.other"));
+    assert_eq!(
+        json_file(&f.config(McpClient::OpenCode))["mcp"]["other"]["type"],
+        "local"
+    );
+}
+
+#[test]
+fn uninstall_respects_manual_entries_and_another_installation() {
+    let f = Fixture::new();
+    let shim = refresh_bridge_shim_in(&f.env, &f.exe).unwrap();
+    let manual = configuration_snippet(&shim).unwrap();
+    let path = f.write_config(McpClient::Pi, &manual);
+    add_client_in(&f.env, &f.exe, McpClient::Cursor).unwrap();
+    let custom = f.write_config(
+        McpClient::Cursor,
+        r#"{"mcpServers":{"tTerm":{"command":"other","args":["--mcp"],"type":"stdio"}}}"#,
+    );
+    add_client_in(&f.env, &f.exe, McpClient::ClaudeCode).unwrap();
+    let restricted = f.write_config(
+        McpClient::ClaudeCode,
+        &manual.replace("--mcp", r#"--mcp", "--read-only"#),
+    );
+    add_client_in(&f.env, &f.exe, McpClient::OpenCode).unwrap();
+    uninstall::clean(&f.env, &f.exe.with_file_name("different")).unwrap();
+    assert!(shim.exists());
+    assert!(
+        read_client(&f.env, McpClient::OpenCode)
+            .unwrap()
+            .name
+            .is_some()
+    );
+    uninstall::clean(&f.env, &f.exe).unwrap();
+    assert!(
+        read_client(&f.env, McpClient::OpenCode)
+            .unwrap()
+            .name
+            .is_none()
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), manual);
+    assert_eq!(
+        json_file(&custom)["mcpServers"]["tTerm"]["command"],
+        "other"
+    );
+    assert_eq!(
+        json_file(&restricted)["mcpServers"]["tTerm"]["args"][1],
+        "--read-only"
+    );
+}
+
+#[test]
+fn uninstall_matches_legacy_entries_and_continues_after_an_invalid_config() {
+    let f = Fixture::new();
+    let shim = refresh_bridge_shim_in(&f.env, &f.exe).unwrap();
+    let old = configuration_snippet(&shim)
+        .unwrap()
+        .replace(r#""tTerm":"#, r#""tterm":"#);
+    let path = f.write_config(McpClient::Pi, &old);
+    add_client_in(&f.env, &f.exe, McpClient::Codex).unwrap();
+    let broken = f.write_config(McpClient::Codex, "[invalid");
+    assert!(uninstall::clean(&f.env, &f.exe).is_err());
+    assert_eq!(fs::read_to_string(broken).unwrap(), "[invalid");
+    assert!(json_file(&path)["mcpServers"].get("tterm").is_none());
+    assert!(!shim.exists());
+}
+
+#[test]
+fn uninstall_uses_the_original_codex_home() {
+    let mut f = Fixture::new();
+    let dir = f.exe.with_file_name("custom-codex");
+    f.env
+        .env
+        .insert("CODEX_HOME".into(), dir.to_string_lossy().into_owned());
+    add_client_in(&f.env, &f.exe, McpClient::Codex).unwrap();
+    let path = f.config(McpClient::Codex);
+    f.env.env.remove("CODEX_HOME");
+    uninstall::clean(&f.env, &f.exe).unwrap();
+    assert!(!fs::read_to_string(path).unwrap().contains("tTerm"));
+}

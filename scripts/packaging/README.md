@@ -271,6 +271,11 @@ preuninstall that skips all of this when `$UpdateMode` is `1`, removes both
 shortcut locations, and deletes only the app's own install-location registry
 key.
 
+On Windows the production uninstaller calls `--uninstall-mcp` after the
+running-app check and before deleting the executable. Interactive version
+changes pass `/UPDATE` to the outgoing uninstaller too. Same-version
+reinstallation bypasses uninstall, while choosing Uninstall runs cleanup.
+
 ### cargo-packager 0.11.8 NSIS wiring
 
 cargo-packager 0.11.8 has no `installerHooks` setting: its NSIS configuration

@@ -93,6 +93,16 @@
       ; executable is still present to do it. Uninstalling goes on regardless
       ; of the result, so the user learns what may be left to remove by hand.
       Push $0
+      retry_mcp_cleanup:
+      ClearErrors
+      ExecWait '"$INSTDIR\${MAIN_BINARY_NAME}.exe" --uninstall-mcp' $0
+      ${If} ${Errors}
+      ${OrIf} $0 <> 0
+        DetailPrint "MCP cleanup was incomplete."
+        ${If} $PassiveMode != 1
+          MessageBox MB_ICONEXCLAMATION|MB_RETRYCANCEL "MCP cleanup was incomplete. Close your AI agents and retry, or choose Cancel to continue uninstalling and check your agents' MCP settings and %LOCALAPPDATA%\tTerm\bin manually." /SD IDCANCEL IDRETRY retry_mcp_cleanup
+        ${EndIf}
+      ${EndIf}
       ClearErrors
       ExecWait '"$INSTDIR\${MAIN_BINARY_NAME}.exe" --remove-system-integration' $0
       ${If} ${Errors}

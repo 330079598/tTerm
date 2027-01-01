@@ -276,6 +276,8 @@ test("windows NSIS template includes hooks before use and preserves UpdateMode l
   const uninstallSection = NSIS_TEMPLATE.slice(uninstallStart, uninstallEnd)
   const preHook = uninstallSection.indexOf("!insertmacro NSIS_HOOK_PREUNINSTALL")
   assert.ok(preHook >= 0, "preuninstall hook is called")
+  const runningCheck = uninstallSection.indexOf("!insertmacro CheckIfAppIsRunning")
+  assert.ok(runningCheck >= 0 && runningCheck < preHook, "cancel before touching MCP settings")
   assert.ok(
     preHook < uninstallSection.indexOf('Delete "$INSTDIR\\${MAINBINARYNAME}.exe"'),
     "preuninstall hook runs before deleting the executable"
@@ -315,6 +317,11 @@ test("windows NSIS template includes hooks before use and preserves UpdateMode l
     NSIS_TEMPLATE.indexOf("\nFunctionEnd", pageLeaveStart)
   )
   assert.match(pageLeaveBody, /StrCpy \$R1 "\$R1 \/UPDATE"/)
+  assert.match(
+    pageLeaveBody,
+    /\$\{If\} \$UpdateMode = 1\s+\$\{OrIf\} \$R5 == "1"\s+StrCpy \$R1 "\$R1 \/UPDATE"/,
+    "interactive version changes also preserve MCP setup"
+  )
 
   const templateCode = NSIS_TEMPLATE.split("\n").filter((line) => !line.trimStart().startsWith(";"))
   const appdataDeletes = templateCode.filter(
@@ -1340,6 +1347,11 @@ test("hooks.nsh parameterizes the identity and guards the uninstall hooks", () =
   const updateGuard = HOOKS.indexOf("$UpdateMode <> 1")
   assert.ok(preuninstall >= 0, "preuninstall macro")
   assert.ok(updateGuard > preuninstall, "the update guard must be inside the preuninstall hook")
+  assert.match(
+    HOOKS.slice(updateGuard),
+    /^\$UpdateMode <> 1\s+!if "\$\{ENABLE_SYSTEM_INTEGRATION\}" == "1"(?:(?!\$\{EndIf\}|!endif)[\s\S])*?ExecWait '"\$INSTDIR\\\$\{MAIN_BINARY_NAME\}\.exe" --uninstall-mcp'/,
+    "only a production uninstall may clean MCP"
+  )
 
   assert.ok(HOOKS.includes('Delete "$SMPROGRAMS\\${PRODUCT_NAME}.lnk"'))
   assert.ok(HOOKS.includes('Delete "$SMPROGRAMS\\${PRODUCT_NAME}\\${PRODUCT_NAME}.lnk"'))

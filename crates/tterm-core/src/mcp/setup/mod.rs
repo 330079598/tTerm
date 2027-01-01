@@ -12,6 +12,8 @@ mod env;
 mod jsonc;
 #[cfg(test)]
 mod tests;
+#[cfg(any(windows, test))]
+mod uninstall;
 
 use std::path::{Path, PathBuf};
 
@@ -128,6 +130,15 @@ pub fn add_client(client: McpClient) -> Result<(), String> {
     add_client_in(&env, &executable, client)
 }
 
+/// Removes this Windows installation's MCP integrations before the executable is deleted.
+#[cfg(windows)]
+pub fn uninstall_mcp() -> Result<(), String> {
+    uninstall::clean(
+        &SetupEnvironment::current(),
+        &bridge::application_executable()?,
+    )
+}
+
 /// Removes tTerm from one client.
 pub fn remove_client(client: McpClient) -> Result<(), String> {
     remove_client_in(&SetupEnvironment::current(), client)
@@ -199,30 +210,21 @@ fn add_client_in(
     let shim = shim
         .to_str()
         .ok_or_else(|| "The MCP bridge path is not valid UTF-8.".to_string())?;
-    if cli_client(client)
-        && let Some(result) = cli::try_add(env, client, shim)
-        && result.is_ok()
-    {
-        return Ok(());
+    if !cli::try_add(env, client, shim).is_some_and(|result| result.is_ok()) {
+        edits::write_client(env, client, shim)?;
     }
-    edits::write_client(env, client, shim)
+    #[cfg(any(windows, test))]
+    uninstall::record(env, client)?;
+    Ok(())
 }
 
 fn remove_client_in(env: &SetupEnvironment, client: McpClient) -> Result<(), String> {
-    if cli_client(client)
-        && let Some(result) = cli::try_remove(env, client)
-        && result.is_ok()
-    {
-        return Ok(());
+    if !cli::try_remove(env, client).is_some_and(|result| result.is_ok()) {
+        edits::remove_client(env, client)?;
     }
-    edits::remove_client(env, client)
-}
-
-fn cli_client(client: McpClient) -> bool {
-    matches!(
-        client,
-        McpClient::ClaudeCode | McpClient::Codex | McpClient::Antigravity
-    )
+    #[cfg(any(windows, test))]
+    uninstall::forget(env, client)?;
+    Ok(())
 }
 
 fn repair_client_in(

@@ -307,7 +307,12 @@ Function PageLeaveReinstall
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|}
+      ; A version change can uninstall first even in the interactive installer.
+      ; The same-version Uninstall button is a real uninstall.
+      ${If} $UpdateMode = 1
+      ${OrIf} $R5 == "1"
+        StrCpy $R1 "$R1 /UPDATE"
+      ${EndIf}
       ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|}
       StrCpy $R1 "$R1 _?=$4"
       ExecWait '$R1' $0
@@ -611,11 +616,12 @@ Function un.onInit
 FunctionEnd
 
 Section Uninstall
+  ; Cancelling the running-app prompt must leave agent configurations intact.
+  !insertmacro CheckIfAppIsRunning
+
   ; Run before deleting the executable: the hook uses it to remove the
   ; system integration on a real uninstall, and does nothing on /UPDATE.
   !insertmacro NSIS_HOOK_PREUNINSTALL
-
-  !insertmacro CheckIfAppIsRunning
 
   ; Delete the app directory and its content from disk
   ; Copy main executable
