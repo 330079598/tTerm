@@ -136,11 +136,12 @@ impl Prototype {
     }
 
     pub(in crate::app::window) fn refresh_panes(
-        &self,
+        &mut self,
         previous: Vec<usize>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.activate_restored_panes(cx);
         self.close_search_in_other_panes(self.tabs.active_id(), window, cx);
         // A pane that keeps rendering in a split still loses the keyboard when
         // focus moves, so its preedit has to go before the new pane takes it.

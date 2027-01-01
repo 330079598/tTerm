@@ -122,6 +122,16 @@ impl Drop for Harness<'_> {
 
 impl<'a> Harness<'a> {
     fn new(cx: &'a mut TestAppContext, vault: Arc<SpyVault>, profile_id: &str) -> Self {
+        Self::with_layout(cx, vault, profile_id, true, "active")
+    }
+
+    fn with_layout(
+        cx: &'a mut TestAppContext,
+        vault: Arc<SpyVault>,
+        profile_id: &str,
+        split: bool,
+        mode: &str,
+    ) -> Self {
         seed_ssh_profile(profile_id);
         let mut runtime = test_runtime();
         let events = std::mem::replace(
@@ -131,7 +141,13 @@ impl<'a> Harness<'a> {
         let handle = runtime._runtime.handle();
         let mut workspace = session_workspace::test_startup(handle);
         workspace.load = WorkspaceLoad::Readable {
-            snapshot: workspace_fixture(profile_id),
+            snapshot: {
+                let mut snapshot = workspace_fixture(profile_id);
+                if !split {
+                    snapshot.groups.clear();
+                }
+                snapshot
+            },
             can_save: true,
         };
         workspace.restore = true;
@@ -148,7 +164,7 @@ impl<'a> Harness<'a> {
         let counted = Arc::clone(&tunnels);
         let spy = Arc::clone(&vault) as Arc<dyn StartupVault>;
         let (root, visual) = cx.add_window_view(|_, cx| {
-            let mut prototype = make_window(&runtime, events, workspace, geometry_queue, cx);
+            let mut prototype = make_window(&runtime, events, workspace, geometry_queue, mode, cx);
             prototype.ui.startup_unlock.vault = Arc::clone(&spy);
             prototype
                 .ui
@@ -376,12 +392,14 @@ fn make_window(
     events: tokio::sync::mpsc::UnboundedReceiver<tterm_core::events::AppEvent>,
     workspace: session_workspace::StartupWorkspace,
     geometry_queue: SaveQueue,
+    mode: &str,
     cx: &mut Context<Prototype>,
 ) -> Prototype {
     let config = tterm_core::config::AppConfig {
         // Password mode asks at startup only when the saved setting says so,
         // which is the configuration these tests exercise.
         prompt_unlock_vault_on_startup: true,
+        startup_session_restore_mode: mode.into(),
         ..tterm_core::config::AppConfig::default()
     };
     let keymap = Rc::new(KeymapRouter::new(&config.keymap, cfg!(target_os = "macos")));
@@ -635,4 +653,35 @@ fn the_window_announces_a_finished_migration(cx: &mut TestAppContext) {
         assert!(has_binding(prototype, 2));
     });
     assert_eq!(harness.tunnels_started(), 1);
+}
+
+fn hidden_tab_policy(cx: &mut TestAppContext, mode: &str) {
+    let id = scratch_id("hidden");
+    let mut status = locked_status();
+    status.unlocked = true;
+    let mut harness = Harness::with_layout(cx, SpyVault::answering(Ok(status)), &id, false, mode);
+    harness.begin();
+    harness.wait_until(|p, _| resolved(p));
+    harness.query(|p, _| {
+        assert_eq!(p.visible_ids(), vec![1]);
+        assert_eq!(has_binding(p, 2), mode == "all");
+    });
+    let root = harness.root.clone();
+    harness
+        .visual
+        .update(|window, cx| root.update(cx, |p, cx| p.select_tab(2, window, cx)));
+    harness.query(|p, _| {
+        assert!(has_binding(p, 2));
+        assert!(p.ui.startup_unlock.deferred_ssh.is_empty());
+    });
+}
+
+#[gpui_kit::test]
+fn hidden_tab_waits_until_selected(cx: &mut TestAppContext) {
+    hidden_tab_policy(cx, "active");
+}
+
+#[gpui_kit::test]
+fn all_mode_starts_hidden_ssh(cx: &mut TestAppContext) {
+    hidden_tab_policy(cx, "all");
 }

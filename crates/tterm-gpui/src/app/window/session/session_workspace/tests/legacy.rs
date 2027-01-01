@@ -19,7 +19,9 @@ use crate::app::runtime::{GpuiRuntime, test_runtime};
 use crate::app::session::Session;
 
 use super::restart::TestDatabase;
-use super::{CommandSpec, Prototype, SaveQueue, StartupWorkspace, local_tab, make_startup_window};
+use super::{
+    CommandSpec, Prototype, SaveQueue, StartupWorkspace, local_tab, make_startup_window_with_config,
+};
 
 /// The snapshot the Tauri version's own serializer wrote; see
 /// `src/components/TerminalTab/legacySnapshotFixture.test.ts` for the generation
@@ -325,7 +327,12 @@ fn open_startup<'a>(
         tterm_terminal_view::view::bind_keys(cx);
     });
     cx.add_window_view(|_, cx| {
-        make_startup_window(runtime, events, workspace, geometry, command, cx)
+        // This fixture inspects every running PTY before selecting another card.
+        let config = tterm_core::config::AppConfig {
+            startup_session_restore_mode: "all".into(),
+            ..Default::default()
+        };
+        make_startup_window_with_config(runtime, events, workspace, geometry, command, config, cx)
     })
 }
 

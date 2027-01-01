@@ -38,11 +38,24 @@ pub(in crate::app::window) fn restore_workspace(
     let config = factory.config.read(cx).config().clone();
     let mut entries = Vec::with_capacity(snapshot.tabs.len());
     let mut deferred_ssh = Vec::new();
-    let mut internal_ids = HashMap::with_capacity(snapshot.tabs.len());
+    let internal_ids: HashMap<_, _> = snapshot
+        .tabs
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.clone(), i + 1))
+        .collect();
+    let active = snapshot
+        .active_tab_id
+        .as_deref()
+        .and_then(|id| internal_ids.get(id).copied())
+        .unwrap_or(1);
+    let mut splits =
+        split_state::SplitState::restore(&snapshot.groups, |id| internal_ids.get(id).copied());
+    let visible = splits.visible_ids(active);
+
     let mut next_saved_tab = 1u64;
     for (index, tab) in snapshot.tabs.iter().enumerate() {
         let internal = index + 1;
-        internal_ids.insert(tab.id.clone(), internal);
         if let Some(number) = tab
             .id
             .strip_prefix("tab-")
@@ -54,23 +67,19 @@ pub(in crate::app::window) fn restore_workspace(
             .remove(&tab.id)
             .and_then(|saved| legacy::restored_history(locale.read(cx), saved));
         let launch = launch_for_tab(tab, &config).with_restored_history(restored);
-        // A restored SSH tab waits in an inert placeholder until the vault
-        // resolves; a local shell needs no saved password and starts now.
-        if defer_ssh && launch.is_ssh() {
+        // SSH also waits for the vault. Hidden panes wait for first display
+        // unless the user explicitly requested all connections.
+        if defer_ssh
+            && (launch.is_ssh()
+                || (config.startup_session_restore_mode != "all" && !visible.contains(&internal)))
+        {
             entries.push(factory.open_deferred_ssh(internal, &launch, cx));
             deferred_ssh.push((internal, launch));
         } else {
             entries.push(factory.open_launch(internal, launch, locale, cx));
         }
     }
-    let active = snapshot
-        .active_tab_id
-        .as_deref()
-        .and_then(|id| internal_ids.get(id).copied())
-        .unwrap_or(1);
     let mut tabs = Tabs::restore(entries, active)?;
-    let mut splits =
-        split_state::SplitState::restore(&snapshot.groups, |id| internal_ids.get(id).copied());
     for (id, _) in tabs.ordered() {
         splits.open(id);
     }

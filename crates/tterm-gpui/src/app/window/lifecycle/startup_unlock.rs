@@ -3,7 +3,7 @@
 //!
 //! A restored SSH tab opens only once saved passwords are unlocked or the user
 //! skips the prompt, so nothing connects while the vault is locked. Local
-//! shells still start immediately: they need no saved password. A waiting tab
+//! shells may start before the vault resolves. A waiting tab
 //! keeps its place in the strip, so activating it replaces it in place and the
 //! saved tab order, the active tab and every split stay exactly as restored.
 
@@ -167,19 +167,28 @@ impl Prototype {
         true
     }
 
-    /// Replaces each waiting SSH tab with its live session in place, so the
-    /// tab order, the active tab and every split stay exactly as saved.
-    pub(in crate::app::window) fn activate_deferred_ssh(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Activates each restored pane once, only after visibility and vault policy allow it.
+    pub(in crate::app::window) fn activate_restored_panes(&mut self, cx: &mut Context<Self>) {
         if self.ui.startup_unlock.deferred_ssh.is_empty() {
             return;
         }
+        let visible = self.visible_ids();
+        let all = self
+            .factory
+            .config
+            .read(cx)
+            .config()
+            .startup_session_restore_mode
+            == "all";
         let deferred = std::mem::take(&mut self.ui.startup_unlock.deferred_ssh);
         for (internal, launch) in deferred {
             if self.tabs.get(internal).is_none() {
+                continue;
+            }
+            if (launch.is_ssh() && !self.ui.startup_unlock.resolved)
+                || (!all && !visible.contains(&internal))
+            {
+                self.ui.startup_unlock.deferred_ssh.push((internal, launch));
                 continue;
             }
             let tab = self
@@ -189,8 +198,6 @@ impl Prototype {
                 *slot = tab;
             }
         }
-        self.refresh_panes(Vec::new(), window, cx);
-        self.publish_workspace(cx);
     }
 
     /// Subscribes the window to the prompt's events, once the window exists.
@@ -247,7 +254,10 @@ impl Prototype {
     fn resolve_startup_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ui.startup_unlock.resolved = true;
         self.start_startup_tunnels(cx);
-        self.activate_deferred_ssh(window, cx);
+        if !self.ui.startup_unlock.deferred_ssh.is_empty() {
+            self.refresh_panes(Vec::new(), window, cx);
+            self.publish_workspace(cx);
+        }
     }
 
     /// Asks the tunnel service to start its auto rules, once per window.
@@ -314,11 +324,12 @@ impl TabFactory {
         launch: &TabLaunch,
         cx: &mut Context<Prototype>,
     ) -> WindowTab {
-        let connection = launch.connection_options();
-        let search =
-            picker::ConnectionLabel::new_parts(launch.search_kind(), connection.as_ref().ok());
+        let connection = (!launch.is_ssh())
+            .then(|| launch.connection_options().ok())
+            .flatten();
+        let search = picker::ConnectionLabel::new_parts(launch.search_kind(), connection.as_ref());
         let (saved, custom_title) = tab_titles::named_launch_tab(
-            tab_icons_sync::shell_named(launch.saved().clone(), connection.as_ref().ok()),
+            tab_icons_sync::shell_named(launch.saved().clone(), connection.as_ref()),
             launch.is_restored(),
         );
         let palette = self.palette_for_tab(&saved, cx);
@@ -348,7 +359,11 @@ impl TabFactory {
             agent_resume,
             agent_resume_controller: None,
             search,
-            fallback_key: keys::TAB_SSH,
+            fallback_key: if launch.is_ssh() {
+                keys::TAB_SSH
+            } else {
+                keys::TAB_TERMINAL
+            },
             view,
             search_bar: None,
             // Nothing is connected yet, so the tab has no binding to enter or
