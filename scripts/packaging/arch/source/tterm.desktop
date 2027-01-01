@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=tTerm
+Comment=tTerm, a desktop SSH terminal.
+Exec=tTerm
+Icon=tterm
+Terminal=false
+Categories=Network;Utility;TerminalEmulator;

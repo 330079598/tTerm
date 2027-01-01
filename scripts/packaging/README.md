@@ -174,6 +174,22 @@ wgpu, and dbus.
 
 ## Arch Linux (x86_64)
 
+### Building tterm from the local checkout
+
+The [source PKGBUILD](arch/source/PKGBUILD) uses the workspace lockfile and
+the same `dist` profile as the Linux release. Keep the recipe in the checkout.
+With `base-devel` installed, start at the repository root as a regular user.
+
+```sh
+cd scripts/packaging/arch/source
+makepkg -si
+```
+
+The package conflicts with `tterm-bin` because both install the same commands
+and desktop entry. The release workflows and AUR use only the binary recipe.
+
+### Building tterm-bin for a release
+
 After `build-linux.sh` produces the production RPM, run the following commands
 as a regular user on Ubuntu 24.04. Use the same version for both steps.
 

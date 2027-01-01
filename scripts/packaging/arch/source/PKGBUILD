@@ -1,0 +1,56 @@
+# Build the current checkout, including local changes, with makepkg -si.
+pkgname=tterm
+# makepkg can put srcdir outside the checkout when BUILDDIR is set.
+_repo_root=$(realpath "$startdir/../../../..")
+# makepkg reads pkgver before it can install Node.js or Cargo with -s.
+_version=$(awk -F '"' '
+    /^[[:space:]]*\[/ { in_package = ($0 ~ /^[[:space:]]*\[package\]/) }
+    in_package && /^[[:space:]]*version[[:space:]]*=/ { print $2; exit }
+' "$_repo_root/crates/tterm-gpui/Cargo.toml")
+pkgver=${_version/-beta./beta}
+pkgrel=1
+pkgdesc='Desktop SSH terminal with SFTP, port forwarding and split panes'
+arch=('x86_64')
+url='https://github.com/330079598/tTerm'
+license=('MIT')
+depends=('dbus' 'fontconfig' 'freetype2' 'glibc' 'libgcc' 'libglvnd' 'libx11'
+         'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'systemd-libs' 'vulkan-icd-loader' 'wayland')
+makedepends=('cargo' 'nodejs' 'vulkan-headers')
+conflicts=('tterm-bin')
+options=('!lto' '!debug')
+_target=x86_64-unknown-linux-gnu
+
+prepare() {
+    cd "$_repo_root"
+    cargo fetch --locked --target "$_target"
+}
+
+build() {
+    cd "$_repo_root"
+    # Rust embeds generated file paths in panic messages. Keep the remap a
+    # single argument even when the checkout path contains spaces.
+    local sep=$'\x1f' flags
+    flags=${CARGO_ENCODED_RUSTFLAGS:-${RUSTFLAGS// /$sep}}
+    CARGO_ENCODED_RUSTFLAGS="${flags:+$flags$sep}--remap-path-prefix=$srcdir=/usr/src/debug/$pkgname" \
+    TTERM_APP_VERSION="$_version" TTERM_APP_CHANNEL=production \
+        cargo build --frozen --workspace --profile dist --target "$_target" \
+        --target-dir "$srcdir/target" --bin tterm-gpui
+    node scripts/packaging/gen-third-party-notices.mjs \
+        --targets "$_target" --out "$srcdir/THIRD-PARTY-NOTICES.txt"
+}
+
+package() {
+    cd "$_repo_root"
+    install -Dm755 "$srcdir/target/$_target/dist/tterm-gpui" "$pkgdir/usr/bin/tTerm"
+    ln -s tTerm "$pkgdir/usr/bin/tterm"
+    install -Dm644 "$startdir/tterm.desktop" \
+        "$pkgdir/usr/share/applications/tterm.desktop"
+    local icon size
+    for icon in crates/tterm-gpui/resources/icons/linux/*.png; do
+        size=${icon##*/}
+        install -Dm644 "$icon" "$pkgdir/usr/share/icons/hicolor/${size%.png}/apps/tterm.png"
+    done
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 "$srcdir/THIRD-PARTY-NOTICES.txt" \
+        "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.txt"
+}

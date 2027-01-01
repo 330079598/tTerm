@@ -25,6 +25,10 @@ __pycache__/
 .zcode
 # Cargo's output; the workspace at the root builds into /target.
 /target
+# Local Arch Linux builds from the checkout.
+/scripts/packaging/arch/source/src/
+/scripts/packaging/arch/source/pkg/
+/scripts/packaging/arch/source/tterm-*.pkg.tar.*
 .codex
 .agents
 

@@ -54,15 +54,31 @@ macOS, Windows and Linux AppImage builds support in-app updates on the **Stable*
 
 ### Arch Linux
 
+Choose either the source package `tterm` or the prebuilt package `tterm-bin`. They cannot be installed together. Both let you launch tTerm from the applications menu or by running `tterm`.
+
+#### Build tterm from source
+
+The [source PKGBUILD](scripts/packaging/arch/source/PKGBUILD) builds the current checkout, including local changes. Start at the repository root as a regular user. Skip the first step if you already have `base-devel`. The first build needs an internet connection to fetch dependencies.
+
+```sh
+sudo pacman -S --needed base-devel
+cd scripts/packaging/arch/source
+makepkg -si
+```
+
+After updating the source, run `makepkg -si` again in `scripts/packaging/arch/source`. Use `makepkg -fsi` to rebuild if a package with the same version already exists. To uninstall, run `sudo pacman -R tterm`.
+
+#### Install the prebuilt tterm-bin package
+
 Download the `.pkg.tar.zst` for your version from [Releases](https://github.com/330079598/tTerm/releases). In your download directory, run the following command. Use the exact filename if you have several versions.
 
 ```sh
 sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
 ```
 
-Launch tTerm from the applications menu or run `tterm`. To upgrade, download the new package and install it the same way. To uninstall, run `sudo pacman -R tterm-bin`.
+To upgrade, download the new package and install it the same way. To uninstall, run `sudo pacman -R tterm-bin`.
 
-You can also save the [PKGBUILD](scripts/packaging/arch/PKGBUILD) in an empty directory, review the pinned version and run `makepkg -si` as a regular user. This verifies and packages the prebuilt binary without compiling Rust. The repository recipe pins one GPUI build. Each release ships its own matching recipe.
+You can also save the [tterm-bin PKGBUILD](scripts/packaging/arch/PKGBUILD) in an empty directory, review the pinned version and run `makepkg -si` as a regular user. This verifies and packages the prebuilt binary without compiling Rust. The repository recipe pins one GPUI build. Each release ships its own matching recipe.
 
 ### macOS: first launch says "tTerm is damaged and can't be opened"
 

@@ -54,15 +54,31 @@ macOS、Windows 和 Linux AppImage 支持应用内更新，可选 **Stable** 和
 
 ### Arch Linux
 
+源码包 `tterm` 和预编译包 `tterm-bin` 只能安装一个。安装后，从应用菜单或用 `tterm` 启动。
+
+#### 从源码安装 tterm
+
+[源码版 PKGBUILD](scripts/packaging/arch/source/PKGBUILD) 会编译当前工作区的源码，包含本地修改。请从仓库根目录开始，以普通用户执行以下命令。已安装 `base-devel` 可跳过第一步。首次构建需要联网下载依赖。
+
+```sh
+sudo pacman -S --needed base-devel
+cd scripts/packaging/arch/source
+makepkg -si
+```
+
+更新源码后，在 `scripts/packaging/arch/source` 目录再次运行 `makepkg -si`。如果同版本的包已存在，用 `makepkg -fsi` 强制重新构建。卸载用 `sudo pacman -R tterm`。
+
+#### 安装预编译包 tterm-bin
+
 从[发布页](https://github.com/330079598/tTerm/releases)下载所需版本的 `.pkg.tar.zst`，在下载目录执行以下命令。若有多个版本，请把通配符换成具体文件名。
 
 ```sh
 sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
 ```
 
-从应用菜单或用 `tterm` 启动。升级时下载新包，再执行同一条安装命令。卸载用 `sudo pacman -R tterm-bin`。
+升级时下载新包，再执行同一条安装命令。卸载用 `sudo pacman -R tterm-bin`。
 
-也可以将 [PKGBUILD](scripts/packaging/arch/PKGBUILD) 单独保存到空目录，检查其中的版本后，以普通用户执行 `makepkg -si`。这会校验并打包预编译程序，无需编译 Rust。仓库中的配方固定到一个 GPUI 版本，发布页附带的配方对应各自的版本。
+也可以将 [tterm-bin 的 PKGBUILD](scripts/packaging/arch/PKGBUILD) 单独保存到空目录，检查其中的版本后，以普通用户执行 `makepkg -si`。这会校验并打包预编译程序，无需编译 Rust。仓库中的配方固定到一个 GPUI 版本，发布页附带的配方对应各自的版本。
 
 ### macOS：首次打开提示“tTerm 已损坏，无法打开”
 
