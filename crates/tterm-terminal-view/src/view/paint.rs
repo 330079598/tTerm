@@ -21,6 +21,8 @@ use super::search::{
 use super::smooth_cursor::SmoothCursorPaint;
 use super::style::{block_cursor_accent, hsla};
 
+mod text;
+
 /// Where the cursor is drawn, after focus and blink are applied.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CursorPaint {
@@ -186,9 +188,9 @@ impl PaintContext<'_> {
         }
 
         let selection_color = self.palette.selection_foreground;
-        for glyph in &row.glyphs {
+        let glyphs = row.glyphs.iter().filter_map(|glyph| {
             if Some(glyph.column) == cursor_column {
-                continue;
+                return None;
             }
             let selected =
                 selection_contains(self.selection, row_index, glyph.column, self.display_offset);
@@ -200,8 +202,9 @@ impl PaintContext<'_> {
                 row_highlights,
                 matches,
             );
-            self.paint_glyph(origin, glyph, color);
-        }
+            Some((glyph, color))
+        });
+        text::paint_run(self.window, origin, self.metrics, glyphs);
 
         for builtin in &row.builtins {
             if Some(builtin.column) == cursor_column {
@@ -253,9 +256,8 @@ impl PaintContext<'_> {
     fn paint_plain_row(&mut self, row_index: usize, row: &RowLayout) {
         let origin = self.row_origin(row_index);
         self.paint_row_backgrounds(origin, row);
-        for glyph in &row.glyphs {
-            self.paint_glyph(origin, glyph, glyph.color);
-        }
+        let glyphs = row.glyphs.iter().map(|g| (g, g.color));
+        text::paint_run(self.window, origin, self.metrics, glyphs);
         for builtin in &row.builtins {
             self.paint_builtin(origin, builtin.column, &builtin.glyph, builtin.color);
         }
@@ -412,23 +414,7 @@ impl PaintContext<'_> {
         glyph: &PlacedGlyph,
         color: tterm_terminal::palette::Rgba,
     ) {
-        let position = point(
-            origin.x + px(glyph.column as f32 * self.metrics.cell_width) + glyph.offset_x,
-            origin.y + px(self.metrics.baseline),
-        );
-        if glyph.is_emoji {
-            let _ =
-                self.window
-                    .paint_emoji(position, glyph.font_id, glyph.glyph_id, glyph.font_size);
-        } else {
-            let _ = self.window.paint_glyph(
-                position,
-                glyph.font_id,
-                glyph.glyph_id,
-                glyph.font_size,
-                hsla(color),
-            );
-        }
+        text::paint_one(self.window, origin, self.metrics, glyph, hsla(color));
     }
 
     pub(super) fn paint_builtin(
