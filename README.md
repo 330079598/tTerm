@@ -48,8 +48,21 @@ Download the package for your system from the [latest release](https://github.co
 | macOS, Intel                  | `tTerm_x.y.z_x64.dmg`      |
 | Windows                       | `tTerm_x.y.z_x64-setup.exe` |
 | Linux                         | `.AppImage`, `.deb` or `.rpm` |
+| Arch Linux (x86_64)           | `tterm-bin-*.pkg.tar.zst` |
 
-tTerm updates itself from inside the app, on a **Stable** or **Beta Dev** channel.
+macOS, Windows and Linux AppImage builds support in-app updates on the **Stable** and **Beta Dev** channels. Use your package manager to update native Linux packages.
+
+### Arch Linux
+
+Download the `.pkg.tar.zst` for your version from [Releases](https://github.com/330079598/tTerm/releases). In your download directory, run the following command. Use the exact filename if you have several versions.
+
+```sh
+sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
+```
+
+Launch tTerm from the applications menu or run `tterm`. To upgrade, download the new package and install it the same way. To uninstall, run `sudo pacman -R tterm-bin`.
+
+You can also save the [PKGBUILD](scripts/packaging/gpui/arch/PKGBUILD) in an empty directory, review the pinned version and run `makepkg -si` as a regular user. This verifies and packages the prebuilt binary without compiling Rust. The repository recipe pins one GPUI build. Each release ships its own matching recipe.
 
 ### macOS: first launch says "tTerm is damaged and can't be opened"
 

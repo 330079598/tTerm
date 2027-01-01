@@ -1,0 +1,43 @@
+# The release job pins these inputs to the build it just produced.
+_version=0.8.3-beta.12
+_rpm=tTerm-0.8.3-beta.12.x86_64.rpm
+_rpm_sha256=23c192f4f71e316c8f98cc6ab263a2a5d7477ce4cb5ba4ed3ec1c8e8b0190ef8
+_license_sha256=41728a13c33c42bf9c0a63e3273fc1dc5711c9c3687918987ae142c2151c6340
+
+pkgname=tterm-bin
+# A suffix adjacent to the last digit sorts before the corresponding stable release.
+pkgver=${_version/-beta./beta}
+pkgrel=1
+pkgdesc='Desktop SSH terminal with SFTP, port forwarding and split panes'
+arch=('x86_64')
+url='https://github.com/330079598/tTerm'
+license=('MIT')
+depends=('dbus' 'fontconfig' 'freetype2' 'glibc' 'libgcc' 'libglvnd' 'libx11'
+         'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'systemd-libs' 'vulkan-icd-loader' 'wayland')
+provides=("tterm=$pkgver")
+conflicts=('tterm')
+options=('!strip' '!debug')
+source=("$url/releases/download/v$_version/$_rpm"
+        "tterm-$_version-LICENSE::https://raw.githubusercontent.com/330079598/tTerm/v$_version/LICENSE")
+sha256sums=("$_rpm_sha256" "$_license_sha256")
+noextract=("$_rpm")
+
+prepare() {
+    # Keep RPM build IDs and other distribution metadata out of the Arch package.
+    bsdtar -xf "$_rpm" ./usr/bin/tTerm ./usr/lib/tterm/THIRD-PARTY-NOTICES.txt \
+        ./usr/share/applications/tterm.desktop ./usr/share/icons/hicolor
+}
+
+package() {
+    install -Dm755 usr/bin/tTerm "$pkgdir/usr/bin/tTerm"
+    ln -s tTerm "$pkgdir/usr/bin/tterm"
+    install -Dm644 usr/share/applications/tterm.desktop "$pkgdir/usr/share/applications/tterm.desktop"
+    local size icon
+    for size in 32 128 256; do
+        icon="usr/share/icons/hicolor/${size}x${size}/apps/tterm.png"
+        install -Dm644 "$icon" "$pkgdir/$icon"
+    done
+    install -Dm644 "tterm-$_version-LICENSE" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+    install -Dm644 usr/lib/tterm/THIRD-PARTY-NOTICES.txt \
+        "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.txt"
+}

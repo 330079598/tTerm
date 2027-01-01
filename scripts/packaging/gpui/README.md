@@ -1,10 +1,8 @@
 # GPUI packaging
 
-These scripts build the same package set as the Tauri release for the GPUI
-application: `app` and `dmg` on macOS, NSIS on Windows, and AppImage, deb and
-RPM on Linux. They package the same product identity that
-`scripts/packaging/gpui/packager-config.mjs` declares, so the files they emit
-are the files `.github/scripts/build-updater-manifest.mjs` expects.
+These scripts build the GPUI application as `app` and `dmg` on macOS, NSIS on
+Windows, and AppImage, deb and RPM on Linux. Stable and beta-dev releases
+also include an Arch Linux package and its standalone `PKGBUILD`.
 
 ## Pinned tool
 
@@ -175,6 +173,68 @@ The deb and RPM declare their runtime dependencies from
 `packager-config.mjs`: fontconfig and freetype for text, Wayland and X11 with
 xcb and xkbcommon for windows and input, Vulkan plus the GL/EGL fallbacks for
 wgpu, and dbus.
+
+## Arch Linux (x86_64)
+
+After `build-linux.sh` produces the production RPM, run the following commands
+as a regular user on Ubuntu 24.04. Use the same version for both steps.
+
+```sh
+sudo apt-get install -y makepkg pacman-package-manager libarchive-tools fakeroot zstd
+node scripts/packaging/gpui/arch.mjs build 0.8.3 target/gpui-packaging/linux-x86_64/out
+node scripts/packaging/gpui/arch.mjs verify 0.8.3 target/gpui-packaging/linux-x86_64/out
+```
+
+The build pins the production RPM and tagged MIT license by SHA-256 in a copy
+of [arch/PKGBUILD](arch/PKGBUILD). Both files are supplied locally so the
+release can be built before the tag is public. The recipe extracts the binary,
+desktop entry, icons and notices with `bsdtar`. The resulting package includes
+`/usr/bin/tTerm` and a lowercase `tterm` symlink. Pacman manages upgrades, so
+the Arch assets stay outside the in-app updater manifest.
+
+The two release workflows publish `PKGBUILD` and
+`tterm-bin-<pkgver>-1-x86_64.pkg.tar.zst`. For example, `0.8.3-beta.12`
+becomes `0.8.3beta12`, which pacman orders before `0.8.3`. The checked-in
+recipe remains usable independently of CI. To refresh it, copy the generated
+recipe from a published release.
+
+### Publishing tterm-bin to the AUR
+
+The [stable workflow](../../../.github/workflows/release-main.yml) can publish
+`tterm-bin` to the [AUR](https://wiki.archlinux.org/title/AUR_submission_guidelines).
+It is disabled by default. Only runs on the matching `vX.Y.Z` tag in
+`330079598/tTerm` qualify. Dry runs, dispatches on branches and prereleases
+skip AUR publication. The first eligible run can populate an empty AUR repository.
+
+1. Register an AUR account, confirm the package name is available or you
+   maintain it, and add a dedicated SSH public key to the account. Keep the
+   private key out of the checkout. The unattended job needs a key it can use
+   without a passphrase.
+2. In GitHub Settings, create an environment named `aur`. Restrict deployments
+   to trusted release tags and protect who can create those tags. For a manual
+   review before each push, add a required reviewer to this environment.
+3. Configure the following values. Set the repository switch last.
+
+| Scope | Name | Value |
+| --- | --- | --- |
+| `aur` environment secret | `AUR_SSH_PRIVATE_KEY` | Full OpenSSH private key, including its header and footer |
+| `aur` environment variable | `AUR_KNOWN_HOSTS` | A complete `aur.archlinux.org ssh-ed25519 …` known_hosts line whose fingerprint you verified against the [AUR homepage](https://aur.archlinux.org/) |
+| `aur` environment variable | `AUR_GIT_NAME` | Public Git author name |
+| `aur` environment variable | `AUR_GIT_EMAIL` | Public Git author email |
+| Repository variable | `AUR_ENABLED` | `true` |
+
+After the GitHub release is public, `prepare-aur` checks its `PKGBUILD`
+against the SHA-256 recorded before upload. It verifies the public RPM and
+license downloads and regenerates `.SRCINFO`. Before approving the first
+push, inspect the `aur-tterm-bin` workflow artifact. Only the final step of
+`publish-aur` receives the SSH key, after the stable updater manifest succeeds.
+It sends `PKGBUILD`, `.SRCINFO` and `LICENSE` to the AUR's `master` branch.
+
+To retry a failed upload, fix the configuration and re-run the failed jobs
+on the same tag. Older versions and identical metadata are skipped. If an
+already published version has different metadata, review the source hashes
+and package release number before proceeding. Set `AUR_ENABLED` to `false`
+to stop future submissions.
 
 ## Windows installer
 

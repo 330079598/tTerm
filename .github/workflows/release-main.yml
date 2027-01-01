@@ -32,7 +32,7 @@ jobs:
           node-version: lts/*
 
       - name: Test the GPUI packaging scripts
-        run: node --test scripts/packaging/gpui/packaging.test.mjs
+        run: node --test scripts/packaging/gpui/*.test.mjs
 
       - name: Test the updater manifest builder
         run: node --test .github/scripts/build-updater-manifest.test.mjs
@@ -254,7 +254,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm mold
+            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm mold \
+            makepkg pacman-package-manager libarchive-tools fakeroot zstd
 
       - name: Exclude the workspace from Windows Defender
         if: matrix.platform == 'windows'
@@ -395,6 +396,10 @@ jobs:
             --channel production \
             --package-dir gpui-packages
 
+      - name: Package the verified Linux build for Arch
+        if: matrix.platform == 'linux'
+        run: node scripts/packaging/gpui/arch.mjs build "${{ needs.prepare.outputs.version }}" gpui-packages
+
       - name: Verify the Windows installer and updater signature
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -420,6 +425,8 @@ jobs:
             gpui-packages/*.AppImage
             gpui-packages/*.deb
             gpui-packages/*.rpm
+            gpui-packages/*.pkg.tar.zst
+            gpui-packages/PKGBUILD
             gpui-packages/*.sig
 
   publish:
@@ -427,6 +434,8 @@ jobs:
       - prepare
       - package
     if: ${{ !inputs.dry_run }}
+    outputs:
+      recipe_sha256: ${{ steps.verify.outputs.recipe_sha256 }}
 
     runs-on: ubuntu-24.04
     permissions:
@@ -449,6 +458,7 @@ jobs:
           merge-multiple: true
 
       - name: Verify the complete package set and updater signatures
+        id: verify
         env:
           PACKAGE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
@@ -458,6 +468,8 @@ jobs:
             --version "$PACKAGE_VERSION" \
             --channel production \
             --package-dir release-packages
+          node scripts/packaging/gpui/arch.mjs verify "$PACKAGE_VERSION" release-packages
+          echo "recipe_sha256=$(sha256sum release-packages/PKGBUILD | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
       # The release stays a draft until every verified file is attached. A
       # failed upload deletes a release created by this run instead of leaving
@@ -490,7 +502,8 @@ jobs:
           mapfile -t packages < <(
             find "$PACKAGE_DIR" -maxdepth 1 -type f \
               \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.exe' \
-                 -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \) |
+                 -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \
+                 -o -name '*.pkg.tar.zst' -o -name 'PKGBUILD' \) |
               sort
           )
           if (( ${#packages[@]} == 0 )); then
@@ -602,3 +615,81 @@ jobs:
           fi
           git commit -m "Update the stable updater manifest to ${RELEASE_TAG}"
           git push origin github-pages
+
+  prepare-aur:
+    needs: [prepare, publish]
+    if: >-
+      github.repository == '330079598/tTerm' &&
+      vars.AUR_ENABLED == 'true' && !inputs.dry_run &&
+      github.ref == format('refs/tags/{0}', needs.prepare.outputs.release_tag)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check the published recipe against the verified build
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          RECIPE_SHA256: ${{ needs.publish.outputs.recipe_sha256 }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$RECIPE_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease \
+            | jq -e '.isDraft == false and .isPrerelease == false'
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern PKGBUILD --dir recipe
+          printf '%s  recipe/PKGBUILD\n' "$RECIPE_SHA256" | sha256sum --check
+
+      # makepkg evaluates the recipe. This runner never receives the AUR key.
+      - name: Verify public downloads and generate AUR metadata
+        working-directory: recipe
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends makepkg pacman-package-manager libarchive-tools
+          makepkg --verifysource
+          makepkg --printsrcinfo > .SRCINFO
+          cp "tterm-$VERSION-LICENSE" LICENSE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aur-tterm-bin
+          include-hidden-files: true
+          if-no-files-found: error
+          path: |
+            recipe/PKGBUILD
+            recipe/.SRCINFO
+            recipe/LICENSE
+
+  publish-aur:
+    needs: [prepare, prepare-aur, publish-stable-manifest]
+    runs-on: ubuntu-24.04
+    environment: aur
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/packaging/gpui/arch
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: aur-tterm-bin
+          path: recipe
+
+      - name: Install vercmp from Ubuntu's makepkg package
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends makepkg
+
+      - name: Publish tterm-bin to the AUR
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          AUR_KNOWN_HOSTS: ${{ vars.AUR_KNOWN_HOSTS }}
+          AUR_GIT_NAME: ${{ vars.AUR_GIT_NAME }}
+          AUR_GIT_EMAIL: ${{ vars.AUR_GIT_EMAIL }}
+        run: bash scripts/packaging/gpui/arch/publish-aur.sh

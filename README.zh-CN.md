@@ -48,8 +48,21 @@
 | macOS，Intel 芯片               | `tTerm_x.y.z_x64.dmg`         |
 | Windows                         | `tTerm_x.y.z_x64-setup.exe`   |
 | Linux                           | `.AppImage`、`.deb` 或 `.rpm` |
+| Arch Linux（x86_64）            | `tterm-bin-*.pkg.tar.zst` |
 
-安装后 tTerm 可以在应用内自动更新，提供 **Stable** 和 **Beta Dev** 两个通道。
+macOS、Windows 和 Linux AppImage 支持应用内更新，可选 **Stable** 和 **Beta Dev** 两个通道。Linux 原生安装包由系统包管理器更新。
+
+### Arch Linux
+
+从[发布页](https://github.com/330079598/tTerm/releases)下载所需版本的 `.pkg.tar.zst`，在下载目录执行以下命令。若有多个版本，请把通配符换成具体文件名。
+
+```sh
+sudo pacman -U ./tterm-bin-*-x86_64.pkg.tar.zst
+```
+
+从应用菜单或用 `tterm` 启动。升级时下载新包，再执行同一条安装命令。卸载用 `sudo pacman -R tterm-bin`。
+
+也可以将 [PKGBUILD](scripts/packaging/gpui/arch/PKGBUILD) 单独保存到空目录，检查其中的版本后，以普通用户执行 `makepkg -si`。这会校验并打包预编译程序，无需编译 Rust。仓库中的配方固定到一个 GPUI 版本，发布页附带的配方对应各自的版本。
 
 ### macOS：首次打开提示“tTerm 已损坏，无法打开”
 

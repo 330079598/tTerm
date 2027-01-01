@@ -32,7 +32,7 @@ jobs:
           node-version: lts/*
 
       - name: Test the GPUI packaging scripts
-        run: node --test scripts/packaging/gpui/packaging.test.mjs
+        run: node --test scripts/packaging/gpui/*.test.mjs
 
       - name: Test the updater manifest builder
         run: node --test .github/scripts/build-updater-manifest.test.mjs
@@ -256,7 +256,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libx11-dev libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm mold
+            libvulkan-dev libgl1-mesa-dev libegl1-mesa-dev libdbus-1-dev libudev-dev patchelf rpm mold \
+            makepkg pacman-package-manager libarchive-tools fakeroot zstd
 
       - name: Exclude the workspace from Windows Defender
         if: matrix.platform == 'windows'
@@ -397,6 +398,10 @@ jobs:
             --channel production \
             --package-dir gpui-packages
 
+      - name: Package the verified Linux build for Arch
+        if: matrix.platform == 'linux'
+        run: node scripts/packaging/gpui/arch.mjs build "${{ needs.prepare.outputs.version }}" gpui-packages
+
       - name: Verify the Windows installer and updater signature
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -422,6 +427,8 @@ jobs:
             gpui-packages/*.AppImage
             gpui-packages/*.deb
             gpui-packages/*.rpm
+            gpui-packages/*.pkg.tar.zst
+            gpui-packages/PKGBUILD
             gpui-packages/*.sig
 
   publish:
@@ -460,6 +467,7 @@ jobs:
             --version "$PACKAGE_VERSION" \
             --channel production \
             --package-dir release-packages
+          node scripts/packaging/gpui/arch.mjs verify "$PACKAGE_VERSION" release-packages
 
       # The release stays a draft until every verified file is attached. A
       # failed upload deletes a release created by this run instead of leaving
@@ -492,7 +500,8 @@ jobs:
           mapfile -t packages < <(
             find "$PACKAGE_DIR" -maxdepth 1 -type f \
               \( -name '*.dmg' -o -name '*.app.tar.gz' -o -name '*.exe' \
-                 -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \) |
+                 -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.sig' \
+                 -o -name '*.pkg.tar.zst' -o -name 'PKGBUILD' \) |
               sort
           )
           if (( ${#packages[@]} == 0 )); then
