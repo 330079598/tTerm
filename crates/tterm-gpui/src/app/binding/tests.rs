@@ -761,6 +761,23 @@ fn changing_scrollback_capacity_updates_every_open_session_and_future_sessions()
 }
 
 #[test]
+fn a_hidden_pane_never_consumes_the_refresh_for_its_return() {
+    let runtime = test_runtime();
+    let manager = manager(&runtime);
+    let tab_id = "frame-visibility";
+    let binding = manager.open(tab_id, quiet_connection(), GRID, CELL);
+    let attachment = binding.attach().expect("attach the view");
+    let _watch = attachment.subscribe();
+    let session = attachment.session();
+    assert!(binding.enter());
+    binding.leave();
+    assert!(!session.take_frame_refresh());
+    assert!(binding.enter());
+    assert!(session.take_frame_refresh());
+    manager.close_tab(tab_id).expect("close the tab");
+}
+
+#[test]
 fn a_capacity_change_wakes_an_attached_visible_view() {
     let runtime = test_runtime();
     let manager = manager(&runtime);

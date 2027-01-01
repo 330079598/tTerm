@@ -115,7 +115,7 @@ pub fn plan(
     let window_bounds = saved.map_or(WindowBounds::Windowed(default_bounds), |saved| {
         super::state::resolve_window_bounds(saved, monitors, primary, default_bounds)
     });
-    let options = WindowOptions {
+    let mut options = WindowOptions {
         window_bounds: Some(window_bounds),
         titlebar: titlebar_options(platform),
         window_background: WindowBackgroundAppearance::Opaque,
@@ -125,6 +125,12 @@ pub fn plan(
         app_owns_titlebar_drag: matches!(platform, Platform::MacOs),
         ..WindowOptions::default()
     };
+    if platform == Platform::Windows {
+        // A terminal on a second display can be in full view while the
+        // keyboard belongs to another window. Let the compositor pace its
+        // updates, retaining GPUI's low-power and thermal limits.
+        options.inactive_frame_interval = None;
+    }
     MainWindowPlan { options, saved }
 }
 

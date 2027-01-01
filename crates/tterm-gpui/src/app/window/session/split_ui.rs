@@ -213,6 +213,7 @@ impl Prototype {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.arm_output_frame(window, cx);
         if !cx.has_active_drag() {
             self.drag_layout.gesture.set(None);
             self.drag_layout.pane_gesture.set(None);
@@ -418,6 +419,8 @@ impl Prototype {
         let Some(tab) = self.tabs.get(tab_id) else {
             return div().size_full().into_any_element();
         };
+        self.output_frames
+            .check_pane_on_frame(tab, tab_id == frame.active, cx);
         if let Some(monitor) = &tab.server_monitor {
             // The monitor owns the lower corners unless the single card
             // continues below it into the command composer.

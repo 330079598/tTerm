@@ -227,18 +227,30 @@ pub(in crate::app::window) fn spawn_output_wake(
 ) {
     cx.spawn(async move |prototype, cx| {
         while wake.changed().await {
-            wake.acknowledge();
+            let redraw = wake.acknowledge();
             let updated = prototype.update(cx, |prototype, cx| {
-                if prototype.visible_ids().contains(&tab_id)
-                    && let Some(tab) = prototype.tabs.get(tab_id)
-                {
-                    tab.view.update(cx, |view, cx| view.notify_output(cx));
-                    if tab.password_prompt.has_prompt() {
-                        // Remote output moves the cursor during a password
-                        // prompt, such as Ubuntu `pwfeedback` stars, so the
-                        // window must repaint for the key overlay to follow
-                        // the live cursor column on the same frame.
-                        cx.notify();
+                if let Some(tab) = prototype.tabs.get(tab_id) {
+                    // A queued frame resolves the whole split tree once. Only
+                    // immediate updates need to walk it on this wake.
+                    let immediate = redraw && !prototype.output_frames.defer(tab.view.entity_id());
+                    let prompt = tab.password_prompt.has_prompt();
+                    if redraw
+                        && !immediate
+                        && !prompt
+                        && !tab.predictive_echo.observes_output()
+                        && let Some(deadline) = prototype.output_frames.wake_deadline()
+                    {
+                        wake.queued_until(deadline);
+                    }
+                    if (immediate || prompt) && prototype.visible_ids().contains(&tab_id) {
+                        if immediate {
+                            tab.view.update(cx, |view, cx| view.notify_output(cx));
+                        }
+                        // Password feedback moves the cursor. Keep the key
+                        // overlay aligned even between paced output frames.
+                        if prompt {
+                            cx.notify();
+                        }
                     }
                 }
                 // The echo a guess waits for arrives whether or not the pane

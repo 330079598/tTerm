@@ -325,6 +325,19 @@ impl Session {
         self.state.palette()
     }
 
+    /// An existing window callback can pick up the next batch directly.
+    pub(super) fn check_output_on_frame(&self, deadline: std::time::Instant) {
+        if self.is_visible() {
+            self.refresh.check_on_frame(deadline);
+        }
+    }
+
+    /// Lets a visible pane consume a queued refresh directly at the frame
+    /// boundary when the UI task that normally handles it hasn't run yet.
+    pub(super) fn take_frame_refresh(&self) -> bool {
+        self.is_visible() && self.refresh.acknowledge()
+    }
+
     /// The watch channel that wakes every attached view for new output.
     pub fn subscribe(&self) -> RefreshWatch {
         RefreshWatch::new(&self.refresh, &self.alive)

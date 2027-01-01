@@ -565,6 +565,139 @@ fn hidden_sessions_parse_but_do_not_raise_refresh_notifications() {
 }
 
 #[test]
+fn frame_and_task_share_one_refresh_without_losing_the_next_batch() {
+    let refresh = RefreshSignal::new();
+    let mut task = refresh.subscribe();
+    refresh.notify();
+    assert!(
+        refresh.acknowledge(),
+        "the frame can consume pending output"
+    );
+    assert!(task.has_changed().unwrap(), "nonvisual work stays queued");
+    task.borrow_and_update();
+    assert!(!refresh.acknowledge(), "late task must not redraw twice");
+    refresh.notify();
+    assert!(task.has_changed().unwrap());
+    assert!(refresh.acknowledge(), "the task can also get there first");
+    assert!(!refresh.acknowledge(), "an idle frame needs no redraw");
+    assert_eq!(refresh.sends(), 2);
+}
+
+#[test]
+fn a_scheduled_frame_without_output_does_not_request_another_frame() {
+    let signal = RefreshSignal::new();
+    let mut receiver = signal.subscribe();
+    signal.check_on_frame(Instant::now() + Duration::from_secs(5));
+    assert!(!signal.acknowledge());
+    assert!(!receiver.has_changed().unwrap());
+
+    // A burst after the callback has drained must still wake an idle window.
+    signal.notify_output(&Mutex::new(None));
+    assert!(receiver.has_changed().unwrap());
+    receiver.borrow_and_update();
+    assert!(signal.acknowledge());
+    assert!(!signal.acknowledge());
+}
+
+#[test]
+fn the_scheduled_frame_receives_even_a_single_final_packet_without_an_async_wake() {
+    let signal = RefreshSignal::new();
+    let receiver = signal.subscribe();
+    let title = Mutex::new(None);
+    for packets in [1, 2, 16] {
+        let until = Instant::now() + Duration::from_secs(5);
+        signal.check_on_frame(until);
+        for _ in 0..packets {
+            signal.notify_output(&title);
+        }
+        // Re-entering layout must not replace the pending redraw with a clean slot.
+        signal.check_on_frame(until);
+        assert!(signal.acknowledge());
+        assert!(!signal.acknowledge());
+        assert!(!receiver.has_changed().unwrap());
+    }
+    assert_eq!(signal.sends(), 0);
+}
+
+#[test]
+fn an_expired_callback_title_or_explicit_wake_still_posts_to_the_watch() {
+    let mut signal = RefreshSignal::new();
+    signal.epoch = Instant::now() - Duration::from_secs(2);
+    let until = Instant::now() + Duration::from_secs(5);
+    signal.check_on_frame(Instant::now() - Duration::from_secs(1));
+    signal.notify_output(&Mutex::new(None));
+    assert_eq!(signal.sends(), 1);
+    assert!(signal.acknowledge());
+
+    signal.check_on_frame(until);
+    signal.notify_output(&Mutex::new(Some("changed".into())));
+    assert_eq!(signal.sends(), 2);
+    assert!(signal.acknowledge());
+
+    signal.check_on_frame(until);
+    signal.notify();
+    signal.check_on_frame(until);
+    assert!(signal.acknowledge());
+    assert_eq!(signal.sends(), 3);
+}
+
+#[test]
+fn queued_paint_takes_the_last_batch_and_releases_the_next_wake() {
+    let signal = RefreshSignal::new();
+    let title = Mutex::new(None);
+    let mut receiver = signal.subscribe();
+    signal.notify();
+    receiver.borrow_and_update();
+    assert!(signal.acknowledge());
+    signal.queued_until(Instant::now() + Duration::from_secs(5));
+    for _ in 0..32 {
+        signal.notify_output(&title);
+    }
+    assert_eq!(signal.sends(), 1);
+    assert!(!receiver.has_changed().unwrap());
+    assert!(signal.acknowledge());
+    assert!(!signal.acknowledge());
+    signal.notify_output(&title);
+    assert!(receiver.has_changed().unwrap());
+    assert_eq!(signal.sends(), 2);
+}
+
+#[test]
+fn queued_paint_never_swallows_a_title_show_or_late_wake() {
+    let mut signal = RefreshSignal::new();
+    let until = Instant::now() + Duration::from_secs(5);
+    let title = Mutex::new(Some(String::from("new title")));
+    signal.queued_until(until);
+    signal.notify_output(&title);
+    assert_eq!(signal.sends(), 1);
+    assert!(signal.acknowledge());
+    signal.queued_until(until);
+    signal.notify();
+    assert_eq!(signal.sends(), 2);
+    assert!(signal.acknowledge());
+    signal.epoch = Instant::now() - Duration::from_secs(2);
+    signal.queued_until(Instant::now() - Duration::from_secs(1));
+    signal.notify_output(&Mutex::new(None));
+    assert_eq!(signal.sends(), 3);
+    assert!(signal.acknowledge());
+}
+
+#[test]
+fn a_racing_wake_and_a_new_subscription_supersede_the_queued_paint() {
+    let signal = RefreshSignal::new();
+    let until = Instant::now() + Duration::from_secs(5);
+    signal.notify();
+    signal.queued_until(until);
+    signal.notify();
+    assert_eq!(signal.sends(), 1);
+    assert!(signal.acknowledge());
+    signal.queued_until(until);
+    let receiver = signal.subscribe();
+    signal.notify_output(&Mutex::new(None));
+    assert!(receiver.has_changed().unwrap());
+}
+
+#[test]
 fn refresh_notifications_are_coalesced_until_the_view_acknowledges() {
     let refresh = RefreshSignal::new();
     for _ in 0..10_000 {

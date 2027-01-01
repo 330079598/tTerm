@@ -259,7 +259,7 @@ unsafe fn load_set_window_composition_attribute() -> Option<SetWindowComposition
 }
 
 #[cfg(windows)]
-fn window_hwnd(window: &Window) -> Option<HWND> {
+pub(super) fn window_hwnd(window: &Window) -> Option<HWND> {
     let handle = <Window as HasWindowHandle>::window_handle(window).ok()?;
     match handle.as_raw() {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut c_void)),

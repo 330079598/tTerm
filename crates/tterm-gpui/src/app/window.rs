@@ -14,6 +14,7 @@ mod mcp_handoff;
 mod mcp_handoff_tests;
 mod mcp_read;
 mod notifications;
+mod output_frames;
 mod remote;
 pub(in crate::app) mod session;
 pub(in crate::app) mod settings;
@@ -108,6 +109,7 @@ use session::launch::startup_config;
 pub(crate) struct Prototype {
     /// The tab a shortcut flashed, and when, while the flash is still running.
     nudge: Option<(FrontTab, std::time::Instant)>,
+    output_frames: output_frames::OutputFrames,
     splits: split_state::SplitState,
     drag_layout: tabs::drag::DragLayout,
     picker: Option<tabs::picker::TabPicker>,
@@ -351,6 +353,7 @@ impl Prototype {
             overflow: Default::default(),
             drag_layout: Default::default(),
             nudge: None,
+            output_frames: output_frames::OutputFrames::default(),
             factory,
             current_title: DEFAULT_TITLE.to_string(),
             system_dark: is_dark_appearance(cx.window_appearance()),

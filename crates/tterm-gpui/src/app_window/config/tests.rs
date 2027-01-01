@@ -226,3 +226,32 @@ fn a_plan_can_ask_for_the_saved_background() {
         WindowBackgroundAppearance::MicaBackdrop
     );
 }
+
+#[test]
+fn visible_windows_panes_keep_their_cadence_and_power_protection() {
+    let defaults = gpui_kit::WindowOptions::default();
+    for platform in [Platform::Windows, Platform::MacOs, Platform::Linux] {
+        let options = plan(
+            &initial(),
+            &[],
+            None,
+            default_bounds(),
+            "com.example.gpui",
+            platform,
+        )
+        .options;
+        let expected = match platform {
+            Platform::Windows => None,
+            _ => defaults.inactive_frame_interval,
+        };
+        assert_eq!(options.inactive_frame_interval, expected);
+        assert_eq!(
+            options.low_power_frame_interval,
+            defaults.low_power_frame_interval
+        );
+        assert_eq!(
+            options.thermal_frame_interval,
+            defaults.thermal_frame_interval
+        );
+    }
+}

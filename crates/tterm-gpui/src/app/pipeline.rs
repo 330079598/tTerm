@@ -256,16 +256,26 @@ impl QueueMetrics {
 /// view acknowledges when it starts handling a frame, so sustained output
 /// cannot enqueue an unbounded stream of UI wakes.
 pub(super) struct RefreshSignal {
-    pending: AtomicBool,
+    // Idle, a posted watch notification, or the deadline for an existing
+    // window callback to pick up output directly.
+    pending: AtomicU64,
+    epoch: Instant,
     sends: AtomicU64,
     generation: watch::Sender<u64>,
 }
 
 impl RefreshSignal {
+    const IDLE: u64 = 0;
+    const POSTED: u64 = 1;
+    // A reserved callback alone must never keep an idle terminal drawing.
+    // The first parser publication clears this bit before the frame reads it.
+    const CLEAN: u64 = 1 << 63;
+
     pub(super) fn new() -> Self {
         let (generation, _receiver) = watch::channel(0_u64);
         Self {
-            pending: AtomicBool::new(false),
+            pending: AtomicU64::new(Self::IDLE),
+            epoch: Instant::now(),
             sends: AtomicU64::new(0),
             generation,
         }
@@ -273,7 +283,7 @@ impl RefreshSignal {
 
     /// Wakes the view once until it acknowledges this refresh.
     pub(super) fn notify(&self) {
-        if self.pending.swap(true, Ordering::AcqRel) {
+        if self.pending.swap(Self::POSTED, Ordering::AcqRel) == Self::POSTED {
             return;
         }
         self.sends.fetch_add(1, Ordering::Relaxed);
@@ -291,10 +301,56 @@ impl RefreshSignal {
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
 
+    /// A visible pane has already requested a paint. Leave any notification
+    /// that raced the UI task intact, even if it arrived just after the ack.
+    pub(super) fn queued_until(&self, deadline: Instant) {
+        self.reserve(deadline, 0);
+    }
+
+    /// Let the already scheduled callback check for new output without
+    /// posting a UI task for every pane between two consecutive frames.
+    pub(super) fn check_on_frame(&self, deadline: Instant) {
+        self.reserve(deadline, Self::CLEAN);
+    }
+
+    fn reserve(&self, deadline: Instant, flag: u64) {
+        let until = self.timestamp(deadline);
+        if until > Self::POSTED && until < Self::CLEAN {
+            let _ = self.pending.compare_exchange(
+                Self::IDLE,
+                until | flag,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        }
+    }
+
+    fn timestamp(&self, time: Instant) -> u64 {
+        time.saturating_duration_since(self.epoch).as_nanos() as u64
+    }
+
+    /// Only parser output can join an existing paint. Explicit refreshes,
+    /// including showing a hidden session, always go through the watch.
+    fn notify_output(&self, title: &Mutex<Option<String>>) {
+        let slot = self.pending.load(Ordering::Acquire);
+        let deadline = slot & !Self::CLEAN;
+        if deadline > Self::POSTED
+            && self.timestamp(Instant::now()) < deadline
+            && title.try_lock().is_ok_and(|title| title.is_none())
+            // Publish the new output to the frame's acquire operation. If
+            // the frame took the slot first, it may have missed this batch.
+            && self.pending.compare_exchange(slot, deadline, Ordering::AcqRel, Ordering::Acquire).is_ok()
+        {
+            return;
+        }
+        self.notify();
+    }
+
     /// Marks the pending refresh as consumed, so the next output can wake the
     /// view again.
-    pub(super) fn acknowledge(&self) {
-        self.pending.store(false, Ordering::Release);
+    pub(super) fn acknowledge(&self) -> bool {
+        let slot = self.pending.swap(Self::IDLE, Ordering::AcqRel);
+        slot != Self::IDLE && slot & Self::CLEAN == 0
     }
 
     pub(super) fn subscribe(&self) -> watch::Receiver<u64> {
@@ -303,7 +359,7 @@ impl RefreshSignal {
         // already sees output parsed while no receiver existed. Clearing the
         // slot here prevents that output's pending bit from suppressing the
         // next live notification.
-        self.pending.store(false, Ordering::Release);
+        self.pending.store(Self::IDLE, Ordering::Release);
         receiver
     }
 
@@ -436,7 +492,7 @@ impl SessionState {
     /// Wakes the view only when it can actually draw this session.
     fn publish(&self) {
         if self.visible.load(Ordering::Acquire) && self.alive.load(Ordering::Acquire) {
-            self.refresh.notify();
+            self.refresh.notify_output(&self.title);
         }
     }
 }

@@ -13,6 +13,8 @@ pub mod startup;
 pub mod state;
 pub mod theme;
 pub(crate) mod windows_backdrop;
+#[cfg(windows)]
+pub(crate) mod windows_coverage;
 
 /// The desktop platform this build targets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
