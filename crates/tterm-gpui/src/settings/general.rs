@@ -23,7 +23,6 @@ use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::services::AppServices;
 use tterm_ui::tokens::theme::Theme;
 
-mod background_throttling;
 mod choice_row;
 // The settings page mounts its confirmation and the window test looks its
 // rows up by selector, so the section is one level above `view`.
@@ -114,8 +113,6 @@ pub(crate) struct GeneralValues {
     /// Where auto-detected ZMODEM downloads are saved; empty means the
     /// platform's Downloads folder.
     pub(crate) zmodem_download_directory: String,
-    /// What a hidden window does: `"throttle"`, `"disabled"` or `"suspend"`.
-    pub(crate) background_throttling: String,
     /// Whether a restart reopens every saved connection or only active tabs.
     pub(crate) restore_all_connections: bool,
     /// Whether a restart shows each terminal tab's content from before.
@@ -144,10 +141,6 @@ impl From<&AppConfig> for GeneralValues {
             sftp_external_editor: config.sftp_external_editor.clone(),
             zmodem_auto_detect_enabled: config.zmodem_auto_detect_enabled,
             zmodem_download_directory: config.zmodem_download_directory.clone(),
-            background_throttling: background_throttling::normalize_background_throttling(
-                &config.background_throttling,
-            )
-            .to_string(),
             restore_all_connections: config.startup_session_restore_mode == "all",
             restore_terminal_content: config.restore_terminal_content,
             resume_agent_sessions: config.resume_agent_sessions,
@@ -176,14 +169,7 @@ pub(crate) struct GeneralSetting {
     restore_content_focus: FocusHandle,
     resume_agents_focus: FocusHandle,
     close_behavior_focus: FocusHandle,
-    background_throttling_focus: FocusHandle,
     tray_animation_focus: FocusHandle,
-    /// The background throttling the page opened with. The window applies the
-    /// saved policy only when it is built, so a saved value that differs asks
-    /// for a restart.
-    initial_background_throttling: String,
-    /// The message a failed restart reported, shown beside the restart row.
-    background_restart_error: Option<String>,
     /// The one path dialog the external editor and ZMODEM rows share.
     picker: path_rows::PathPicker,
     /// The SFTP transfer-limit fields, created on the first render because a
@@ -282,10 +268,6 @@ impl GeneralSetting {
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
         cx.observe(&system_integration, |_, _, cx| cx.notify())
             .detach();
-        let initial_background_throttling = background_throttling::normalize_background_throttling(
-            &config.read(cx).config().background_throttling,
-        )
-        .to_string();
         Self {
             config,
             locale,
@@ -304,10 +286,7 @@ impl GeneralSetting {
             restore_content_focus: cx.focus_handle(),
             resume_agents_focus: cx.focus_handle(),
             close_behavior_focus: cx.focus_handle(),
-            background_throttling_focus: cx.focus_handle(),
             tray_animation_focus: cx.focus_handle(),
-            initial_background_throttling,
-            background_restart_error: None,
             picker: path_rows::PathPicker::default(),
             transfer: None,
             system_integration,
@@ -350,7 +329,6 @@ impl GeneralSetting {
         self.open = false;
         self.error = None;
         self.transfer = None;
-        self.background_restart_error = None;
         self.picker.reset();
         self.maintenance.close_page();
         self.system_integration
@@ -459,10 +437,6 @@ impl GeneralSetting {
             ),
             (keys::general::BACKGROUND_TITLE, &self.close_behavior_focus),
             (keys::general::CLOSE_BEHAVIOR, &self.close_behavior_focus),
-            (
-                keys::general::BACKGROUND_THROTTLING,
-                &self.background_throttling_focus,
-            ),
             (
                 keys::general::TRAY_AGENT_ANIMATION,
                 &self.tray_animation_focus,
@@ -596,11 +570,6 @@ impl GeneralSetting {
     /// The focus stop of the ZMODEM download directory row.
     pub(crate) fn zmodem_download_focus(&self) -> &gpui_kit::FocusHandle {
         &self.zmodem_download_focus
-    }
-
-    /// The focus stop of the macOS background throttling row.
-    pub(crate) fn background_throttling_focus(&self) -> &gpui_kit::FocusHandle {
-        &self.background_throttling_focus
     }
 
     /// The focus stop of the About button.

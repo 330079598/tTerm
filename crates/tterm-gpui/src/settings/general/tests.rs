@@ -1608,25 +1608,6 @@ fn the_maintenance_titles_focus_their_buttons(cx: &mut TestAppContext) {
 
 use std::path::PathBuf;
 
-/// An editor whose maintenance backend and General writer a test owns, so the
-/// throttling row can save and restart the page without touching the machine.
-fn restart_editor(
-    cx: &mut TestAppContext,
-    backend: Arc<dyn MaintenanceBackend>,
-    writer: GeneralSettingsWriter,
-) -> (tokio::runtime::Runtime, Entity<GeneralSetting>) {
-    cx.update(gpui_kit::init);
-    cx.executor().allow_parking();
-    let runtime = runtime();
-    let config = cx.new(|_| {
-        ConfigState::with_general_settings_writer(english_config(), runtime.handle(), writer)
-    });
-    let locale = cx.new(|_| Locale::new(Language::En));
-    let setting =
-        cx.new(|cx| GeneralSetting::with_maintenance_backend(config, locale, DARK, backend, cx));
-    (runtime, setting)
-}
-
 #[gpui_kit::test]
 fn the_external_editor_row_picks_a_program_and_clears_it(cx: &mut TestAppContext) {
     let writes = Arc::new(Mutex::new(Vec::new()));
@@ -1768,112 +1749,7 @@ fn the_zmodem_switch_and_download_directory_each_save(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn background_throttling_saves_and_asks_for_a_restart(cx: &mut TestAppContext) {
-    let backend = Arc::new(FakeMaintenance::new());
-    let writes = Arc::new(Mutex::new(Vec::new()));
-    let (_runtime, setting) = restart_editor(
-        cx,
-        backend.clone(),
-        recording_general_writer(Arc::clone(&writes)),
-    );
-    let visual = show(cx, setting.clone());
-    open(visual, &setting);
-
-    visual.update(|_, cx| {
-        assert_eq!(
-            setting.read(cx).values(cx).background_throttling,
-            "throttle"
-        );
-        assert!(!setting.read(cx).background_throttling_needs_restart(cx));
-    });
-
-    visual.update(|_, cx| {
-        setting.update(cx, |setting, cx| {
-            setting.save_background_throttling("suspend", cx)
-        });
-    });
-    wait_for_save(visual, &setting);
-    visual.update(|_, cx| {
-        assert_eq!(
-            setting
-                .read(cx)
-                .config
-                .read(cx)
-                .config()
-                .background_throttling,
-            "suspend"
-        );
-        assert!(setting.read(cx).background_throttling_needs_restart(cx));
-        assert!(setting.read(cx).background_restart_error().is_none());
-    });
-
-    visual.update(|_, cx| {
-        setting.update(cx, |setting, cx| setting.restart_now(cx));
-    });
-    assert_eq!(backend.restarted(), 1);
-
-    // Saving the policy the page opened with retires the restart row.
-    visual.update(|_, cx| {
-        setting.update(cx, |setting, cx| {
-            setting.save_background_throttling("throttle", cx)
-        });
-    });
-    wait_for_save(visual, &setting);
-    visual.update(|_, cx| {
-        assert!(!setting.read(cx).background_throttling_needs_restart(cx));
-        assert!(setting.read(cx).error().is_none());
-    });
-
-    let edits = writes.lock().expect("general writes");
-    assert_eq!(edits.len(), 2);
-    assert_eq!(edits[0].background_throttling.as_deref(), Some("suspend"));
-    assert_eq!(edits[1].background_throttling.as_deref(), Some("throttle"));
-}
-
-#[gpui_kit::test]
-fn a_failed_restart_shows_its_message_beside_the_restart_row(cx: &mut TestAppContext) {
-    let backend = Arc::new(FakeMaintenance::new());
-    *backend.restart_error.lock().expect("restart error") = Some("no process control".to_string());
-    let (_runtime, setting) = restart_editor(
-        cx,
-        backend.clone(),
-        recording_general_writer(Arc::new(Mutex::new(Vec::new()))),
-    );
-    let visual = show(cx, setting.clone());
-    open(visual, &setting);
-
-    visual.update(|_, cx| {
-        setting.update(cx, |setting, cx| {
-            setting.save_background_throttling("disabled", cx)
-        });
-    });
-    wait_for_save(visual, &setting);
-    visual.update(|_, cx| {
-        setting.update(cx, |setting, cx| setting.restart_now(cx));
-    });
-    visual.update(|_, cx| {
-        assert_eq!(
-            setting.read(cx).background_restart_error(),
-            Some("no process control")
-        );
-        // The failure belongs to the restart row, not to the settings write.
-        assert!(setting.read(cx).error().is_none());
-        assert!(setting.read(cx).can_close(cx));
-    });
-
-    visual.update(|_, cx| {
-        setting.update(cx, |setting, cx| {
-            setting.save_background_throttling("throttle", cx)
-        });
-    });
-    wait_for_save(visual, &setting);
-    visual.update(|_, cx| {
-        assert!(setting.read(cx).background_restart_error().is_none());
-    });
-}
-
-#[gpui_kit::test]
-fn search_titles_focus_the_editor_zmodem_and_throttling_rows(cx: &mut TestAppContext) {
+fn search_titles_focus_the_editor_and_zmodem_rows(cx: &mut TestAppContext) {
     let (_runtime, setting) = editor(
         cx,
         english_config(),
@@ -1901,10 +1777,6 @@ fn search_titles_focus_the_editor_zmodem_and_throttling_rows(cx: &mut TestAppCon
                 (
                     keys::general::ZMODEM_DOWNLOAD_DIRECTORY,
                     page.zmodem_download_focus().clone(),
-                ),
-                (
-                    keys::general::BACKGROUND_THROTTLING,
-                    page.background_throttling_focus().clone(),
                 ),
             ]
         };

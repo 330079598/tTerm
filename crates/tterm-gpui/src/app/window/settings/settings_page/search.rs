@@ -130,11 +130,6 @@ fn items_on_platform(locale: &Locale, macos: bool, windows: bool) -> Vec<Setting
         if *title == keys::FONT_SETTINGS_LOCAL_SHELL_INTEGRATION && windows {
             continue;
         }
-        // The throttling policy only exists on macOS, where the window applies
-        // it, so the other platforms must not list a row they never render.
-        if *title == keys::general::BACKGROUND_THROTTLING && !macos {
-            continue;
-        }
         if SYSTEM_INTEGRATION_ENTRIES.contains(title) && !(macos || windows) {
             continue;
         }
@@ -346,13 +341,13 @@ mod tests {
     }
 
     #[test]
-    fn background_throttling_is_only_searchable_on_macos() {
+    fn webview_throttling_is_not_offered_in_native_windows() {
         use tterm_core::i18n::language::Language;
 
         let locale = Locale::new(Language::En);
         let title = text(&locale, keys::general::BACKGROUND_THROTTLING);
         assert!(
-            items_on_platform(&locale, true, false)
+            !items_on_platform(&locale, true, false)
                 .iter()
                 .any(|item| item.title == title)
         );

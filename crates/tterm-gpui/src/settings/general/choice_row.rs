@@ -31,7 +31,6 @@ pub(super) enum Choice {
     SftpStartDirectory(SftpStartDirectory),
     ExternalUpload(&'static str),
     CloseBehavior(CloseBehavior),
-    BackgroundThrottling(&'static str),
 }
 
 /// A labelled row whose control is one of several choice buttons.

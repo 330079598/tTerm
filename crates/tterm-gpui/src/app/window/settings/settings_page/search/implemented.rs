@@ -720,11 +720,6 @@ pub(super) const IMPLEMENTED: &[(&str, TranslationKey, Option<TranslationKey>)] 
     ),
     (
         GENERAL_PAGE_VALUE,
-        keys::general::BACKGROUND_THROTTLING,
-        Some(keys::general::BACKGROUND_THROTTLING_DESC),
-    ),
-    (
-        GENERAL_PAGE_VALUE,
         keys::system_integration::TITLE,
         Some(keys::system_integration::DESCRIPTION),
     ),

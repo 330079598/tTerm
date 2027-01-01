@@ -430,14 +430,6 @@ impl GeneralSetting {
             },
             cx,
         ));
-        // The throttling policy is applied when the window is built, so it is
-        // only offered, and only needs its restart row, on macOS.
-        if cfg!(target_os = "macos") {
-            section = section.child(self.background_throttling_row(values, cx));
-            if self.background_throttling_needs_restart(cx) {
-                section = section.child(self.background_restart_row(cx));
-            }
-        }
         section.test_support()
     }
 
@@ -578,7 +570,6 @@ impl GeneralSetting {
                 cx,
             ),
             Choice::CloseBehavior(behavior) => self.save_close_behavior(behavior, cx),
-            Choice::BackgroundThrottling(mode) => self.save_background_throttling(mode, cx),
         }
     }
 
