@@ -9,6 +9,8 @@ use regress::{Flags, Regex};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod builtin;
+
 /// Palette values keyed by the frontend's sixteen terminal color names.
 pub type HighlightPalette = HashMap<String, String>;
 /// One configured highlight rule.
@@ -50,6 +52,7 @@ pub struct HighlightSet {
 #[derive(Clone, Debug)]
 pub struct CompiledHighlightRule {
     regex: Regex,
+    ascii: Option<builtin::Matcher>,
     pub foreground: Option<String>,
     pub background: Option<String>,
 }
@@ -101,6 +104,9 @@ const XTERM: [(&str, &str); 16] = [
     ("brightCyan", "#34e2e2"),
     ("brightWhite", "#eeeeec"),
 ];
+const ERRORS: &str = r"errors?|fail(?:ed|ure|s)?|fatal|denied|refused|panic(?:ked)?|critical";
+const WARNINGS: &str = r"warn(?:ing|ings)?|timeout|timed out|deprecated";
+const SUCCESS: &str = r"success(?:ful|fully)?|succeeded|passed";
 const IPV4_PATTERN: &str = r"(?<![\w.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?:/(?:3[0-2]|[12]?\d))?(?![\w]|\.\d)";
 const IPV6_PATTERN: &str = r"(?<![\w:])(?=[\da-f:]*\d)(?:(?:[\da-f]{1,4}:){7}[\da-f]{1,4}|(?:[\da-f]{1,4}:){1,7}:|(?:[\da-f]{1,4}:){1,6}:[\da-f]{1,4}|(?:[\da-f]{1,4}:){1,5}(?::[\da-f]{1,4}){1,2}|(?:[\da-f]{1,4}:){1,4}(?::[\da-f]{1,4}){1,3}|(?:[\da-f]{1,4}:){1,3}(?::[\da-f]{1,4}){1,4}|(?:[\da-f]{1,4}:){1,2}(?::[\da-f]{1,4}){1,5}|[\da-f]{1,4}:(?::[\da-f]{1,4}){1,6}|:(?::[\da-f]{1,4}){1,7})(?:/\d{1,3})?(?![\w:])";
 const MAC_PATTERN: &str = r"(?<![\w:-])(?:[\da-f]{2}(?::[\da-f]{2}){5}|[\da-f]{2}(?:-[\da-f]{2}){5}|[\da-f]{4}\.[\da-f]{4}\.[\da-f]{4})(?![\w:-])";
@@ -122,24 +128,9 @@ pub fn builtin_highlight_set() -> HighlightSet {
         id: "builtin".into(),
         name: String::new(),
         rules: vec![
-            builtin_rule(
-                "builtin-errors",
-                r"errors?|fail(?:ed|ure|s)?|fatal|denied|refused|panic(?:ked)?|critical",
-                "red",
-                true,
-            ),
-            builtin_rule(
-                "builtin-warnings",
-                r"warn(?:ing|ings)?|timeout|timed out|deprecated",
-                "yellow",
-                true,
-            ),
-            builtin_rule(
-                "builtin-success",
-                r"success(?:ful|fully)?|succeeded|passed",
-                "green",
-                true,
-            ),
+            builtin_rule("builtin-errors", ERRORS, "red", true),
+            builtin_rule("builtin-warnings", WARNINGS, "yellow", true),
+            builtin_rule("builtin-success", SUCCESS, "green", true),
             builtin_rule("builtin-ipv4", IPV4_PATTERN, "cyan", false),
             builtin_rule("builtin-ipv6", IPV6_PATTERN, "cyan", false),
             builtin_rule("builtin-mac", MAC_PATTERN, "magenta", false),
@@ -217,6 +208,7 @@ pub fn compile_highlight_set(
             }
             Some(CompiledHighlightRule {
                 regex: Regex::with_flags(&source(rule), flags(rule)).ok()?,
+                ascii: builtin::Matcher::compile(rule),
                 foreground,
                 background,
             })
@@ -225,23 +217,20 @@ pub fn compile_highlight_set(
 }
 /// Finds non-overlapping spans, with earlier rules taking precedence.
 pub fn match_highlights(text: &str, rules: &[CompiledHighlightRule]) -> Vec<HighlightSpan> {
-    let input: Vec<u16> = text.encode_utf16().take(MAX_HIGHLIGHT_TEXT).collect();
+    let mut ascii = None;
+    let mut utf16 = None;
     let mut accepted = Vec::new();
     for rule in rules {
         if accepted.len() >= MAX_SPANS_PER_LINE {
             break;
         }
-        for matched in rule.regex.find_from_ucs2(&input, 0) {
-            if matched.start() == matched.end() {
-                continue;
-            }
-            let start = matched.start();
-            let end = matched.end();
-            if accepted
-                .iter()
-                .any(|span: &HighlightSpan| start < span.end && span.start < end)
+        let mut accept = |start: usize, end: usize| {
+            if start == end
+                || accepted
+                    .iter()
+                    .any(|span: &HighlightSpan| start < span.end && span.start < end)
             {
-                continue;
+                return true;
             }
             accepted.push(HighlightSpan {
                 start,
@@ -249,8 +238,22 @@ pub fn match_highlights(text: &str, rules: &[CompiledHighlightRule]) -> Vec<High
                 foreground: rule.foreground.clone(),
                 background: rule.background.clone(),
             });
-            if accepted.len() >= MAX_SPANS_PER_LINE {
-                break;
+            accepted.len() < MAX_SPANS_PER_LINE
+        };
+        if let Some(matcher) = &rule.ascii
+            && let Some(text) = ascii.get_or_insert_with(|| builtin::input(text)).as_deref()
+        {
+            matcher.scan(text, &rule.regex, accept);
+        } else {
+            let input = utf16.get_or_insert_with(|| {
+                text.encode_utf16()
+                    .take(MAX_HIGHLIGHT_TEXT)
+                    .collect::<Vec<_>>()
+            });
+            for matched in rule.regex.find_from_ucs2(input, 0) {
+                if !accept(matched.start(), matched.end()) {
+                    break;
+                }
             }
         }
     }
@@ -280,14 +283,6 @@ fn cell_plain(cell: &Cell) -> bool {
         && matches!(cell.background, Color::Named(NamedColor::Background))
         && !cell.attributes.inverse
 }
-fn cell_text(cell: &Cell) -> String {
-    let mut text = String::new();
-    text.push(if cell.ch == '\t' { ' ' } else { cell.ch });
-    if let Some(extenders) = &cell.zerowidth {
-        text.extend(extenders.iter().copied());
-    }
-    text
-}
 /// Reads visible rows as one wrapped text and removes trailing blank cells.
 pub fn read_cell_text(
     snapshot: &Snapshot,
@@ -295,63 +290,58 @@ pub fn read_cell_text(
     end_row: usize,
     max_length: usize,
 ) -> CellText {
+    let capacity = end_row
+        .min(snapshot.line_count())
+        .saturating_sub(start_row)
+        .saturating_mul(snapshot.grid().columns)
+        .min(max_length);
     let mut result = CellText {
-        text: String::new(),
-        rows: Vec::new(),
-        columns: Vec::new(),
-        widths: Vec::new(),
-        plain: Vec::new(),
+        text: String::with_capacity(capacity),
+        rows: Vec::with_capacity(capacity),
+        columns: Vec::with_capacity(capacity),
+        widths: Vec::with_capacity(capacity),
+        plain: Vec::with_capacity(capacity),
     };
     let mut content_len = 0;
-    let mut text_units = 0;
+    let mut content_bytes = 0;
     for row_index in start_row..end_row.min(snapshot.line_count()) {
         let Some(row) = snapshot.row(row_index) else {
             break;
         };
         for (column, cell) in row.cells().iter().enumerate() {
-            if text_units >= max_length {
+            if result.rows.len() >= max_length {
                 break;
             }
             if cell.attributes.wide_spacer {
                 continue;
             }
-            let chars = cell_text(cell);
-            let units = if chars.is_empty() {
-                " ".to_string()
-            } else {
-                chars
-            };
+            let ch = if cell.ch == '\t' { ' ' } else { cell.ch };
+            result.text.push(ch);
+            let mut units = ch.len_utf16();
+            if let Some(extenders) = &cell.zerowidth {
+                for &extender in extenders.iter() {
+                    result.text.push(extender);
+                    units += extender.len_utf16();
+                }
+            }
             let width = if cell.attributes.wide { 2 } else { 1 };
-            for _ in units.encode_utf16() {
+            for _ in 0..units {
                 result.rows.push(row_index);
                 result.columns.push(column);
                 result.widths.push(width);
                 result.plain.push(cell_plain(cell));
             }
-            result.text.push_str(&units);
-            let added_units = units.encode_utf16().count();
-            text_units += added_units;
             if !cell.is_blank() || cell.zerowidth.is_some() {
-                content_len = text_units;
+                content_len = result.rows.len();
+                content_bytes = result.text.len();
             }
         }
     }
-    let mut truncate = result.text.len();
-    let mut units = 0;
-    for (index, character) in result.text.char_indices() {
-        let next = units + character.len_utf16();
-        if next > content_len {
-            truncate = index;
-            break;
-        }
-        units = next;
-    }
-    result.text.truncate(truncate);
-    let length = result.text.encode_utf16().count();
-    result.rows.truncate(length);
-    result.columns.truncate(length);
-    result.widths.truncate(length);
-    result.plain.truncate(length);
+    result.text.truncate(content_bytes);
+    result.rows.truncate(content_len);
+    result.columns.truncate(content_len);
+    result.widths.truncate(content_len);
+    result.plain.truncate(content_len);
     result
 }
 /// Maps UTF-16 spans to row segments, skipping cells already colored by the program.

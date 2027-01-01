@@ -70,6 +70,117 @@ fn builtin(text: &str) -> Vec<String> {
     matched(text, builtin_highlight_set().rules)
 }
 
+/// The JS matcher is the reference for both offsets and rule precedence.
+fn reference(text: &str, rules: &[CompiledHighlightRule]) -> Vec<HighlightSpan> {
+    let input: Vec<_> = text.encode_utf16().take(MAX_HIGHLIGHT_TEXT).collect();
+    let mut spans = Vec::new();
+    for rule in rules {
+        for m in rule.regex.find_from_ucs2(&input, 0) {
+            if spans.len() == MAX_SPANS_PER_LINE {
+                break;
+            }
+            if m.start() < m.end()
+                && !spans
+                    .iter()
+                    .any(|s: &HighlightSpan| m.start() < s.end && s.start < m.end())
+            {
+                spans.push(HighlightSpan {
+                    start: m.start(),
+                    end: m.end(),
+                    foreground: rule.foreground.clone(),
+                    background: rule.background.clone(),
+                });
+            }
+        }
+    }
+    spans.sort_by_key(|span| span.start);
+    spans
+}
+
+#[test]
+fn builtins_preserve_js_matches_at_boundaries_and_the_utf16_limit() {
+    let mut set = builtin_highlight_set();
+    set.rules.insert(
+        0,
+        rule(|r| {
+            r.pattern = r"(?<=x)ERROR|error timeout|(\w+) \1".into();
+            r.kind = "regex".into();
+            r.background = Some("blue".into());
+        }),
+    );
+    let rules = compile_highlight_set(&set, &palette());
+    let tokens = [
+        "ERROR",
+        "errors",
+        "fails",
+        "failures",
+        "failed",
+        "fatal",
+        "refused",
+        "panicked",
+        "critical",
+        "WARNINGS",
+        "timed out",
+        "timeout",
+        "deprecated",
+        "passed",
+        "successfully",
+        "succeeded",
+        "success",
+        "10.0.0.1/32",
+        "10.0.0.1/33",
+        "1.2.3.4.5",
+        "2001:db8::1/64",
+        "::2",
+        "00-11-22-33-44-55",
+        "abcd.0000.ffff",
+        "52:54:00:ab:cd:ef",
+        "2001:db8:0:0:0:0:2:1",
+        "error timeout",
+        "foo foo",
+    ];
+    for edge in [
+        "", "x", "_", "0", ".", "-", ":", "/", " ", "\t", "\n", "中", "😀", "ſ",
+    ] {
+        for token in tokens {
+            let text = format!("{edge}{token}{edge}");
+            assert_eq!(
+                match_highlights(&text, &rules),
+                reference(&text, &rules),
+                "{text:?}"
+            );
+        }
+    }
+    for text in [
+        "a\t\t10.0.0.1:22  ::2\nabcd.0000.ffff\r52-54-00-AB-CD-EF  x10.2.3.4".into(),
+        "  10.0.0.1,10.2.3.4 [2001:db8::1]:8080 1.2.3.4.5  timeout ".into(),
+        "error warn success 1.2.3.4 ".repeat(25),
+        format!("{} ERRORx", " ".repeat(MAX_HIGHLIGHT_TEXT - 6)),
+        format!("{}ERROR😀", " ".repeat(MAX_HIGHLIGHT_TEXT - 6)),
+        "发生error了 成功 passed 😀 10.2.3.4 timeout".into(),
+        "超时ERROR：10.1.2.3，失败timeout。警告 WARN，timed中out timed　out".into(),
+        "成功success错误 ２００１：db8::1，::2　abcd.0000.ffff、10.2.3.4/24".into(),
+        format!("{}ERRORx", "中".repeat(MAX_HIGHLIGHT_TEXT - 5)),
+        format!("{}ſuccess", "中".repeat(MAX_HIGHLIGHT_TEXT - 7)),
+    ] {
+        assert_eq!(match_highlights(&text, &rules), reference(&text, &rules));
+    }
+}
+
+#[test]
+fn editing_a_builtin_keeps_its_custom_matching_semantics() {
+    let mut set = builtin_highlight_set();
+    set.rules[0].case_sensitive = true;
+    set.rules[1].whole_word = false;
+    set.rules[2].pattern = r"(?<=Z)success".into();
+    set.rules[3].pattern = r"(?<=@)host".into();
+    set.rules[4].kind = "keyword".into();
+    set.rules[5].pattern = r"(foo)\1".into();
+    let rules = compile_highlight_set(&set, &palette());
+    let text = "ERROR error swarning Zsuccess @host ::1 foofoo";
+    assert_eq!(match_highlights(text, &rules), reference(text, &rules));
+}
+
 #[test]
 fn js_whole_word_and_ascii_semantics() {
     assert_eq!(
