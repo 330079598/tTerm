@@ -24,12 +24,14 @@ tTerm 必须处于运行状态，窗口可以留在后台或最小化。默认�
 
 ## 连接客户端
 
+其他支持 MCP stdio 的 Agent 也可以通过 **复制配置** 接入。新配置使用 `tTerm`，已有的 `tterm` 条目会保留原名。
+
 你可以在 **一键设置** 区域点击 **添加** 把 tTerm 加入检测到的客户端，也可以点击 **复制配置** 把片段粘贴到客户端配置中。两者都使用稳定的桥接路径和 `--mcp` 参数：
 
 ```json
 {
   "mcpServers": {
-    "tterm": {
+    "tTerm": {
       "command": "/home/you/.tterm/bin/tterm-mcp",
       "args": ["--mcp"]
     }
@@ -49,9 +51,9 @@ tTerm 必须处于运行状态，窗口可以留在后台或最小化。默认�
 
 ## 一键设置
 
-**一键设置** 区域只列出此电脑上检测到的客户端：Claude Code、Codex、Cursor、OpenCode、pi 和 Antigravity CLI。点击 **添加** 写入该客户端的用户级配置，或点击 **移除** 只删除 `tterm` 条目。文件中的其他服务器和设置保持不变；修改前会把原文件备份为 `<file>.tterm-bak`。不会修改项目级客户端配置。
+**一键设置** 区域只列出此电脑上检测到的客户端：Claude Code、Codex、Cursor、OpenCode、pi 和 Antigravity CLI。点击 **添加** 写入该客户端的用户级配置，或点击 **移除** 只删除 `tTerm` 条目。文件中的其他服务器和设置保持不变；修改前会把原文件备份为 `<file>.tterm-bak`。不会修改项目级客户端配置。
 
-- Claude Code 在 CLI 可用时运行 `claude mcp add --scope user --transport stdio tterm -- <bridge> --mcp`，否则编辑 `~/.claude.json`。移除时使用 `claude mcp remove tterm --scope user` 或同一个文件。
+- Claude Code 在 CLI 可用时运行 `claude mcp add --scope user --transport stdio tTerm -- <bridge> --mcp`，否则编辑 `~/.claude.json`。移除时使用 `claude mcp remove tTerm --scope user` 或同一个文件。
 - Codex 编辑 `$CODEX_HOME/config.toml` 或 `~/.codex/config.toml`，保留注释和其他表，CLI 可用时也使用 `codex mcp` 命令。
 - Cursor 编辑 `~/.cursor/mcp.json`，并写入 `"type": "stdio"`。
 - OpenCode 编辑全局 OpenCode 配置目录下的 `opencode.json` 或已有的 `opencode.jsonc`；新文件和 V2 文件使用当前的 V2 `mcp.servers` 结构，V1 文件沿用旧的直接 `mcp` 结构。如果文件包含 JSONC 注释，tTerm 会拒绝重写，并请你自行添加条目，以免丢失注释。
@@ -73,7 +75,7 @@ tTerm 必须处于运行状态，窗口可以留在后台或最小化。默认�
 ```json
 {
   "mcpServers": {
-    "tterm": {
+    "tTerm": {
       "command": "/home/you/.tterm/bin/tterm-mcp",
       "args": ["--mcp", "--read-only", "--group", "staging"]
     }
@@ -83,7 +85,7 @@ tTerm 必须处于运行状态，窗口可以留在后台或最小化。默认�
 
 ### 失效的桥接路径
 
-当已配置的 `tterm` 条目命令不是当前稳定桥接路径、桥接文件缺失，或 Unix 桥接脚本指向的可执行文件已不存在时，该条目会显示为失效。设置区域会为这个客户端显示警告和 **修复** 按钮。修复会刷新稳定桥接，并只把失效的 `tterm` 条目改写为稳定路径，不影响其他服务器。tTerm 在启动时会刷新桥接本身，但不会自动改写客户端配置文件。
+当已配置的 `tTerm` 条目命令不是当前稳定桥接路径、桥接文件缺失，或 Unix 桥接脚本指向的可执行文件已不存在时，该条目会显示为失效。设置区域会为这个客户端显示警告和 **修复** 按钮。修复会刷新稳定桥接，并只把失效的 `tTerm` 条目改写为稳定路径，不影响其他服务器。tTerm 在启动时会刷新桥接本身，但不会自动改写客户端配置文件。
 
 ## 授权与访问级别
 

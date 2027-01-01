@@ -17,8 +17,25 @@ use crate::agents::integration::json::{self, Json, Object};
 /// What a client's config currently says about tTerm.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct ClientRead {
-    pub(super) configured: bool,
+    pub(super) name: Option<&'static str>,
     pub(super) command: Option<String>,
+}
+
+// Keep existing names so that repairs preserve client permissions tied to the key.
+fn server_name(contains: impl Fn(&str) -> bool) -> &'static str {
+    if !contains(SERVER_NAME) && contains(super::LEGACY_SERVER_NAME) {
+        super::LEGACY_SERVER_NAME
+    } else {
+        SERVER_NAME
+    }
+}
+
+fn json_name(servers: &Object) -> &'static str {
+    server_name(|key| servers.contains_key(key))
+}
+
+fn toml_name(servers: &Table) -> &'static str {
+    server_name(|key| servers.contains_key(key))
 }
 
 /// Reads whether the client already has a tTerm entry and its command.
@@ -93,7 +110,8 @@ fn mcp_servers_read(object: &Object, path: &Path) -> Result<ClientRead, String> 
             path.display()
         ));
     };
-    let Some(entry) = servers.get(SERVER_NAME) else {
+    let name = json_name(servers);
+    let Some(entry) = servers.get(name) else {
         return Ok(ClientRead::default());
     };
     let command = match entry {
@@ -104,7 +122,7 @@ fn mcp_servers_read(object: &Object, path: &Path) -> Result<ClientRead, String> 
         _ => None,
     };
     Ok(ClientRead {
-        configured: true,
+        name: Some(name),
         command,
     })
 }
@@ -122,7 +140,7 @@ fn write_mcp_servers(env: &SetupEnvironment, client: McpClient, shim: &str) -> R
             path.display()
         ));
     };
-    servers.insert(SERVER_NAME.to_string(), server_entry(client, shim));
+    servers.insert(json_name(servers).to_string(), server_entry(client, shim));
     if next != current {
         json::write_object(&path, &next)?;
     }
@@ -137,7 +155,7 @@ fn remove_mcp_servers(env: &SetupEnvironment, client: McpClient) -> Result<(), S
     let mut next = read_object_for_edit(&path)?.1;
     let removed = match next.get_mut("mcpServers") {
         None => false,
-        Some(Json::Object(servers)) => servers.shift_remove(SERVER_NAME).is_some(),
+        Some(Json::Object(servers)) => servers.shift_remove(json_name(servers)).is_some(),
         Some(_) => {
             return Err(format!(
                 "{}: \"mcpServers\" must be a JSON object.",
@@ -166,7 +184,8 @@ fn read_toml(env: &SetupEnvironment) -> Result<ClientRead, String> {
             path.display()
         ));
     };
-    let Some(entry) = servers.get(SERVER_NAME) else {
+    let name = toml_name(servers);
+    let Some(entry) = servers.get(name) else {
         return Ok(ClientRead::default());
     };
     let command = entry
@@ -175,7 +194,7 @@ fn read_toml(env: &SetupEnvironment) -> Result<ClientRead, String> {
         .and_then(Item::as_str)
         .map(str::to_string);
     Ok(ClientRead {
-        configured: true,
+        name: Some(name),
         command,
     })
 }
@@ -202,7 +221,7 @@ fn write_toml(env: &SetupEnvironment, shim: &str) -> Result<(), String> {
     let mut args = Array::new();
     args.push("--mcp");
     entry.insert("args", toml_edit::value(args));
-    servers.insert(SERVER_NAME, Item::Table(entry));
+    servers.insert(toml_name(servers), Item::Table(entry));
     let next = document.to_string();
     if previous.as_deref() != Some(next.as_str()) {
         write_text_with_backup(&path, previous.as_deref(), &next)?;
@@ -219,7 +238,7 @@ fn remove_toml(env: &SetupEnvironment) -> Result<(), String> {
     let removed = match document.get_mut("mcp_servers") {
         None => false,
         Some(item) => match item.as_table_mut() {
-            Some(servers) => servers.remove(SERVER_NAME).is_some(),
+            Some(servers) => servers.remove(toml_name(servers)).is_some(),
             None => {
                 return Err(format!(
                     "{}: \"mcp_servers\" must be a table.",
@@ -319,16 +338,18 @@ fn opencode_read_object(object: &Object, path: &Path) -> Result<ClientRead, Stri
                 path.display()
             ));
         };
-        if let Some(entry) = servers.get(SERVER_NAME) {
+        let name = json_name(servers);
+        if let Some(entry) = servers.get(name) {
             return Ok(ClientRead {
-                configured: true,
+                name: Some(name),
                 command: opencode_entry_command(entry),
             });
         }
     }
-    if let Some(entry) = mcp.get(SERVER_NAME) {
+    let name = json_name(mcp);
+    if let Some(entry) = mcp.get(name) {
         return Ok(ClientRead {
-            configured: true,
+            name: Some(name),
             command: opencode_entry_command(entry),
         });
     }
@@ -387,7 +408,7 @@ fn write_opencode(env: &SetupEnvironment, shim: &str) -> Result<(), String> {
     // a V2 timeout, do not.
     let use_v1 = !has_servers && mcp.values().any(looks_like_opencode_server);
     if use_v1 {
-        mcp.insert(SERVER_NAME.to_string(), opencode_entry(shim, true));
+        mcp.insert(json_name(mcp).to_string(), opencode_entry(shim, true));
     } else {
         let servers_item = mcp
             .entry("servers".to_string())
@@ -398,7 +419,7 @@ fn write_opencode(env: &SetupEnvironment, shim: &str) -> Result<(), String> {
                 path.display()
             ));
         };
-        servers.insert(SERVER_NAME.to_string(), opencode_entry(shim, false));
+        servers.insert(json_name(servers).to_string(), opencode_entry(shim, false));
     }
     if next != current {
         json::write_object(&path, &next)?;
@@ -418,7 +439,7 @@ fn remove_opencode(env: &SetupEnvironment) -> Result<(), String> {
     let mut removed = false;
     match mcp.get_mut("servers") {
         Some(Json::Object(servers)) => {
-            removed = servers.shift_remove(SERVER_NAME).is_some();
+            removed = servers.shift_remove(json_name(servers)).is_some();
         }
         Some(_) => {
             return Err(format!(
@@ -428,8 +449,9 @@ fn remove_opencode(env: &SetupEnvironment) -> Result<(), String> {
         }
         None => {}
     }
-    if matches!(mcp.get(SERVER_NAME), Some(Json::Object(_))) {
-        removed |= mcp.shift_remove(SERVER_NAME).is_some();
+    let name = json_name(mcp);
+    if matches!(mcp.get(name), Some(Json::Object(_))) {
+        removed |= mcp.shift_remove(name).is_some();
     }
     if removed {
         json::write_object(&path, &next)?;

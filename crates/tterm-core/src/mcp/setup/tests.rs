@@ -207,7 +207,7 @@ fn json_add_preserves_other_servers_and_removal_deletes_only_ours() {
     add_client_in(&fixture.env, &fixture.exe, McpClient::Cursor).expect("add cursor");
     let value = json_file(&path);
     let shim = bridge::stable_bridge_path(&fixture.env).expect("stable path");
-    let server = &value["mcpServers"]["tterm"];
+    let server = &value["mcpServers"]["tTerm"];
     assert_eq!(server["type"], "stdio");
     assert_eq!(server["command"], shim.to_string_lossy().as_ref());
     assert_eq!(server["args"], serde_json::json!(["--mcp"]));
@@ -218,7 +218,7 @@ fn json_add_preserves_other_servers_and_removal_deletes_only_ours() {
     let value = json_file(&path);
     assert_eq!(value["theme"], "dark");
     assert_eq!(value["mcpServers"]["other"]["command"], "/bin/other");
-    assert!(value["mcpServers"].get("tterm").is_none());
+    assert!(value["mcpServers"].get("tTerm").is_none());
 }
 
 #[test]
@@ -246,9 +246,9 @@ fn toml_add_preserves_comments_and_other_servers() {
     let document: toml_edit::DocumentMut = text.parse().expect("valid TOML");
     let shim = bridge::stable_bridge_path(&fixture.env).expect("stable path");
     let servers = document["mcp_servers"].as_table().expect("servers table");
-    assert_eq!(servers["tterm"]["command"].as_str(), shim.to_str());
+    assert_eq!(servers["tTerm"]["command"].as_str(), shim.to_str());
     assert_eq!(
-        servers["tterm"]["args"]
+        servers["tTerm"]["args"]
             .as_array()
             .expect("args")
             .iter()
@@ -264,7 +264,7 @@ fn toml_add_preserves_comments_and_other_servers() {
     assert!(text.contains("[mcp_servers.other]"), "{text}");
     let document: toml_edit::DocumentMut = text.parse().expect("valid TOML after remove");
     let servers = document["mcp_servers"].as_table().expect("servers table");
-    assert!(servers.get("tterm").is_none());
+    assert!(servers.get("tTerm").is_none());
     assert!(servers.get("other").is_some());
 }
 
@@ -279,12 +279,12 @@ fn opencode_writes_v2_for_a_new_file_and_preserves_other_servers() {
     );
     let shim = bridge::stable_bridge_path(&fixture.env).expect("stable path");
     let value = json_file(&path);
-    let entry = &value["mcp"]["servers"]["tterm"];
+    let entry = &value["mcp"]["servers"]["tTerm"];
     assert_eq!(entry["type"], "local");
     assert_eq!(entry["command"][0], shim.to_string_lossy().as_ref());
     assert_eq!(entry["command"][1], "--mcp");
     assert!(entry.get("enabled").is_none());
-    assert!(value["mcp"].get("tterm").is_none());
+    assert!(value["mcp"].get("tTerm").is_none());
 
     let mut value = value;
     value["mcp"]["servers"]["other"] = serde_json::json!({
@@ -298,7 +298,7 @@ fn opencode_writes_v2_for_a_new_file_and_preserves_other_servers() {
 
     remove_client_in(&fixture.env, McpClient::OpenCode).expect("remove opencode");
     let value = json_file(&path);
-    assert!(value["mcp"]["servers"].get("tterm").is_none());
+    assert!(value["mcp"]["servers"].get("tTerm").is_none());
     assert_eq!(value["mcp"]["servers"]["other"]["command"][0], "/bin/other");
 }
 
@@ -317,8 +317,28 @@ fn opencode_writes_v2_when_mcp_has_settings_but_no_direct_servers() {
     add_client_in(&fixture.env, &fixture.exe, McpClient::OpenCode).expect("add opencode");
     let value = json_file(&path);
     assert_eq!(value["mcp"]["timeout"], 30000);
-    assert!(value["mcp"]["servers"]["tterm"].is_object());
-    assert!(value["mcp"].get("tterm").is_none());
+    assert!(value["mcp"]["servers"]["tTerm"].is_object());
+    assert!(value["mcp"].get("tTerm").is_none());
+}
+
+#[test]
+fn legacy_codex_name_survives_repair_without_creating_a_second_server() {
+    let fixture = Fixture::new();
+    let client = McpClient::Codex;
+    let path = fixture.write_config(client, "[mcp_servers.tterm]\ncommand = '/old/app'\n");
+    repair_client_in(&fixture.env, &fixture.exe, client).expect("repair legacy server");
+    let text = fs::read_to_string(&path).expect("read repaired config");
+    let document: toml_edit::DocumentMut = text.parse().expect("valid TOML");
+    let servers = document["mcp_servers"].as_table().expect("servers");
+    let shim = bridge::stable_bridge_path(&fixture.env).expect("bridge");
+    assert_eq!(servers["tterm"]["command"].as_str(), shim.to_str());
+    assert!(!servers.contains_key("tTerm"));
+    remove_client_in(&fixture.env, client).expect("remove legacy server");
+    assert!(
+        !fs::read_to_string(path)
+            .expect("read config")
+            .contains("tterm")
+    );
 }
 
 #[test]
@@ -386,12 +406,12 @@ fn paths_with_spaces_survive_json_toml_and_the_snippet_as_one_argument() {
 
     add_client_in(&fixture.env, &fixture.exe, McpClient::Cursor).expect("add cursor");
     let cursor = json_file(&fixture.config(McpClient::Cursor));
-    assert_eq!(cursor["mcpServers"]["tterm"]["command"], shim_text.as_str());
+    assert_eq!(cursor["mcpServers"]["tTerm"]["command"], shim_text.as_str());
 
     add_client_in(&fixture.env, &fixture.exe, McpClient::Codex).expect("add codex");
     let text = fs::read_to_string(fixture.config(McpClient::Codex)).expect("codex toml");
     let document: toml_edit::DocumentMut = text.parse().expect("valid TOML");
-    let table = &document["mcp_servers"]["tterm"];
+    let table = &document["mcp_servers"]["tTerm"];
     assert_eq!(table["command"].as_str(), Some(shim_text.as_str()));
     let args = table["args"].as_array().expect("args");
     assert_eq!(args.len(), 1);
@@ -399,16 +419,16 @@ fn paths_with_spaces_survive_json_toml_and_the_snippet_as_one_argument() {
 
     add_client_in(&fixture.env, &fixture.exe, McpClient::OpenCode).expect("add opencode");
     let opencode = json_file(&fixture.config(McpClient::OpenCode));
-    let command = &opencode["mcp"]["servers"]["tterm"]["command"];
+    let command = &opencode["mcp"]["servers"]["tTerm"]["command"];
     assert_eq!(command.as_array().map(Vec::len), Some(2));
     assert_eq!(command[0], shim_text.as_str());
     assert_eq!(command[1], "--mcp");
 
     let snippet = configuration_snippet(&shim).expect("snippet");
     let value: serde_json::Value = serde_json::from_str(&snippet).expect("valid snippet");
-    assert_eq!(value["mcpServers"]["tterm"]["command"], shim_text.as_str());
+    assert_eq!(value["mcpServers"]["tTerm"]["command"], shim_text.as_str());
     assert_eq!(
-        value["mcpServers"]["tterm"]["args"],
+        value["mcpServers"]["tTerm"]["args"],
         serde_json::json!(["--mcp"])
     );
 }
@@ -442,7 +462,7 @@ fn cli_add_passes_the_shim_and_mcp_as_separate_arguments() {
             "user",
             "--transport",
             "stdio",
-            "tterm",
+            "tTerm",
             "--",
             shim.to_str().expect("shim UTF-8"),
             "--mcp",

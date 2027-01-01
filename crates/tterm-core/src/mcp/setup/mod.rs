@@ -18,8 +18,9 @@ use std::path::{Path, PathBuf};
 pub use bridge::configuration_snippet;
 pub(super) use env::SetupEnvironment;
 
-/// The MCP server name written into every client configuration.
-pub const SERVER_NAME: &str = "tterm";
+/// The MCP server name used for new client configurations.
+pub const SERVER_NAME: &str = "tTerm";
+const LEGACY_SERVER_NAME: &str = "tterm";
 
 /// The AI clients one-click setup knows how to configure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -81,7 +82,7 @@ pub struct ClientSetupStatus {
     pub client: McpClient,
     /// Whether the client is installed or has run on this computer.
     pub detected: bool,
-    /// Whether the client already has a tterm server entry.
+    /// Whether the client already has a tTerm server entry.
     pub configured: bool,
     /// Whether that entry points at an old or missing bridge.
     pub stale: bool,
@@ -166,7 +167,7 @@ fn setup_status_in(env: &SetupEnvironment) -> Result<SetupStatus, String> {
             Ok(read) => (Some(read), None),
             Err(error) => (None, Some(error)),
         };
-        let configured = read.as_ref().is_some_and(|read| read.configured);
+        let configured = read.as_ref().is_some_and(|read| read.name.is_some());
         let command = read.and_then(|read| read.command);
         let stale = configured && (command.as_deref() != Some(bridge_text.as_ref()) || broken_shim);
         clients.push(ClientSetupStatus {

@@ -2,8 +2,8 @@
 //! shell.
 
 use super::McpClient;
-use super::SERVER_NAME;
 use super::SetupEnvironment;
+use super::edits;
 
 /// Runs the client's add command when its CLI is available.
 pub(super) fn try_add(
@@ -13,7 +13,11 @@ pub(super) fn try_add(
 ) -> Option<Result<(), String>> {
     let program_name = cli_program(client)?;
     let program = env.find_program(program_name)?;
-    let args = add_args(client, shim);
+    let name = edits::read_client(env, client)
+        .ok()?
+        .name
+        .unwrap_or(super::SERVER_NAME);
+    let args = add_args(client, shim, name);
     Some(run(&program, program_name, &args))
 }
 
@@ -21,7 +25,11 @@ pub(super) fn try_add(
 pub(super) fn try_remove(env: &SetupEnvironment, client: McpClient) -> Option<Result<(), String>> {
     let program_name = cli_program(client)?;
     let program = env.find_program(program_name)?;
-    let args = remove_args(client);
+    let name = edits::read_client(env, client)
+        .ok()?
+        .name
+        .unwrap_or(super::SERVER_NAME);
+    let args = remove_args(client, name);
     Some(run(&program, program_name, &args))
 }
 
@@ -34,7 +42,7 @@ fn cli_program(client: McpClient) -> Option<&'static str> {
     }
 }
 
-fn add_args(client: McpClient, shim: &str) -> Vec<String> {
+fn add_args(client: McpClient, shim: &str, name: &str) -> Vec<String> {
     match client {
         McpClient::ClaudeCode => vec![
             "mcp".to_string(),
@@ -43,7 +51,7 @@ fn add_args(client: McpClient, shim: &str) -> Vec<String> {
             "user".to_string(),
             "--transport".to_string(),
             "stdio".to_string(),
-            SERVER_NAME.to_string(),
+            name.to_string(),
             "--".to_string(),
             shim.to_string(),
             "--mcp".to_string(),
@@ -51,7 +59,7 @@ fn add_args(client: McpClient, shim: &str) -> Vec<String> {
         McpClient::Codex | McpClient::Antigravity => vec![
             "mcp".to_string(),
             "add".to_string(),
-            SERVER_NAME.to_string(),
+            name.to_string(),
             "--".to_string(),
             shim.to_string(),
             "--mcp".to_string(),
@@ -60,20 +68,18 @@ fn add_args(client: McpClient, shim: &str) -> Vec<String> {
     }
 }
 
-fn remove_args(client: McpClient) -> Vec<String> {
+fn remove_args(client: McpClient, name: &str) -> Vec<String> {
     match client {
         McpClient::ClaudeCode => vec![
             "mcp".to_string(),
             "remove".to_string(),
-            SERVER_NAME.to_string(),
+            name.to_string(),
             "--scope".to_string(),
             "user".to_string(),
         ],
-        McpClient::Codex | McpClient::Antigravity => vec![
-            "mcp".to_string(),
-            "remove".to_string(),
-            SERVER_NAME.to_string(),
-        ],
+        McpClient::Codex | McpClient::Antigravity => {
+            vec!["mcp".to_string(), "remove".to_string(), name.to_string()]
+        }
         McpClient::Cursor | McpClient::OpenCode | McpClient::Pi => Vec::new(),
     }
 }

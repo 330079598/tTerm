@@ -420,7 +420,7 @@ fn the_configuration_snippet_uses_the_stable_bridge_path_and_mcp_argument() {
     let shim = tterm_core::mcp::setup::stable_bridge_path().expect("stable bridge path");
     let snippet = tterm_core::mcp::setup::configuration_snippet(&shim).expect("snippet");
     let parsed: serde_json::Value = serde_json::from_str(&snippet).expect("valid snippet JSON");
-    let server = &parsed["mcpServers"]["tterm"];
+    let server = &parsed["mcpServers"]["tTerm"];
     assert_eq!(server["command"], shim.to_string_lossy().as_ref());
     assert_eq!(server["args"], serde_json::json!(["--mcp"]));
     #[cfg(windows)]

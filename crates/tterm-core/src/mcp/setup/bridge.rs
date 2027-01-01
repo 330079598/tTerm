@@ -265,7 +265,7 @@ pub fn configuration_snippet(shim: &Path) -> Result<String, String> {
         .ok_or_else(|| "The MCP bridge path is not valid UTF-8.".to_string())?;
     let value = serde_json::json!({
         "mcpServers": {
-            "tterm": {
+            (super::SERVER_NAME): {
                 "command": command,
                 "args": ["--mcp"],
             }

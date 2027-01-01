@@ -24,12 +24,14 @@ Changes on this page are saved to `mcp.json` or `mcp-grants.json` immediately an
 
 ## Connect a client
 
+Other agents that support MCP over stdio can use **Copy configuration**. New entries use `tTerm`. Existing `tterm` entries keep their name.
+
 You can add tTerm to a detected client with **Add** in the **One-click setup** section, or click **Copy configuration** and paste the snippet into your client's configuration. Both use the stable bridge path and the `--mcp` argument:
 
 ```json
 {
   "mcpServers": {
-    "tterm": {
+    "tTerm": {
       "command": "/home/you/.tterm/bin/tterm-mcp",
       "args": ["--mcp"]
     }
@@ -49,9 +51,9 @@ If tTerm is running but the master switch is off, tool calls return:
 
 ## One-click setup
 
-The **One-click setup** section lists only the clients detected on this computer: Claude Code, Codex, Cursor, OpenCode, pi and Antigravity CLI. Click **Add** to write the user-level configuration for that client, or **Remove** to delete only the `tterm` entry. Other servers and settings in the file are left in place, and the previous file is backed up as `<file>.tterm-bak` before an edit. Project-level client files are never changed.
+The **One-click setup** section lists only the clients detected on this computer: Claude Code, Codex, Cursor, OpenCode, pi and Antigravity CLI. Click **Add** to write the user-level configuration for that client, or **Remove** to delete only the `tTerm` entry. Other servers and settings in the file are left in place, and the previous file is backed up as `<file>.tterm-bak` before an edit. Project-level client files are never changed.
 
-- Claude Code uses `claude mcp add --scope user --transport stdio tterm -- <bridge> --mcp` when its CLI is available, and otherwise edits `~/.claude.json`. Removal uses `claude mcp remove tterm --scope user` or the same file.
+- Claude Code uses `claude mcp add --scope user --transport stdio tTerm -- <bridge> --mcp` when its CLI is available, and otherwise edits `~/.claude.json`. Removal uses `claude mcp remove tTerm --scope user` or the same file.
 - Codex edits `$CODEX_HOME/config.toml` or `~/.codex/config.toml`, keeping comments and other tables, or uses the `codex mcp` commands when available.
 - Cursor edits `~/.cursor/mcp.json` and writes `"type": "stdio"`.
 - OpenCode edits `opencode.json` or an existing `opencode.jsonc` under the global OpenCode config directory, using the current V2 `mcp.servers` layout for new or V2 files and the older direct `mcp` layout for V1 files. If the file contains JSONC comments, tTerm refuses the rewrite and asks you to add the entry yourself so the comments are not dropped.
@@ -73,7 +75,7 @@ One-click setup does not write these flags; they stay opt-in. Add them in a per-
 ```json
 {
   "mcpServers": {
-    "tterm": {
+    "tTerm": {
       "command": "/home/you/.tterm/bin/tterm-mcp",
       "args": ["--mcp", "--read-only", "--group", "staging"]
     }
@@ -83,7 +85,7 @@ One-click setup does not write these flags; they stay opt-in. Add them in a per-
 
 ### Stale bridge paths
 
-A configured `tterm` entry is shown as stale when its command is not the current stable bridge path, when the bridge file is missing, or when the Unix bridge script points at an executable that no longer exists. The setup section shows a warning and a **Repair** button for that client. Repair refreshes the stable bridge and rewrites only the stale `tterm` entry to the stable path, leaving other servers alone. tTerm refreshes the bridge itself at startup but does not rewrite client configuration files automatically.
+A configured `tTerm` entry is shown as stale when its command is not the current stable bridge path, when the bridge file is missing, or when the Unix bridge script points at an executable that no longer exists. The setup section shows a warning and a **Repair** button for that client. Repair refreshes the stable bridge and rewrites only the stale `tTerm` entry to the stable path, leaving other servers alone. tTerm refreshes the bridge itself at startup but does not rewrite client configuration files automatically.
 
 ## Grants and access levels
 
