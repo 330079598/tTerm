@@ -64,7 +64,13 @@ impl TerminalView {
 
         let scale_factor = window.scale_factor();
         let text_system = window.text_system().clone();
-        let (metrics, grid) = self.measure_grid(content, &text_system, scale_factor);
+        // Reflow holds the parser lock. Even reading the scrollback setting
+        // here would stall painting until the worker releases it.
+        let preview = self.reflow.preview().cloned();
+        let (metrics, grid) = match &preview {
+            Some(frame) => (frame.metrics, frame.grid()),
+            None => self.measure_grid(content, &text_system, scale_factor, cx),
+        };
 
         let focused = self.focus_handle.is_focused(window);
         let window_active = window.is_window_active();
@@ -95,14 +101,16 @@ impl TerminalView {
         };
         self.blink_only = false;
 
-        let reused = if continuation {
+        let reused = if preview.is_some() {
+            preview.as_ref()
+        } else if continuation {
             previous_frame.as_ref()
         } else {
             blink_frame.as_ref()
         };
         let data = match reused {
             Some(frame) => {
-                if !continuation {
+                if blink_frame.is_some() && preview.is_none() {
                     self.stats.blink_reuses = self.stats.blink_reuses.saturating_add(1);
                 }
                 Arc::clone(frame)
@@ -194,6 +202,7 @@ impl TerminalView {
         content: Bounds<Pixels>,
         text_system: &std::rc::Rc<gpui_kit::WindowTextSystem>,
         scale_factor: f32,
+        cx: &mut Context<Self>,
     ) -> (super::font::CellGeometry, GridSize) {
         let mut metrics_changed = false;
         let metrics = match self.geometry {
@@ -220,6 +229,9 @@ impl TerminalView {
             self.terminal.scrollback() > 0,
         );
         let cell_size = metrics.model_cell_size();
+        if let Some(current) = self.defer_reflow(grid, cx) {
+            return (metrics, current);
+        }
         if metrics_changed || self.last_grid != Some(grid) {
             if self.last_grid.is_some_and(|previous| previous != grid) {
                 // A grid resize renumbers the columns and lines the guesses
@@ -345,7 +357,8 @@ impl TerminalView {
         // Alacritty's damage covers the cells only, not a palette or font
         // change, so rows built under another style epoch are never reused.
         let previous = self.last_frame.clone().filter(|frame| {
-            frame.style_epoch == style_epoch
+            frame.grid() == grid
+                && frame.style_epoch == style_epoch
                 && frame.scrollback_generation() == snapshot.scrollback_generation()
         });
         let damaged = damaged_rows(snapshot.damage(), snapshot.line_count());

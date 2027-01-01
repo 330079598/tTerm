@@ -33,6 +33,7 @@ pub mod paste;
 mod pointer;
 mod predictive_echo;
 mod prepare;
+mod reflow;
 mod render;
 pub mod row;
 mod scroll;
@@ -317,6 +318,7 @@ pub struct TerminalView {
     geometry: Option<CellGeometry>,
     geometry_scale: f32,
     last_grid: Option<GridSize>,
+    reflow: reflow::Reflow,
     cache: RowCache,
     cache_frame: u64,
     style_epoch: u64,
@@ -390,6 +392,7 @@ impl TerminalView {
             geometry: None,
             geometry_scale: 0.0,
             last_grid: None,
+            reflow: reflow::Reflow::default(),
             cache: RowCache::new(1024),
             cache_frame: 0,
             style_epoch: 0,
@@ -543,7 +546,8 @@ impl TerminalView {
     /// It needs the scale factor and bounds of a laid-out frame, so the first
     /// frame and a hidden tab let [`Self::prepare`] do the measurement instead.
     fn remeasure(&mut self, cx: &mut Context<Self>) {
-        if !self.visible || self.geometry_scale <= 0.0 {
+        self.reflow.cancel_wait();
+        if !self.visible || self.geometry_scale <= 0.0 || self.reflow.preview().is_some() {
             return;
         }
         let Some(bounds) = self.last_bounds else {
@@ -577,6 +581,7 @@ impl TerminalView {
             self.blink_only = false;
             self.request_redraw(cx);
         } else {
+            self.reflow.cancel_wait();
             if !self.search_overlay.is_empty() {
                 self.search_overlay = SearchOverlay::default();
                 self.search_marks = Arc::from(Vec::new());
@@ -660,6 +665,9 @@ impl TerminalView {
     }
 
     fn resend_resize(&mut self) {
+        if self.reflow.preview().is_some() {
+            return;
+        }
         let (Some(grid), Some(geometry)) = (self.last_grid, self.geometry) else {
             return;
         };

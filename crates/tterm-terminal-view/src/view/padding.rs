@@ -104,6 +104,10 @@ impl TerminalView {
     /// agreement before the next frame, including when the new grid is the
     /// same and only the content origin moved.
     fn refit_grid(&mut self) {
+        self.reflow.cancel_wait();
+        if self.reflow.preview().is_some() {
+            return;
+        }
         let (Some(bounds), Some(geometry)) = (self.last_bounds, self.geometry) else {
             return;
         };
