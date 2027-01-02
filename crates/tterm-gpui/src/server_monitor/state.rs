@@ -447,6 +447,7 @@ impl ServerMonitorView {
 
     /// Starts the polling loop, replacing any earlier one.
     pub(super) fn start_polling(&mut self, cx: &mut Context<Self>) {
+        self.sync_recording(cx);
         if !self.polling_wanted() || (self.state.paused && !self.state.manual) {
             return;
         }
@@ -548,6 +549,7 @@ impl ServerMonitorView {
     /// Cancels the polling loop and the stale watchdog, and invalidates any
     /// answer still in flight.
     pub(super) fn cancel_polling(&mut self) {
+        self.archive.sampling = Default::default();
         self.polling = false;
         self.generation = self.generation.wrapping_add(1);
         self.state.in_flight = false;

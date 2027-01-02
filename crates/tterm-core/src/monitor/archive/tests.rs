@@ -1,4 +1,24 @@
+use super::recording::Defaults;
 use super::worker::Recorder;
+
+fn recording_db() -> Database {
+    let db = Database::open_in_memory().unwrap();
+    enable_recording(&db);
+    db
+}
+
+fn enable_recording(db: &Database) {
+    store::set_defaults(
+        db,
+        Defaults {
+            mode: Mode::Foreground,
+            days: 30,
+            seconds: 30,
+        },
+        0,
+    )
+    .unwrap();
+}
 use super::*;
 use crate::db::Database;
 
@@ -20,7 +40,7 @@ fn load(db: &Database, now: i64) -> Page {
 
 #[test]
 fn tier_changes_keep_weighted_extremes_and_preserve_missing_metrics() {
-    let db = Database::open_in_memory().unwrap();
+    let db = recording_db();
     let t = 100 * DAY;
     for (at, values) in [
         (t, vec![5., 10.]),
@@ -57,19 +77,19 @@ fn tier_changes_keep_weighted_extremes_and_preserve_missing_metrics() {
 
 #[test]
 fn short_retention_expires_inactive_servers_and_cannot_resurrect_data() {
-    let db = Database::open_in_memory().unwrap();
+    let db = recording_db();
     let t = 100 * DAY;
     store::flush(&db, &batch(t, &[1.]), t).unwrap();
-    store::change(&db, "one", Change::Retain(1), t).unwrap();
-    assert!(store::change(&db, "one", Change::Retain(0), t).is_err());
-    store::change(&db, "one", Change::Retain(30), t + DAY + 60).unwrap();
+    store::change(&db, "one", Change::Retain(Some(1)), t).unwrap();
+    assert!(store::change(&db, "one", Change::Retain(Some(0)), t).is_err());
+    store::change(&db, "one", Change::Retain(Some(30)), t + DAY + 60).unwrap();
     assert!(load(&db, t + DAY + 60).rows.is_empty());
-    assert_eq!(load(&db, t + DAY + 60).policy.days, 30);
+    assert_eq!(load(&db, t + DAY + 60).policy.retention(), 30);
 }
 
 #[test]
 fn custom_window_and_csv_preserve_real_zeroes_and_blank_unobserved_fields() {
-    let db = Database::open_in_memory().unwrap();
+    let db = recording_db();
     let t = 100 * DAY;
     store::flush(&db, &batch(t, &[1.]), t).unwrap();
     let pending = batch(t + 60, &[0., 2.]);
@@ -85,7 +105,7 @@ fn custom_window_and_csv_preserve_real_zeroes_and_blank_unobserved_fields() {
 
 #[tokio::test]
 async fn queue_orders_cross_tab_clear_disable_flush_and_reopen() {
-    let db: &'static Database = Box::leak(Box::new(Database::open_in_memory().unwrap()));
+    let db: &'static Database = Box::leak(Box::new(recording_db()));
     let runtime = tokio::runtime::Handle::current();
     let r = Recorder::start(&runtime, db);
     let a: Arc<str> = "a".into();
@@ -111,19 +131,19 @@ async fn queue_orders_cross_tab_clear_disable_flush_and_reopen() {
             .rows
             .is_empty()
     );
-    query(r.clone(), a.clone(), Change::Enable(false)).await;
+    query(r.clone(), a.clone(), Change::Mode(Some(Mode::Live))).await;
     assert!(r.record(&a, s));
     assert!(r.record(&b, s));
     r.flush().await.unwrap();
     drop(r);
     let r = Recorder::start(&runtime, db);
     let paused = query(r.clone(), a.clone(), Change::Read).await;
-    assert!(!paused.policy.enabled);
+    assert_eq!(paused.policy.effective_mode(), Mode::Live);
     assert!(paused.rows.is_empty());
     assert_eq!(query(r.clone(), b, Change::Read).await.totals[1].count, 2);
     assert!(r.record(&a, s));
     assert!(
-        query(r.clone(), a.clone(), Change::Enable(true))
+        query(r.clone(), a.clone(), Change::Mode(Some(Mode::Foreground)))
             .await
             .rows
             .is_empty()
@@ -138,17 +158,23 @@ fn reopening_an_on_disk_database_keeps_settings_and_does_not_mix_servers() {
     let t = 100 * DAY;
     {
         let db = Database::open_in_config_dir(temp.path()).unwrap();
+        enable_recording(&db);
         store::flush(&db, &batch(t, &[8., 98.]), t).unwrap();
-        store::change(&db, "one", Change::Retain(7), t).unwrap();
-        store::change(&db, "one", Change::Enable(false), t).unwrap();
+        store::change(&db, "one", Change::Retain(Some(7)), t).unwrap();
+        store::change(&db, "one", Change::Mode(Some(Mode::Live)), t).unwrap();
     }
     let db = Database::open_in_config_dir(temp.path()).unwrap();
     let page = load(&db, t + 120);
     assert_eq!(
         page.policy,
         Policy {
-            enabled: false,
-            days: 7
+            mode: Some(Mode::Live),
+            days: Some(7),
+            defaults: Defaults {
+                mode: Mode::Foreground,
+                days: 30,
+                seconds: 30
+            }
         }
     );
     assert_eq!(page.totals[0].average(), Some(53.));
@@ -173,7 +199,7 @@ fn a_busy_database_cannot_hold_up_sampling_or_grow_the_queue() {
         .enable_all()
         .build()
         .unwrap();
-    let db: &'static Database = Box::leak(Box::new(Database::open_in_memory().unwrap()));
+    let db: &'static Database = Box::leak(Box::new(recording_db()));
     let r = Recorder::start(runtime.handle(), db);
     let id: Arc<str> = "one".into();
     let now = chrono::Utc::now().timestamp();
@@ -210,6 +236,7 @@ fn identity_excludes_credentials_and_changes_with_the_destination() {
 fn history_reader_works_while_the_application_connection_is_locked() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open_in_config_dir(dir.path()).unwrap();
+    enable_recording(&db);
     let reader = db.open_reader().unwrap().unwrap();
     let now = 100 * DAY;
     store::flush(&db, &batch(now, &[3.]), now).unwrap();
@@ -230,7 +257,7 @@ fn history_reader_works_while_the_application_connection_is_locked() {
 
 #[test]
 fn damaged_rows_do_not_block_healthy_servers_or_expiration() {
-    let db = Database::open_in_memory().unwrap();
+    let db = recording_db();
     let stamp = 100 * DAY;
     store::flush(&db, &batch(stamp, &[1.]), stamp).unwrap();
     db.lock()
@@ -258,7 +285,7 @@ fn damaged_rows_do_not_block_healthy_servers_or_expiration() {
 
 #[tokio::test(start_paused = true)]
 async fn changing_one_server_does_not_commit_or_discard_other_sessions() {
-    let db: &'static Database = Box::leak(Box::new(Database::open_in_memory().unwrap()));
+    let db: &'static Database = Box::leak(Box::new(recording_db()));
     let r = Recorder::start(&tokio::runtime::Handle::current(), db);
     let now = chrono::Utc::now().timestamp();
     let ids: Vec<Arc<str>> = (0..130).map(|i| format!("server-{i}").into()).collect();
@@ -272,9 +299,14 @@ async fn changing_one_server_does_not_commit_or_discard_other_sessions() {
             }
         ));
     }
-    r.query(ids[0].clone(), now - 300, now + 1, Change::Enable(false))
-        .await
-        .unwrap();
+    r.query(
+        ids[0].clone(),
+        now - 300,
+        now + 1,
+        Change::Mode(Some(Mode::Live)),
+    )
+    .await
+    .unwrap();
     let count = || {
         db.lock()
             .unwrap()
@@ -296,4 +328,64 @@ async fn changing_one_server_does_not_commit_or_discard_other_sessions() {
         .await
         .unwrap();
     assert_eq!(page.totals[0].count, 1);
+}
+
+#[tokio::test]
+async fn live_by_default_overrides_and_late_background_samples_follow_committed_policy() {
+    let db: &'static Database = Box::leak(Box::new(Database::open_in_memory().unwrap()));
+    let r = Recorder::start(&tokio::runtime::Handle::current(), db);
+    let now = chrono::Utc::now().timestamp();
+    let key: Arc<str> = "host".into();
+    let sample = Sample {
+        stamp: now,
+        cpu: Some(7.),
+        ..Default::default()
+    };
+    let query = |change| r.query(key.clone(), now - 120, now + 1, change);
+    assert!(r.record(&key, sample));
+    r.flush().await.unwrap();
+    let page = query(Change::Read).await.unwrap();
+    assert_eq!(page.policy, Policy::default());
+    assert!(page.rows.is_empty());
+    let mut defaults = Defaults {
+        mode: Mode::Foreground,
+        ..Default::default()
+    };
+    r.set_defaults(defaults).await.unwrap();
+    assert!(r.record_background(&key, sample));
+    assert!(r.record(&key, sample));
+    assert_eq!(query(Change::Read).await.unwrap().totals[0].count, 1);
+    query(Change::Mode(Some(Mode::Continuous))).await.unwrap();
+    defaults.mode = Mode::Live;
+    r.set_defaults(defaults).await.unwrap();
+    assert!(r.record_background(&key, sample));
+    assert_eq!(query(Change::Read).await.unwrap().totals[0].count, 2);
+    query(Change::Mode(None)).await.unwrap();
+    assert!(r.record(&key, sample));
+    r.flush().await.unwrap();
+    assert_eq!(query(Change::Read).await.unwrap().totals[0].count, 2);
+    assert_eq!(
+        r.subscribe().borrow().as_ref().unwrap().policy(&key),
+        Policy::default()
+    );
+    assert!(
+        r.set_defaults(Defaults {
+            seconds: 1,
+            ..defaults
+        })
+        .await
+        .is_err()
+    );
+}
+
+#[test]
+fn inherited_retention_only_trims_servers_without_a_saved_lifetime() {
+    let db = recording_db();
+    let now = 100 * DAY;
+    store::flush(&db, &batch(now, &[5.]), now).unwrap();
+    store::change(&db, "one", Change::Retain(Some(30)), now).unwrap();
+    store::set_defaults(&db, Defaults::default(), now + 8 * DAY).unwrap();
+    assert_eq!(load(&db, now + 8 * DAY).totals[0].count, 1);
+    store::change(&db, "one", Change::Retain(None), now + 8 * DAY).unwrap();
+    assert!(load(&db, now + 8 * DAY).rows.is_empty());
 }

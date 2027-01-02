@@ -1,8 +1,10 @@
 //! Per-server history. Aggregates retain sample counts so rollups never
 //! average the averages of two unevenly sampled intervals.
+pub mod recording;
 mod store;
 #[cfg(test)]
 mod tests;
+pub(crate) mod transfer;
 pub mod worker;
 
 use crate::workspace::tab::TabConnection;
@@ -39,7 +41,7 @@ pub fn identity(connection: &TabConnection) -> Option<Arc<str>> {
     let port = connection.port.unwrap_or(22);
     serde_json::to_string(&(profile, host, port, user))
         .ok()
-        .map(Into::into)
+        .map(|key| transfer::server_id(&key).into())
 }
 
 /// A single accepted monitor reading, before aggregation.
@@ -132,29 +134,16 @@ pub struct Bucket {
     pub metrics: Metrics,
 }
 
-/// Server-specific local recording settings.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Policy {
-    pub enabled: bool,
-    pub days: i64,
-}
-
-impl Default for Policy {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            days: 30,
-        }
-    }
-}
+use recording::{Mode, Policy};
 
 /// Ordered with samples so a clear cannot resurrect a pending batch.
 #[derive(Clone, Copy, Default)]
 pub enum Change {
     #[default]
     Read,
-    Enable(bool),
-    Retain(i64),
+    /// None restores inheritance independently for each setting.
+    Mode(Option<Mode>),
+    Retain(Option<i64>),
     Clear,
 }
 

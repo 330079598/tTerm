@@ -1,5 +1,6 @@
 //! Local history follows the server identity, independently of the live
 //! chart and the lifetime of a particular SSH channel.
+mod background;
 mod controls;
 mod plot;
 
@@ -20,7 +21,31 @@ use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_core::services::AppServices;
 use tterm_core::workspace::tab::TabConnection;
 
+use tterm_core::monitor::archive::recording::{Mode, Preferences};
+
+/// Updated by the recorder after a successful preferences transaction.
+pub(crate) struct Recording(pub Arc<Preferences>);
+impl gpui_kit::Global for Recording {}
+
+pub(crate) fn recorder(cx: &App) -> Option<Recorder> {
+    cx.try_global::<Service>().map(|svc| svc.recorder.clone())
+}
+
+fn observe_recorder(recorder: &Recorder, cx: &mut App) {
+    let mut changes = recorder.subscribe();
+    cx.spawn(async move |cx| {
+        while changes.changed().await.is_ok() {
+            let latest = changes.borrow_and_update().clone();
+            if let Some(prefs) = latest {
+                cx.update(|cx| cx.set_global(Recording(prefs)));
+            }
+        }
+    })
+    .detach();
+}
+
 struct Service {
+    pool: background::Pool,
     recorder: Recorder,
     downloads: PathBuf,
     runtime: tokio::runtime::Handle,
@@ -33,9 +58,29 @@ struct Changed {
 }
 impl gpui_kit::Global for Changed {}
 
-/// A second visible pane on the same host may be displaying a fixed range,
-/// which normally has no refresh timer. Invalidate it when settings change.
+/// A server change also affects hidden samplers. Only visible history panels
+/// need fresh rows when the defaults or a server preference changes.
 pub(super) fn observe_changes(cx: &mut Context<ServerMonitorView>) {
+    cx.observe_global::<Recording>(|view, cx| {
+        view.sync_recording(cx);
+        if view
+            .archive
+            .screen
+            .page
+            .as_ref()
+            .zip(view.archive.key.as_ref())
+            .is_some_and(|(page, key)| page.policy != cx.global::<Recording>().0.policy(key))
+            && view.active
+            && view.visible
+            && view.panel_expanded
+            && view.active_tab == MonitorTab::Archive
+            && view.archive.screen.confirm.is_none()
+            && view.archive.screen.request.is_none()
+        {
+            view.load_archive(Change::Read, cx);
+        }
+    })
+    .detach();
     cx.observe_global::<Changed>(|view, cx| {
         let changed = cx.global::<Changed>();
         if cx.entity_id() != changed.source
@@ -65,7 +110,9 @@ pub(crate) fn install(services: &AppServices, cx: &mut App) {
         .download_dir
         .clone()
         .unwrap_or_default();
+    observe_recorder(&recorder, cx);
     cx.set_global(Service {
+        pool: Default::default(),
         recorder: recorder.clone(),
         downloads,
         runtime,
@@ -119,6 +166,7 @@ pub(super) struct Archive {
     metric: usize,
     screen: Display,
     dropped: bool,
+    pub(super) sampling: background::Sampling,
 }
 
 impl Archive {
@@ -129,6 +177,7 @@ impl Archive {
             metric: 0,
             screen: Display::default(),
             dropped: false,
+            sampling: Default::default(),
         }
     }
 
@@ -179,6 +228,12 @@ impl ServerMonitorView {
         ) else {
             return;
         };
+        if cx
+            .try_global::<Recording>()
+            .is_none_or(|settings| settings.0.policy(key).effective_mode() == Mode::Live)
+        {
+            return;
+        }
         let network = if self.state.interface.is_none() {
             r.network
         } else if r.gap {
@@ -244,7 +299,7 @@ impl ServerMonitorView {
         let source = cx.entity_id();
         let task = cx.spawn(async move |this, cx| {
             let result = recorder.query(key.clone(), start, end, change).await;
-            if !reading && result.is_ok() {
+            if matches!(change, Change::Clear) && result.is_ok() {
                 cx.update(|cx| cx.set_global(Changed { source, key }));
             }
             let _ = this.update(cx, |this, cx| {
@@ -376,12 +431,24 @@ impl ServerMonitorView {
 }
 
 #[cfg(test)]
-pub(super) fn install_test_recorder(runtime: &tokio::runtime::Handle, cx: &mut App) {
+pub(crate) fn install_test_recorder(runtime: &tokio::runtime::Handle, mode: Mode, cx: &mut App) {
     let db = Box::leak(Box::new(
         tterm_core::db::Database::open_in_memory().unwrap(),
     ));
+    let recorder = Recorder::start(runtime, db);
+    runtime
+        .block_on(
+            recorder.set_defaults(tterm_core::monitor::archive::recording::Defaults {
+                mode,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    cx.set_global(Recording(recorder.subscribe().borrow().clone().unwrap()));
+    observe_recorder(&recorder, cx);
     cx.set_global(Service {
-        recorder: Recorder::start(runtime, db),
+        pool: Default::default(),
+        recorder,
         runtime: runtime.clone(),
         downloads: Default::default(),
     });

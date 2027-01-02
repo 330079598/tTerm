@@ -294,8 +294,8 @@ impl Prototype {
         profile_id
     }
 
-    /// Pauses the monitors of the tabs that are not on screen and resumes the
-    /// ones that are, without releasing any backend session.
+    /// Only visible panes need live charts. Other monitored tabs follow
+    /// their recording policy without opening a new connection.
     ///
     /// A tab that is merely out of sight keeps its pooled monitor connection
     /// and its history, so returning to it costs no new login.

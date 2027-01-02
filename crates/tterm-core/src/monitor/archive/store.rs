@@ -1,5 +1,6 @@
 //! SQLite work runs only on the blocking pool. The due index makes
 //! maintenance independent of the number of inactive profiles.
+use super::recording::{Defaults, Mode, Preferences};
 use super::{Bucket, Change, DAY, Metrics, Page, Policy, combine};
 use crate::db::{Database, sql_error};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -8,19 +9,64 @@ use std::sync::Arc;
 
 pub(super) type Batch = BTreeMap<(Arc<str>, i64), Metrics>;
 
+fn defaults(db: &Connection) -> Result<Defaults, String> {
+    db.query_row(
+        "SELECT mode,days,seconds FROM monitor_defaults WHERE id=1",
+        [],
+        |row| {
+            Ok(Defaults {
+                mode: Mode::from_db(row.get(0)?),
+                days: row.get(1)?,
+                seconds: row.get(2)?,
+            })
+        },
+    )
+    .map_err(sql_error("Read monitor defaults"))
+}
+
 fn policy(db: &Connection, key: &str) -> Result<Policy, String> {
-    db.prepare_cached("SELECT enabled,days FROM monitor_preferences WHERE server=?1")
+    let defaults = defaults(db)?;
+    let (mode, days) = db
+        .prepare_cached("SELECT mode,days FROM monitor_preferences WHERE server=?1")
         .and_then(|mut stmt| {
             stmt.query_row([key], |r| {
-                Ok(Policy {
-                    enabled: r.get(0)?,
-                    days: r.get(1)?,
-                })
+                Ok((r.get::<_, Option<i64>>(0)?.map(Mode::from_db), r.get(1)?))
             })
         })
         .optional()
-        .map(Option::unwrap_or_default)
-        .map_err(sql_error("Read monitor settings"))
+        .map_err(sql_error("Read monitor settings"))?
+        .unwrap_or_default();
+    Ok(Policy {
+        defaults,
+        mode,
+        days,
+    })
+}
+
+pub(super) fn preferences(conn: &Connection) -> Result<Preferences, String> {
+    let defaults = defaults(conn)?;
+    let servers = conn
+        .prepare("SELECT server,mode,days FROM monitor_preferences")
+        .and_then(|mut stmt| {
+            stmt.query_map([], |r| {
+                let key = Arc::from(r.get::<_, String>(0)?);
+                Ok((
+                    key,
+                    Policy {
+                        defaults,
+                        mode: r.get::<_, Option<i64>>(1)?.map(Mode::from_db),
+                        days: r.get(2)?,
+                    },
+                ))
+            })?
+            .collect()
+        })
+        .map_err(sql_error("Read monitor preferences"))?;
+    Ok(Preferences { defaults, servers })
+}
+
+pub(super) fn load(db: &Database) -> Result<Preferences, String> {
+    db.read(preferences)
 }
 
 fn due(stamp: i64, step: i64, days: i64) -> i64 {
@@ -92,17 +138,6 @@ pub(super) fn has_due(db: &Database, now: i64) -> Result<bool, String> {
     })
 }
 
-pub(super) fn disabled(db: &Database) -> Result<std::collections::HashSet<Arc<str>>, String> {
-    db.read(|conn| {
-        conn.prepare("SELECT server FROM monitor_preferences WHERE enabled=0")
-            .and_then(|mut stmt| {
-                stmt.query_map([], |r| r.get::<_, String>(0).map(Arc::from))?
-                    .collect()
-            })
-            .map_err(sql_error("Read disabled monitors"))
-    })
-}
-
 pub(super) fn flush(db: &Database, batch: &Batch, now: i64) -> Result<(), String> {
     if batch.is_empty() {
         return Ok(());
@@ -115,8 +150,15 @@ pub(super) fn flush(db: &Database, batch: &Batch, now: i64) -> Result<(), String
                 p = policy(tx, key)?;
                 previous = Some(key);
             }
-            if p.enabled && stamp + 60 > now - p.days * DAY {
-                upsert(tx, key, *stamp, resolution(*stamp, now), p.days, metrics)?;
+            if p.effective_mode() != Mode::Live && stamp + 60 > now - p.retention() * DAY {
+                upsert(
+                    tx,
+                    key,
+                    *stamp,
+                    resolution(*stamp, now),
+                    p.retention(),
+                    metrics,
+                )?;
             }
         }
         Ok(())
@@ -129,7 +171,7 @@ pub(super) fn maintain(db: &Database, now: i64) -> Result<bool, String> {
     db.write(|tx| {
         let rows = tx
             .prepare_cached(
-                "SELECT h.server,h.stamp,h.step,h.metrics,coalesce(p.days,30)
+                "SELECT h.server,h.stamp,h.step,h.metrics,coalesce(p.days,(SELECT days FROM monitor_defaults WHERE id=1))
             FROM monitor_history h LEFT JOIN monitor_preferences p ON p.server=h.server
             WHERE h.due<=?1 ORDER BY h.due LIMIT ?2",
             )
@@ -182,44 +224,86 @@ pub(super) fn maintain(db: &Database, now: i64) -> Result<bool, String> {
     })
 }
 
-pub(super) fn change(db: &Database, key: &str, change: Change, now: i64) -> Result<(), String> {
+/// A change of lifetime only affects servers inheriting that setting, or
+/// the single server being edited. Expired readings must never reappear.
+fn retime(tx: &Connection, key: Option<&str>, old: i64, days: i64, now: i64) -> Result<(), String> {
+    if old == days {
+        return Ok(());
+    }
+    let scope = "((?1 IS NOT NULL AND server=?1) OR (?1 IS NULL AND server NOT IN
+        (SELECT server FROM monitor_preferences WHERE days IS NOT NULL)))";
+    tx.execute(
+        &format!("DELETE FROM monitor_history WHERE {scope} AND stamp+step<=?2"),
+        params![key, now - old.min(days) * DAY],
+    )
+    .map_err(sql_error("Trim monitor history"))?;
+    tx.execute(
+        &format!(
+            "UPDATE monitor_history SET due=min(stamp+step+?2,CASE step
+        WHEN 60 THEN (stamp/300+1)*300+86400
+        WHEN 300 THEN (stamp/1800+1)*1800+604800
+        ELSE stamp+step+?2 END) WHERE {scope}"
+        ),
+        params![key, days * DAY],
+    )
+    .map_err(sql_error("Change monitor retention"))?;
+    Ok(())
+}
+
+pub(super) fn set_defaults(db: &Database, next: Defaults, now: i64) -> Result<Preferences, String> {
+    next.validate()?;
+    db.write(|tx| {
+        retime(tx, None, defaults(tx)?.days, next.days, now)?;
+        tx.execute(
+            "UPDATE monitor_defaults SET mode=?1,days=?2,seconds=?3 WHERE id=1",
+            params![next.mode as i64, next.days, next.seconds],
+        )
+        .map_err(sql_error("Save monitor defaults"))?;
+        preferences(tx)
+    })
+}
+
+pub(super) fn change(
+    db: &Database,
+    key: &str,
+    change: Change,
+    now: i64,
+) -> Result<Preferences, String> {
     db.write(|tx| {
         let mut p = policy(tx, key)?;
         match change {
-            Change::Read => return Ok(()),
+            Change::Read => return preferences(tx),
             Change::Clear => {
                 tx.execute("DELETE FROM monitor_history WHERE server=?1", [key])
                     .map_err(sql_error("Clear monitor history"))?;
-                return Ok(());
+                return preferences(tx);
             }
-            Change::Enable(enabled) => p.enabled = enabled,
+            Change::Mode(mode) => p.mode = mode,
             Change::Retain(days) => {
-                if !matches!(days, 1 | 7 | 30) {
+                if days.is_some_and(|n| !matches!(n, 1 | 7 | 30)) {
                     return Err("Choose 1, 7 or 30 days".into());
                 }
-                // Expire old rows before extending retention so they cannot reappear.
-                tx.execute(
-                    "DELETE FROM monitor_history WHERE server=?1 AND stamp+step<=?2",
-                    params![key, now - p.days.min(days) * DAY],
-                )
-                .map_err(sql_error("Trim monitor history"))?;
+                retime(
+                    tx,
+                    Some(key),
+                    p.retention(),
+                    days.unwrap_or(p.defaults.days),
+                    now,
+                )?;
                 p.days = days;
-                tx.execute(
-                    "UPDATE monitor_history SET due=min(stamp+step+?2,CASE step
-                    WHEN 60 THEN (stamp/300+1)*300+86400
-                    WHEN 300 THEN (stamp/1800+1)*1800+604800
-                    ELSE stamp+step+?2 END) WHERE server=?1",
-                    params![key, days * DAY],
-                )
-                .map_err(sql_error("Change monitor retention"))?;
             }
         }
-        tx.execute(
-            "INSERT OR REPLACE INTO monitor_preferences(server,enabled,days) VALUES(?1,?2,?3)",
-            params![key, p.enabled, p.days],
-        )
-        .map_err(sql_error("Save monitor preferences"))?;
-        Ok(())
+        if p.mode.is_none() && p.days.is_none() {
+            tx.execute("DELETE FROM monitor_preferences WHERE server=?1", [key])
+                .map_err(sql_error("Restore monitor defaults"))?;
+        } else {
+            tx.execute(
+                "INSERT OR REPLACE INTO monitor_preferences(server,mode,days) VALUES(?1,?2,?3)",
+                params![key, p.mode.map(|mode| mode as i64), p.days],
+            )
+            .map_err(sql_error("Save monitor preferences"))?;
+        }
+        preferences(tx)
     })
 }
 
@@ -233,7 +317,7 @@ pub(super) fn page(
 ) -> Result<Page, String> {
     let (policy, raw) = db.read(|conn| {
         let policy = policy(conn, key)?;
-        let from = start.max(now - policy.days * DAY);
+        let from = start.max(now - policy.retention() * DAY);
         let rows = conn
             .prepare_cached(
                 "SELECT stamp,step,metrics FROM monitor_history
@@ -271,9 +355,11 @@ pub(super) fn page(
             Err(error) => warning = Some(error),
         }
     }
-    if policy.enabled {
+    if policy.effective_mode() != Mode::Live {
         for ((id, stamp), metrics) in pending {
-            if id.as_ref() == key && *stamp < end && stamp + 60 > start.max(now - policy.days * DAY)
+            if id.as_ref() == key
+                && *stamp < end
+                && stamp + 60 > start.max(now - policy.retention() * DAY)
             {
                 append(*stamp, 60, metrics);
             }

@@ -87,6 +87,17 @@ const MIGRATIONS: &[Migration] = &[
         name: "monitor_history",
         sql: include_str!("../../migrations/0016_monitor_history.sql"),
     },
+    Migration {
+        version: 17,
+        name: "monitor_recording",
+        sql: include_str!("../../migrations/0017_monitor_recording.sql"),
+    },
+    Migration {
+        version: 18,
+        name: "monitor_server_ids",
+        // The conversion needs the same fingerprint as new monitor sessions.
+        sql: "DELETE FROM monitor_preferences WHERE mode IS NULL AND days IS NULL;",
+    },
 ];
 
 pub(super) fn apply(connection: &mut Connection) -> Result<(), String> {
@@ -130,6 +141,9 @@ pub(super) fn apply(connection: &mut Connection) -> Result<(), String> {
                 migration.version, migration.name
             )
         })?;
+        if migration.version == 18 {
+            crate::monitor::archive::transfer::migrate_ids(&transaction)?;
+        }
         transaction
             .execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) \
@@ -158,6 +172,64 @@ mod tests {
     use super::*;
 
     #[test]
+    fn recording_upgrade_preserves_saved_choices_and_old_history_without_background_access() {
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../../migrations/0016_monitor_history.sql"))
+            .unwrap();
+        db.execute_batch(
+            "INSERT INTO monitor_preferences VALUES ('opted-in',1,7),('opted-out',0,1);
+            INSERT INTO monitor_history VALUES ('automatic',0,60,100,X'01');",
+        )
+        .unwrap();
+        db.execute_batch(include_str!("../../migrations/0017_monitor_recording.sql"))
+            .unwrap();
+        let read = |key: &str| {
+            db.query_row(
+            "SELECT coalesce(p.mode,d.mode),coalesce(p.days,d.days),d.seconds FROM monitor_defaults d
+             LEFT JOIN monitor_preferences p ON p.server=?1",[key],
+            |r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))).unwrap()
+        };
+        assert_eq!(read("opted-in"), (1, 7, 30));
+        assert_eq!(read("opted-out"), (0, 1, 30));
+        assert_eq!(read("automatic"), (0, 30, 30));
+        assert_eq!(read("new"), (0, 7, 30));
+        assert_eq!(
+            db.query_row("SELECT count(*) FROM monitor_history", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+
+    #[test]
+    fn monitor_recording_upgrade_preserves_identity_and_local_samples() {
+        let mut db = Connection::open_in_memory().unwrap();
+        db.execute_batch(include_str!("../../migrations/0016_monitor_history.sql"))
+            .unwrap();
+        db.execute_batch(include_str!("../../migrations/0017_monitor_recording.sql"))
+            .unwrap();
+        db.execute_batch(r#"CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, name TEXT, applied_at INTEGER);
+            INSERT INTO schema_migrations VALUES(17,'recording',0);
+            INSERT INTO monitor_preferences VALUES ('["","db.example",22,""]',2,7);
+            INSERT INTO monitor_history VALUES ('["","db.example",22,""]',60,60,100,X'AB');"#).unwrap();
+        apply(&mut db).unwrap();
+        apply(&mut db).unwrap();
+        let mut tab = crate::workspace::tab::TabConnection::default();
+        tab.set_host(Some("db.example".into()));
+        let id = crate::monitor::archive::identity(&tab).unwrap();
+        assert_eq!(id.len(), 64);
+        let count: i64 = db
+            .query_row(
+                "SELECT count(*) FROM monitor_history JOIN monitor_preferences USING(server)
+             WHERE server=?1 AND mode=2 AND days=7 AND stamp=60 AND due=100 AND metrics=X'AB'",
+                [id.as_ref()],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
     fn migrations_are_idempotent() {
         let mut connection = Connection::open_in_memory().expect("open database");
 
@@ -169,7 +241,7 @@ mod tests {
                 row.get(0)
             })
             .expect("read schema version");
-        assert_eq!(version, 16);
+        assert_eq!(version, 18);
 
         let table_count: i64 = connection
             .query_row(

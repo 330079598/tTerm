@@ -20,6 +20,7 @@ use gpui_kit::{
 use tterm_core::config::monitor_metrics::MonitorMetricId;
 use tterm_core::events::ssh::LinuxDistributionInfo;
 use tterm_core::i18n::language::Language;
+use tterm_core::monitor::archive::recording::Mode;
 use tterm_core::monitor::compute::{
     INITIAL_FOLLOWUP_MS, MONITOR_HISTORY_LIMIT, NetworkRate, percent_severity, stale_after_ms,
 };
@@ -1825,7 +1826,7 @@ fn local_history_survives_panel_collapse_and_never_requests_a_remote_refresh(
         .enable_all()
         .build()
         .unwrap();
-    cx.update(|cx| super::archive::install_test_recorder(rt.handle(), cx));
+    cx.update(|cx| super::archive::install_test_recorder(rt.handle(), Mode::Foreground, cx));
     let backend = MockMonitor::new(vec![
         Ok(first_linux_snapshot()),
         Ok(second_linux_snapshot()),
@@ -1850,6 +1851,23 @@ fn local_history_survives_panel_collapse_and_never_requests_a_remote_refresh(
     };
     wait(&mut h, "archive-export");
     assert!(h.click("monitor-maximize"));
+    // A server can opt out and then inherit the foreground default again.
+    assert!(h.click("archive-toggle"));
+    for id in [
+        "archive-toggle-0",
+        "archive-toggle-1",
+        "archive-toggle-2",
+        "archive-toggle-3",
+    ] {
+        assert!(h.shown(id), "missing server recording option {id}");
+    }
+    assert!(h.click("archive-toggle-1"));
+    wait(&mut h, "archive-toggle");
+    assert!(!h.shown("archive-retention"));
+    assert!(h.shown("archive-export"));
+    assert!(h.click("archive-toggle"));
+    assert!(h.click("archive-toggle-0"));
+    wait(&mut h, "archive-retention");
     assert!(h.click("archive-7d"));
     wait(&mut h, "archive-export");
     assert!(h.click("archive-custom"));
@@ -1889,4 +1907,149 @@ fn local_history_survives_panel_collapse_and_never_requests_a_remote_refresh(
     assert!(!h.shown("archive-export"));
     h.advance(Duration::from_millis(500));
     assert_eq!(backend.requests(), before);
+}
+
+#[gpui_kit::test]
+fn continuous_background_recording_skips_charts_and_stops_on_policy_change(
+    cx: &mut TestAppContext,
+) {
+    use tterm_core::monitor::archive::{Change, identity};
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    cx.update(|cx| super::archive::install_test_recorder(rt.handle(), Mode::Continuous, cx));
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+    ]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, true, true, None);
+    let key = identity(&init.target.connection).unwrap();
+    let mut h = Harness::new(cx, init, backend.clone());
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    h.update(|v, cx| {
+        v.set_panel_expanded(true, cx);
+        v.set_active_tab(MonitorTab::Processes, cx);
+        v.set_active(false, cx);
+    });
+    h.pump();
+    let n = backend.requests();
+    let before = h.read(|v| v.state.timeline.len());
+    h.advance(Duration::from_secs(1));
+    assert_eq!(backend.requests(), n + 1);
+    h.advance(Duration::from_secs(29));
+    assert_eq!(backend.requests(), n + 1);
+    h.advance(Duration::from_secs(1));
+    assert_eq!(backend.requests(), n + 2);
+    assert_eq!(h.read(|v| v.state.timeline.len()), before);
+    for details in &backend.details.lock().unwrap()[n..] {
+        assert!(details.io && details.rank.is_none() && !details.ports && !details.interfaces);
+    }
+    let recorder = h.update(|_, cx| super::archive::recorder(cx).unwrap());
+    let now = chrono::Utc::now().timestamp();
+    let page = rt
+        .block_on(recorder.query(
+            key,
+            now - 600,
+            now + 1,
+            Change::Mode(Some(Mode::Foreground)),
+        ))
+        .unwrap();
+    assert_eq!(page.totals[1].count, before as u64 + 2);
+    h.pump();
+    h.advance(Duration::from_secs(120));
+    assert_eq!(backend.requests(), n + 2);
+    h.update(|v, cx| v.set_active(true, cx));
+    h.pump();
+    assert!(backend.requests() > n + 2);
+}
+
+#[gpui_kit::test]
+fn hidden_twins_share_a_single_sampler_and_stop_when_disconnected(cx: &mut TestAppContext) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    cx.update(|cx| super::archive::install_test_recorder(rt.handle(), Mode::Continuous, cx));
+    let backend = MockMonitor::new(vec![Ok(first_linux_snapshot())]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, false, true, None);
+    let mut h = Harness::new(cx, init, backend.clone());
+    let sibling = h.update(|_, cx| {
+        let mut init = view_init(backend.clone(), config(&["cpu"]), true, false, true, None);
+        init.target.tab_id = "second".to_owned();
+        cx.new(|cx| ServerMonitorView::new(init, cx))
+    });
+    h.pump();
+    h.advance(Duration::from_secs(15));
+    assert_eq!(backend.requests(), 1);
+    h.update(|v, cx| {
+        v.set_visible(false, cx);
+        sibling.update(cx, |s, cx| s.set_connected(false, cx));
+    });
+    h.advance(Duration::from_secs(120));
+    assert_eq!(backend.requests(), 1);
+}
+
+#[gpui_kit::test]
+fn thirty_slow_background_hosts_leave_the_foreground_ssh_request_unblocked(
+    cx: &mut TestAppContext,
+) {
+    struct Blocked(AtomicUsize);
+    impl MonitorBackend for Blocked {
+        fn get_snapshot(
+            &self,
+            _: &ServerMonitorTarget,
+            _: super::Details,
+        ) -> MonitorSnapshotFuture {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::pending())
+        }
+        fn release_session(&self, _: String, _: u64) -> MonitorReleaseFuture {
+            Box::pin(async { Ok(()) })
+        }
+    }
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    cx.update(|cx| super::archive::install_test_recorder(rt.handle(), Mode::Continuous, cx));
+    let backend = MockMonitor::new(vec![Ok(first_linux_snapshot())]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, false, false, None);
+    let mut h = Harness::new(cx, init, backend.clone());
+    let blocked = Arc::new(Blocked(AtomicUsize::new(0)));
+    let hosts = h.update(|_, cx| {
+        (0..30)
+            .map(|i| {
+                let mut init =
+                    view_init(backend.clone(), config(&["cpu"]), true, false, true, None);
+                init.target.tab_id = format!("tab-{i}");
+                init.target
+                    .connection
+                    .set_host(Some(format!("server-{i}.example")));
+                init.backend = blocked.clone();
+                cx.new(|cx| ServerMonitorView::new(init, cx))
+            })
+            .collect::<Vec<_>>()
+    });
+    h.pump();
+    h.advance(Duration::from_secs(31));
+    assert_eq!(blocked.0.load(Ordering::SeqCst), 2);
+    h.update(|v, cx| {
+        v.set_active(true, cx);
+        v.set_connected(true, cx);
+    });
+    h.pump();
+    assert_eq!(backend.requests(), 1);
+    assert_eq!(h.status(), MonitorStatus::Ready);
+    h.update(|_, cx| {
+        for host in hosts {
+            host.update(cx, |v, cx| v.shutdown(cx))
+        }
+    });
+    h.advance(Duration::from_secs(61));
+    assert_eq!(blocked.0.load(Ordering::SeqCst), 2);
 }

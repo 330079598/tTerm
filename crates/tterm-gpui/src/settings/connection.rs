@@ -28,6 +28,7 @@ use tterm_ui::tokens::ui_scale::UiTypography;
 
 mod monitor_metrics;
 mod numeric;
+mod recording;
 mod sudo_patterns;
 mod view;
 
@@ -199,6 +200,7 @@ pub(crate) struct ConnectionSetting {
     locale: Entity<Locale>,
     theme: Theme,
     saving: bool,
+    pending_retention: Option<i64>,
     error: Option<String>,
     open: bool,
     /// One focus stop per card, so a search result lands on the card it names.
@@ -231,6 +233,11 @@ impl ConnectionSetting {
         theme: Theme,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe_global::<crate::server_monitor::archive::Recording>(|page, cx| {
+            page.pending_retention = None;
+            cx.notify();
+        })
+        .detach();
         cx.observe(&config, |_, _, cx| cx.notify()).detach();
         cx.observe(&locale, |_, _, cx| cx.notify()).detach();
         Self {
@@ -238,6 +245,7 @@ impl ConnectionSetting {
             locale,
             theme,
             saving: false,
+            pending_retention: None,
             error: None,
             open: false,
             recovery_focus: cx.focus_handle(),
@@ -285,6 +293,7 @@ impl ConnectionSetting {
             return false;
         }
         self.open = false;
+        self.pending_retention = None;
         self.error = None;
         self.numeric = None;
         self.patterns_input = None;

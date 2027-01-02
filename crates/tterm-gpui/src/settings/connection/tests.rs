@@ -754,3 +754,52 @@ fn search_titles_focus_their_control(cx: &mut TestAppContext) {
         assert_eq!(unknown, None);
     });
 }
+
+#[gpui_kit::test]
+fn recording_choices_reveal_only_applicable_controls_and_keep_local_preferences(
+    cx: &mut TestAppContext,
+) {
+    use crate::server_monitor::archive::{Recording, install_test_recorder};
+    use tterm_core::monitor::archive::recording::Mode;
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (rt, setting) = editor(cx, english_config(), recording_writer(writes.clone()));
+    cx.update(|cx| install_test_recorder(rt.handle(), Mode::Live, cx));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    let shown = |visual: &mut VisualTestContext, id: &'static str| {
+        visual.update(|window, cx| window.render_frame(cx));
+        visual.debug_bounds(id)
+    };
+    let hit = |visual: &mut VisualTestContext, id: &'static str| {
+        let p = shown(visual, id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        let left = gpui_kit::MouseButton::Left;
+        visual.simulate_mouse_down(p, left, Default::default());
+        visual.simulate_mouse_up(p, left, Default::default());
+        visual.run_until_parked();
+    };
+    assert!(shown(visual, "recording-retention").is_none());
+    assert!(shown(visual, "recording-interval").is_none());
+    for (choice, mode) in [
+        ("recording-mode-1", Mode::Foreground),
+        ("recording-mode-2", Mode::Continuous),
+    ] {
+        hit(visual, "recording-mode");
+        hit(visual, choice);
+        wait_until(visual, |cx| {
+            !setting.read(cx).is_saving() && cx.global::<Recording>().0.defaults.mode == mode
+        });
+        assert!(shown(visual, "recording-retention").is_some());
+        assert_eq!(
+            shown(visual, "recording-interval").is_some(),
+            mode == Mode::Continuous
+        );
+    }
+    hit(visual, "recording-interval");
+    hit(visual, "recording-interval-3");
+    wait_until(visual, |cx| {
+        cx.global::<Recording>().0.defaults.seconds == 120
+    });
+    assert!(writes.lock().unwrap().is_empty());
+}

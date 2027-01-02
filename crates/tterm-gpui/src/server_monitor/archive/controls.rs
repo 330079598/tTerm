@@ -2,9 +2,11 @@ use super::{Change, Range, ServerMonitorView, k};
 use crate::server_monitor::panel::controls::{
     action_chip, destructive_chip, panel_card, segment_button, segment_track,
 };
+use crate::server_monitor::recording::{MODES, mode_key, picker};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
 use gpui_kit::{AnyElement, Context, Div, div, px};
+use tterm_core::monitor::archive::recording::{Mode, Policy};
 use tterm_ui::tokens::gpui::hsla;
 
 impl ServerMonitorView {
@@ -192,11 +194,7 @@ impl ServerMonitorView {
         .into_any_element()
     }
 
-    fn archive_options(
-        &self,
-        policy: tterm_core::monitor::archive::Policy,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn archive_options(&self, policy: Policy, cx: &mut Context<Self>) -> Div {
         let screen = &self.archive.screen;
         let colors = self.theme.colors;
         if let Some(change) = screen.confirm {
@@ -236,54 +234,57 @@ impl ServerMonitorView {
                         .child(self.cancel_history(cx)),
                 );
         }
-        let enabled = policy.enabled;
-        let key = if enabled { k::RECORD_ON } else { k::RECORD_OFF };
-        let mut retain = segment_track(self.theme);
-        for (id, days) in [("retain-1", 1), ("retain-7", 7), ("retain-30", 30)] {
-            retain = retain.child(
-                segment_button(
-                    id,
-                    id.to_owned(),
-                    format!("{days}d"),
-                    policy.days == days,
-                    self.theme,
-                )
-                .on_click(cx.listener(move |v, _, _, cx| {
-                    if days < policy.days {
-                        v.archive.screen.inputs = None;
-                        v.archive.screen.confirm = Some(Change::Retain(days));
-                        cx.notify();
-                    } else if days != policy.days {
-                        v.load_archive(Change::Retain(days), cx);
-                    }
-                })),
-            );
-        }
-        let left = div()
+        let inherited = self.text(cx, k::FOLLOW_GLOBAL);
+        let mut modes = vec![(
+            None,
+            format!(
+                "{} · {}",
+                inherited,
+                self.text(cx, mode_key(policy.defaults.mode))
+            ),
+        )];
+        modes.extend(MODES.map(|m| (Some(m), self.text(cx, mode_key(m)))));
+        let mode = picker(
+            "archive-toggle",
+            policy.mode,
+            modes,
+            screen.request.is_some(),
+            self.theme,
+            cx,
+            |v, mode, cx| v.load_archive(Change::Mode(mode), cx),
+        );
+        let mut left = div()
             .flex()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
-            .child(
-                action_chip(
-                    "archive-toggle",
-                    "archive-toggle".to_owned(),
-                    self.text(cx, key),
-                    enabled,
-                    self.theme,
-                )
-                .on_click(
-                    cx.listener(move |v, _, _, cx| v.load_archive(Change::Enable(!enabled), cx)),
-                ),
-            )
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .line_height(px(16.0))
-                    .text_color(hsla(colors.muted_foreground, 1.0))
-                    .child(self.text(cx, k::KEEP)),
-            )
-            .child(retain);
+            .gap(px(8.))
+            .child(self.text(cx, k::STORAGE))
+            .child(mode);
+        if policy.effective_mode() != Mode::Live {
+            let unit = self.text(cx, k::DAY_UNIT);
+            let mut days = vec![(
+                None,
+                format!("{} · {} {}", inherited, policy.defaults.days, unit),
+            )];
+            days.extend([1, 7, 30].map(|d| (Some(d), format!("{d} {unit}"))));
+            left = left.child(self.text(cx, k::KEEP)).child(picker(
+                "archive-retention",
+                policy.days,
+                days,
+                screen.request.is_some(),
+                self.theme,
+                cx,
+                move |v, days, cx| {
+                    if days.unwrap_or(policy.defaults.days) < policy.retention() {
+                        v.archive.screen.inputs = None;
+                        v.archive.screen.confirm = Some(Change::Retain(days));
+                        cx.notify();
+                    } else {
+                        v.load_archive(Change::Retain(days), cx);
+                    }
+                },
+            ));
+        }
         div()
             .border_t_1()
             .border_color(hsla(colors.border, 0.6))

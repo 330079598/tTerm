@@ -150,7 +150,9 @@ impl ConnectionSetting {
             theme: self.theme,
             typography,
         });
-        let metrics = self.metrics_row(values, typography, cx);
+        let mut rows = vec![interval.into_any_element()];
+        rows.extend(self.recording_rows(cx));
+        rows.push(self.metrics_row(values, typography, cx).into_any_element());
         settings_section(
             SettingsSectionSpec {
                 id: MONITOR_SECTION_ID,
@@ -160,7 +162,7 @@ impl ConnectionSetting {
                 theme: self.theme,
                 typography,
             },
-            vec![interval.into_any_element(), metrics.into_any_element()],
+            rows,
         )
         .track_focus(&focus)
     }

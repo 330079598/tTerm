@@ -1,15 +1,17 @@
 //! One bounded FIFO shared by the application's monitor views. Nothing
 //! on the sampling path waits for SQLite, a busy worker or another tab.
+use super::recording::{Defaults, Mode, Preferences};
 use super::store::{self, Batch};
 use super::{Change, DAY, Page, Sample};
 use crate::core::blocking::run_blocking;
 use crate::db::Database;
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Duration, MissedTickBehavior};
 
 enum Message {
-    Sample(Arc<str>, Sample),
+    Sample(Arc<str>, Sample, bool),
+    Defaults(Defaults, oneshot::Sender<Result<(), String>>),
     Query {
         key: Arc<str>,
         start: i64,
@@ -22,20 +24,46 @@ enum Message {
 
 /// A cheap handle to the shared recorder.
 #[derive(Clone)]
-pub struct Recorder(mpsc::Sender<Message>);
+pub struct Recorder(
+    mpsc::Sender<Message>,
+    watch::Receiver<Option<Arc<Preferences>>>,
+);
 
 impl Recorder {
     /// Starts one task on the application runtime, independent of tab lifetimes.
     pub fn start(runtime: &tokio::runtime::Handle, db: &'static Database) -> Self {
         let (tx, rx) = mpsc::channel(1024);
-        runtime.spawn(run(db, rx));
-        Self(tx)
+        let (updates, settings) = watch::channel(None);
+        runtime.spawn(run(db, rx, updates));
+        Self(tx, settings)
+    }
+
+    /// Changes are published after commit, including overrides saved in another tab.
+    pub fn subscribe(&self) -> watch::Receiver<Option<Arc<Preferences>>> {
+        self.1.clone()
+    }
+
+    /// Serialize defaults with samples so old readings keep their original policy.
+    pub async fn set_defaults(&self, next: Defaults) -> Result<(), String> {
+        let (tx, rx) = oneshot::channel();
+        self.0
+            .send(Message::Defaults(next, tx))
+            .await
+            .map_err(|_| stopped())?;
+        rx.await.map_err(|_| stopped())?
+    }
+
+    /// Late background samples must not enter a foreground-only series.
+    pub fn record_background(&self, key: &Arc<str>, sample: Sample) -> bool {
+        self.0
+            .try_send(Message::Sample(key.clone(), sample, true))
+            .is_ok()
     }
 
     /// Returns false on overload. Never apply queue backpressure to terminal input.
     pub fn record(&self, key: &Arc<str>, sample: Sample) -> bool {
         self.0
-            .try_send(Message::Sample(key.clone(), sample))
+            .try_send(Message::Sample(key.clone(), sample, false))
             .is_ok()
     }
 
@@ -83,12 +111,12 @@ struct Worker {
     db: &'static Database,
     reader: Option<Arc<Database>>,
     pending: Batch,
-    disabled: std::collections::HashSet<Arc<str>>,
+    settings: watch::Sender<Option<Arc<Preferences>>>,
     save_error: Option<String>,
 }
 
 impl Worker {
-    async fn new(db: &'static Database) -> Self {
+    async fn new(db: &'static Database, settings: watch::Sender<Option<Arc<Preferences>>>) -> Self {
         let reader = run_blocking(move || db.open_reader())
             .await
             .unwrap_or_else(|e| {
@@ -97,22 +125,40 @@ impl Worker {
             })
             .map(Arc::new);
         let conn = reader.clone();
-        // Persisted opt-outs also suppress aggregation before a tab ever opens
-        // the history page. Writes independently check the policy in SQLite.
-        let disabled = run_blocking(move || store::disabled(conn.as_deref().unwrap_or(db)))
-            .await
-            .unwrap_or_default();
+        match run_blocking(move || store::load(conn.as_deref().unwrap_or(db))).await {
+            Ok(prefs) => settings.send_replace(Some(Arc::new(prefs))),
+            Err(error) => {
+                eprintln!("Cannot load monitor preferences: {error}");
+                None
+            }
+        };
         Self {
             db,
             reader,
-            disabled,
+            settings,
             pending: Batch::new(),
             save_error: None,
         }
     }
 
-    fn sample(&mut self, id: Arc<str>, s: Sample) {
-        if self.disabled.contains(&id) {
+    async fn set_defaults(&mut self, next: Defaults) -> Result<(), String> {
+        self.flush(None).await?;
+        let db = self.db;
+        let prefs =
+            run_blocking(move || store::set_defaults(db, next, chrono::Utc::now().timestamp()))
+                .await?;
+        self.settings.send_replace(Some(Arc::new(prefs)));
+        Ok(())
+    }
+
+    fn sample(&mut self, id: Arc<str>, s: Sample, background: bool) {
+        let mode = self
+            .settings
+            .borrow()
+            .as_ref()
+            .map(|prefs| prefs.policy(&id).effective_mode())
+            .unwrap_or_default();
+        if mode == Mode::Live || (background && mode != Mode::Continuous) {
             return;
         }
         let key = (id, s.stamp.div_euclid(60) * 60);
@@ -170,17 +216,11 @@ impl Worker {
                 self.flush(Some(&key)).await?;
             }
             let server = key.clone();
-            run_blocking(move || store::change(db, &server, change, now)).await?;
-            // A cancelled or failed readback must not undo a committed setting.
-            match change {
-                Change::Clear => self.pending.retain(|(k, _), _| k != &key),
-                Change::Enable(true) => {
-                    self.disabled.remove(&key);
-                }
-                Change::Enable(false) => {
-                    self.disabled.insert(key.clone());
-                }
-                _ => {}
+            let prefs = run_blocking(move || store::change(db, &server, change, now)).await?;
+            if matches!(change, Change::Clear) {
+                self.pending.retain(|(k, _), _| k != &key);
+            } else {
+                self.settings.send_replace(Some(Arc::new(prefs)));
             }
         }
         let batch: Batch = self
@@ -224,8 +264,12 @@ impl Worker {
     }
 }
 
-async fn run(db: &'static Database, mut rx: mpsc::Receiver<Message>) {
-    let mut worker = Worker::new(db).await;
+async fn run(
+    db: &'static Database,
+    mut rx: mpsc::Receiver<Message>,
+    settings: watch::Sender<Option<Arc<Preferences>>>,
+) {
+    let mut worker = Worker::new(db, settings).await;
     // Align writes with the UTC buckets to avoid rewriting the same minute twice.
     let delay = 60_000 - chrono::Utc::now().timestamp_millis().rem_euclid(60_000);
     let mut tick = tokio::time::interval_at(
@@ -254,7 +298,10 @@ async fn run(db: &'static Database, mut rx: mpsc::Receiver<Message>) {
             message = rx.recv() => message,
         };
         match message {
-            Some(Message::Sample(id, s)) => worker.sample(id, s),
+            Some(Message::Sample(id, s, bg)) => worker.sample(id, s, bg),
+            Some(Message::Defaults(next, reply)) => {
+                let _ = reply.send(worker.set_defaults(next).await);
+            }
             Some(Message::Flush(reply)) => {
                 let _ = reply.send(worker.flush(None).await);
             }

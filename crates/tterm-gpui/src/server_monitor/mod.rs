@@ -45,6 +45,7 @@ pub mod bar;
 pub mod charts;
 pub(crate) mod interval;
 pub mod panel;
+pub(crate) mod recording;
 pub mod state;
 #[cfg(test)]
 mod tests;
@@ -247,7 +248,7 @@ pub struct ServerMonitorInit {
     pub backend: Arc<dyn MonitorBackend>,
     /// Whether the monitor bar is shown.
     pub visible: bool,
-    /// Whether the tab is in view; polling pauses while it is not.
+    /// Whether the tab is on screen and needs foreground updates.
     pub active: bool,
     /// Whether the SSH session is connected.
     pub connected: bool,
@@ -450,8 +451,7 @@ impl ServerMonitorView {
         cx.notify();
     }
 
-    /// Pauses polling while the tab is out of view without releasing the
-    /// session, and resumes it with fresh baselines when the tab returns.
+    /// Inactive tabs only sample when continuous recording is enabled.
     pub fn set_active(&mut self, active: bool, cx: &mut Context<Self>) {
         if self.active == active {
             return;
@@ -465,6 +465,7 @@ impl ServerMonitorView {
             }
         } else {
             self.cancel_polling();
+            self.sync_recording(cx);
         }
         cx.notify();
     }
@@ -689,6 +690,7 @@ impl ServerMonitorView {
     /// Releases the backend's session and cancels every task this view owns,
     /// for a tab that is closing.
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
+        self.connected = false;
         self.cancel_polling();
         self.release_session(cx);
         self.reset_samples();
