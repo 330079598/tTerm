@@ -93,6 +93,20 @@ impl TunnelRuleDraft {
         }
     }
 
+    /// Wildcard listeners are reachable through the server's own loopback.
+    pub(super) fn for_listener(profile: Option<String>, endpoint: std::net::SocketAddr) -> Self {
+        let mut draft = Self::for_new(profile);
+        draft.name = format!("TCP {endpoint}");
+        draft.target_host = match endpoint.ip() {
+            std::net::IpAddr::V4(ip) if ip.is_unspecified() => "127.0.0.1".into(),
+            std::net::IpAddr::V6(ip) if ip.is_unspecified() => "::1".into(),
+            ip => ip.to_string(),
+        };
+        draft.target_port_text = endpoint.port().to_string();
+        draft.bind_port_text = draft.target_port_text.clone();
+        draft
+    }
+
     /// The draft that edits `rule` in place.
     pub fn for_edit(rule: &TunnelRule) -> Self {
         let dynamic = rule.kind == TunnelKind::Dynamic;

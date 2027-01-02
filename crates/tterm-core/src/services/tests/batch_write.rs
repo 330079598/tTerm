@@ -31,6 +31,7 @@ fn connected(
     let (input_tx, input_rx) = mpsc::unbounded_channel();
     let (resize_tx, _) = mpsc::unbounded_channel();
     let active = ActiveSession::Ssh(ActiveSsh {
+        monitor: Default::default(),
         input: PtyInput::over_channel(input_tx.clone()),
         input_tx,
         resize_tx,

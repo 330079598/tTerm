@@ -2,10 +2,14 @@
 //! types the clients show, the pure calculations and formatting the monitor UI
 //! shares, and the sessions that collect them.
 
+mod cadence;
 pub mod compute;
+pub mod diagnostics;
+pub mod history;
 pub mod metrics;
 pub mod prompts;
 mod session;
+pub(crate) mod shared;
 pub mod types;
 
 use crate::core::session::types::PtyConnectionOptions;
@@ -20,9 +24,13 @@ use crate::ssh::secret_store::types::SecretStoreState;
 use crate::{core::session::normalize_connection, core::session::resolve_ssh_password};
 
 pub struct GetServerMetricsSnapshotInput {
+    pub details: diagnostics::Details,
     pub tab_id: String,
     pub session_nonce: u32,
+    /// Only standalone clients supply credentials. A missing tab must never initiate a login.
     pub connection: Option<PtyConnectionOptions>,
+    /// Dropping the sender cancels this sample without touching the shell.
+    pub cancel: Option<tokio::sync::oneshot::Receiver<()>>,
 }
 
 pub async fn get_server_metrics_snapshot_service(
@@ -34,11 +42,20 @@ pub async fn get_server_metrics_snapshot_service(
     arguments: GetServerMetricsSnapshotInput,
 ) -> Result<ServerMetricsSnapshot, String> {
     let GetServerMetricsSnapshotInput {
+        details,
         tab_id,
         session_nonce,
         connection,
+        cancel,
     } = arguments;
 
+    // A live terminal has already authenticated, including any jump hosts and OTP.
+    if let Some(slot) = shared::lookup(&app, &tab_id, session_nonce).await? {
+        return shared::sample(&app, &tab_id, session_nonce, slot, details, cancel).await;
+    }
+    if connection.is_none() {
+        return Err("SSH terminal closed".into());
+    }
     let mut plan = normalize_connection(connection)?;
     if !matches!(plan.kind, crate::core::state::SessionKind::Ssh) {
         return Err("Server monitoring requires an SSH connection".to_string());
@@ -61,7 +78,15 @@ pub async fn get_server_metrics_snapshot_service(
     )
     .await?;
 
-    match collect_metrics_snapshot(monitor_session).await {
+    let sample = tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        collect_metrics_snapshot(monitor_session, details),
+    )
+    .await
+    .unwrap_or_else(|_| {
+        Err("Monitor sample timed out. Check the SSH connection and remote mounts.".to_owned())
+    });
+    match sample {
         Ok(snapshot) => Ok(snapshot),
         Err(error) => {
             release_monitor_session_inner(

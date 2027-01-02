@@ -254,6 +254,7 @@ fn wired_send_uploads_a_file_to_real_rz_over_a_real_ssh_channel() {
         });
         let active: Arc<TokioMutex<Option<ActiveSession>>> = Arc::new(TokioMutex::new(Some(
             ActiveSession::Ssh(crate::core::state::ActiveSsh {
+                monitor: Default::default(),
                 input: crate::terminal::types::PtyInput::over_channel(input_tx.clone()),
                 input_tx,
                 resize_tx,

@@ -237,9 +237,69 @@ impl ServerMonitorBar<'_> {
             .min_w(px(0.0))
             .items_center()
             .gap(px(10.0))
-            .child(self.distro_chip(snapshot));
+            .child(
+                div()
+                    .id("monitor-host")
+                    .cursor_pointer()
+                    .child(self.distro_chip(snapshot))
+                    .on_click(cx.listener(|v, _, _, cx| {
+                        v.set_active_tab(super::panel::MonitorTab::Overview, cx);
+                        v.set_panel_expanded(true, cx);
+                    })),
+            );
         for metric in metrics {
-            row = row.child(self.metric(metric, snapshot, cx));
+            let content = self.metric(metric, snapshot, cx);
+            if metric == MonitorMetricId::Ip {
+                row = row.child(content);
+                continue;
+            }
+            row = row.child(
+                div()
+                    .id(("metric-link", metric as usize))
+                    .cursor_pointer()
+                    .flex_none()
+                    .child(content)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        use super::panel::MonitorTab;
+                        let tab = match metric {
+                            MonitorMetricId::Cpu | MonitorMetricId::Load => MonitorTab::Cpu,
+                            MonitorMetricId::Memory => MonitorTab::Memory,
+                            MonitorMetricId::Network | MonitorMetricId::Latency => {
+                                MonitorTab::Network
+                            }
+                            MonitorMetricId::Disk => MonitorTab::Disk,
+                            _ => MonitorTab::Overview,
+                        };
+                        let is_network = tab == MonitorTab::Network;
+                        let next_mode = if metric == MonitorMetricId::Latency {
+                            super::NetworkMode::Latency
+                        } else {
+                            super::NetworkMode::Traffic
+                        };
+                        let mode_changed = is_network && v.network_mode != next_mode;
+                        if is_network {
+                            v.network_mode = next_mode;
+                        }
+                        let was_expanded = v.panel_expanded;
+                        let was_same_tab = v.active_tab == tab;
+                        v.set_active_tab(tab, cx);
+                        v.set_panel_expanded(true, cx);
+                        if mode_changed && was_expanded && was_same_tab {
+                            v.hover_sample = None;
+                            if next_mode != super::NetworkMode::Latency {
+                                v.request_details(cx);
+                            }
+                        }
+                        cx.notify();
+                    })),
+            );
+        }
+        if view.state.paused {
+            row = row.child(
+                div()
+                    .text_color(hsla(view.theme.colors.warning, 1.))
+                    .child("Ⅱ"),
+            );
         }
         if view.state.stale {
             let label = stale_badge_label(&self.view.text(cx, keys::server_monitor::STALE));
@@ -309,7 +369,7 @@ impl ServerMonitorBar<'_> {
         let severity = percent_severity(view.state.cpu_percent);
         let sparkline = super::charts::cpu_sparkline(
             &view.state.cpu_history,
-            &view.state.cpu_core_history,
+            view.state.core_series.clone(),
             severity,
             view.theme,
         );
@@ -606,7 +666,10 @@ impl ServerMonitorBar<'_> {
             button = button
                 .cursor_pointer()
                 .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_panel(cx)));
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.restore_panel(window, cx);
+                    this.toggle_panel(cx);
+                }));
         } else {
             button = button.opacity(0.38);
         }

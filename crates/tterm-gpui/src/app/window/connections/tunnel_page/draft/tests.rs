@@ -235,3 +235,24 @@ fn each_field_message_has_its_catalogue_key() {
     assert_eq!(core.message(), Some("The core refused the rule"));
     assert_eq!(TunnelDraftError::Name.message(), None);
 }
+
+#[test]
+fn listener_drafts_keep_the_local_binding_private_and_never_auto_start() {
+    for (listener, target) in [
+        ("0.0.0.0:3306", "127.0.0.1"),
+        ("[::]:3306", "::1"),
+        ("192.0.2.4:3306", "192.0.2.4"),
+    ] {
+        let draft = TunnelRuleDraft::for_listener(Some("prod".into()), listener.parse().unwrap());
+        assert!(!draft.is_editing());
+        let rule = draft.to_rule().unwrap();
+        assert!(!rule.auto_start);
+        assert_eq!(rule.kind, TunnelKind::Local);
+        assert_eq!(rule.profile_id, "prod");
+        assert_eq!(rule.bind_host, "127.0.0.1");
+        assert_eq!(rule.dest_host, target);
+        assert_eq!((rule.bind_port, rule.dest_port), (3306, 3306));
+    }
+    let unsaved = TunnelRuleDraft::for_listener(None, "127.0.0.1:8080".parse().unwrap());
+    assert!(matches!(unsaved.to_rule(), Err(TunnelDraftError::Profile)));
+}

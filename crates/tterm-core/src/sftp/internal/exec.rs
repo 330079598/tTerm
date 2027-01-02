@@ -123,12 +123,24 @@ impl RemoteScript {
             let _ = channel.close().await;
             return Err(format!("Failed to run a command on the server: {err}"));
         }
-        Ok(Self {
+        Ok(Self::on_channel(channel))
+    }
+
+    /// Keeps the channel available for cleanup even if a caller interrupts startup.
+    pub(crate) fn on_channel(channel: Channel<Msg>) -> Self {
+        Self {
             channel,
             stderr: Vec::new(),
             exit_status: None,
             done: false,
-        })
+        }
+    }
+
+    /// Starts a shell script on an owned channel. The caller handles cancellation and close.
+    pub(crate) async fn send_script(&self, script: &str) -> Result<(), russh::Error> {
+        self.channel.exec(true, "exec sh -s").await?;
+        self.channel.data(script.as_bytes()).await?;
+        self.channel.eof().await
     }
 
     /// The next piece of standard output, or None once the script is done.

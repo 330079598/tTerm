@@ -1,6 +1,6 @@
 //! The expandable server monitor panel, drawn above the status bar.
 //!
-//! It shows five tabs of figures the bar has no room for, a drag handle that
+//! It shows six tabs of figures the bar has no room for, a drag handle that
 //! resizes it and the same translated labels the WebView panel uses. The
 //! panel only exists while a supported sample is ready, so every body works
 //! on a borrowed snapshot without checking for one.
@@ -14,7 +14,7 @@ use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::monitor::compute::format_bytes;
 use tterm_ui::components::animated_icon::AnimatedIconExt as _;
-use tterm_ui::components::icons::{CHEVRON_DOWN, icon};
+use tterm_ui::components::icons::{CHEVRON_DOWN, MAXIMIZE_2, MINIMIZE_2, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
 use tterm_ui::components::tabs::{self, TriggerState};
 use tterm_ui::tokens::gpui::hsla;
@@ -68,16 +68,19 @@ pub enum MonitorTab {
     Network,
     /// Every filesystem.
     Disk,
+    /// Ranked processes on Linux.
+    Processes,
 }
 
 impl MonitorTab {
     /// Every tab, in header order.
-    pub const ALL: [MonitorTab; 5] = [
+    pub const ALL: [MonitorTab; 6] = [
         MonitorTab::Overview,
         MonitorTab::Cpu,
         MonitorTab::Memory,
         MonitorTab::Network,
         MonitorTab::Disk,
+        MonitorTab::Processes,
     ];
 
     /// The catalogue key the tab's label uses.
@@ -87,6 +90,7 @@ impl MonitorTab {
             MonitorTab::Cpu => keys::server_monitor::TAB_CPU,
             MonitorTab::Memory => keys::server_monitor::TAB_MEMORY,
             MonitorTab::Network => keys::server_monitor::TAB_NETWORK,
+            MonitorTab::Processes => keys::server_monitor::PROCESSES,
             MonitorTab::Disk => keys::server_monitor::TAB_DISK,
         }
     }
@@ -98,17 +102,22 @@ impl MonitorTab {
             MonitorTab::Cpu => "server-monitor-tab-cpu",
             MonitorTab::Memory => "server-monitor-tab-memory",
             MonitorTab::Network => "server-monitor-tab-network",
+            MonitorTab::Processes => "server-monitor-tab-processes",
             MonitorTab::Disk => "server-monitor-tab-disk",
         }
     }
 }
 
 /// The detail panel above the bar.
+mod controls;
 mod cpu;
 mod disk;
+mod listeners;
 mod memory;
 mod network;
 mod overview;
+mod processes;
+pub(super) mod trend;
 
 pub struct ServerMonitorPanel<'a> {
     /// The tab whose newest sample the panel shows.
@@ -128,9 +137,13 @@ impl ServerMonitorPanel<'_> {
             .flex_none()
             .flex()
             .flex_col()
-            .h(px(height))
-            .min_h(px(MIN_PANEL_HEIGHT))
-            .max_h(px(MAX_PANEL_HEIGHT))
+            .when(!view.maximized, |panel| {
+                panel
+                    .h(px(height))
+                    .min_h(px(MIN_PANEL_HEIGHT))
+                    .max_h(px(MAX_PANEL_HEIGHT))
+            })
+            .when(view.maximized, |panel| panel.flex_1().min_h_0())
             .border_t(px(1.0))
             .border_color(hsla(colors.border, 1.0))
             .when(!view.window_blur || view.window_blur_cells, |panel| {
@@ -143,9 +156,21 @@ impl ServerMonitorPanel<'_> {
             .overflow_hidden()
             .child(self.header(cx))
             .child(self.body(cx))
-            .child(self.resize_handle(cx))
-            .child(self.resize_tracker(cx))
+            .when(!view.maximized, |panel| {
+                panel
+                    .child(self.resize_handle(cx))
+                    .child(self.resize_tracker(cx))
+            })
             .into_any_element()
+    }
+
+    /// Whether the active snapshot came from a Linux host.
+    fn is_linux(&self) -> bool {
+        self.view
+            .state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.kernel.as_deref().is_some_and(|k| k.starts_with("Linux")))
     }
 
     /// The tab list and the collapse button.
@@ -153,8 +178,12 @@ impl ServerMonitorPanel<'_> {
         let theme = self.view.theme;
         let colors = theme.colors;
         let geometry = tabs::style(true);
+        let linux = self.is_linux();
         let mut row = div().flex().items_center();
         for tab in MonitorTab::ALL {
+            if tab == MonitorTab::Processes && !linux {
+                continue;
+            }
             let active = self.view.active_tab == tab;
             let label = self.view.text(cx, tab.label_key());
             let owner = cx.weak_entity();
@@ -195,9 +224,51 @@ impl ServerMonitorPanel<'_> {
                 colors.titlebar,
                 if self.view.window_blur { 0.45 } else { 1.0 },
             ))
-            .child(div().flex_none().size(px(28.0)))
-            .child(list)
+            .child(
+                div()
+                    .flex_1()
+                    .id("monitor-tabs-scroll")
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .child(list),
+            )
+            .child(self.controls(cx))
+            .child(self.maximize_button(cx))
             .child(self.collapse_button(cx))
+            .into_any_element()
+    }
+
+    fn maximize_button(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
+        let colors = self.view.theme.colors;
+        let (key, glyph) = if self.view.maximized {
+            (keys::server_monitor::RESTORE, MINIMIZE_2)
+        } else {
+            (keys::server_monitor::MAXIMIZE, MAXIMIZE_2)
+        };
+        div()
+            .id("monitor-maximize")
+            .debug_selector(|| "monitor-maximize".to_owned())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(28.))
+            .rounded(px(4.))
+            .cursor_pointer()
+            .role(Role::Button)
+            .aria_label(self.view.text(cx, key))
+            .hover(move |s| s.bg(hsla(colors.muted, 1.)))
+            .on_click(cx.listener(|view, _, window, cx| {
+                if view.maximized {
+                    view.restore_panel(window, cx);
+                } else {
+                    view.previous_focus = window.focused(cx).map(|h| h.downgrade());
+                    view.maximized = true;
+                    window.focus(&view.panel_focus, cx);
+                    cx.notify();
+                }
+            }))
+            .action_icon(glyph, hsla(colors.muted_foreground, 1.), 15.)
             .into_any_element()
     }
 
@@ -218,7 +289,10 @@ impl ServerMonitorPanel<'_> {
             .role(Role::Button)
             .aria_label(label)
             .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
-            .on_click(cx.listener(|this, _, _, cx| this.set_panel_expanded(false, cx)))
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.restore_panel(window, cx);
+                this.set_panel_expanded(false, cx);
+            }))
             .action_icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 15.0)
             .into_any_element()
     }
@@ -241,7 +315,11 @@ impl ServerMonitorPanel<'_> {
             MonitorTab::Cpu => section.child(self.cpu_body(snapshot, cx)),
             MonitorTab::Memory => section.child(self.memory_body(snapshot, cx)),
             MonitorTab::Network => section.child(self.network_body(snapshot, cx)),
-            MonitorTab::Disk => section.child(self.disk_body(snapshot, cx)),
+            MonitorTab::Disk => section.child(self.disk_page(snapshot, cx)),
+            MonitorTab::Processes if self.is_linux() => {
+                section.child(self.processes(snapshot, false, cx))
+            }
+            MonitorTab::Processes => section.child(self.overview(snapshot, cx)),
         };
         ScrollContainer::with_vertical_scrollbar("server-monitor-panel-body-scroll", section)
             .into_any_element()
@@ -460,4 +538,21 @@ pub(super) fn format_total(bytes: Option<u64>) -> String {
 /// KiB as bytes, which the shared formatter prints.
 pub(super) fn kib_bytes(kib: u64) -> f64 {
     kib as f64 * 1024.0
+}
+
+impl ServerMonitorView {
+    /// Return focus to the originating pane unless another control already took it.
+    pub(super) fn restore_panel(&mut self, window: &mut gpui_kit::Window, cx: &mut Context<Self>) {
+        if !self.maximized {
+            return;
+        }
+        self.maximized = false;
+        let previous = self.previous_focus.take().and_then(|f| f.upgrade());
+        if self.panel_focus.is_focused(window)
+            && let Some(focus) = previous
+        {
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
 }

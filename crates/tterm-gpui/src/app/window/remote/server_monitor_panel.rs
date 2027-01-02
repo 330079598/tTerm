@@ -68,6 +68,44 @@ impl TabFactory {
         init.active = true;
         init.connected = binding.scoped_state().connection_state() == ConnectionState::Connected;
         init.on_copy_ip = Some(copy_ip_hook(cx));
+        let owner = cx.weak_entity();
+        let session = binding.tab_id().to_owned();
+        init.open_mount = Some(Rc::new(move |path, window, cx| {
+            let _ = owner.update(cx, |workspace, cx| {
+                let Some(index) = workspace.tab_index_for(&session) else {
+                    return;
+                };
+                let Some(connection) = workspace
+                    .tabs
+                    .get(index)
+                    .and_then(|tab| tab.binding.as_ref())
+                    .and_then(|b| b.sftp_connection())
+                else {
+                    return;
+                };
+                let Some(drawer) = workspace.ui.sftp_drawer.clone() else {
+                    return;
+                };
+                workspace.select_tab(index, window, cx);
+                if let Err(error) = drawer.update(cx, |drawer, cx| {
+                    drawer.open_at_path(session.clone(), connection, path, true, window, cx)
+                }) {
+                    workspace.push_toast(
+                        ToastVariant::Destructive,
+                        "SFTP".to_owned(),
+                        Some(error),
+                        cx,
+                    );
+                }
+                cx.notify();
+            });
+        }));
+        let owner = cx.weak_entity();
+        init.forward = Some(Rc::new(move |endpoint, profile, window, cx| {
+            let _ = owner.update(cx, |workspace, cx| {
+                workspace.forward_listener(endpoint, profile, window, cx)
+            });
+        }));
         let monitor = cx.new(|cx| ServerMonitorView::new(init, cx));
         // Seed the bar's window appearance before its first frame so it does
         // not flash an opaque background over the window blur.

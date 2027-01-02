@@ -158,6 +158,7 @@ async fn container_zmodem_upload() {
     });
     let active = Arc::new(tokio::sync::Mutex::new(Some(ActiveSession::Ssh(
         ActiveSsh {
+            monitor: Default::default(),
             input: crate::terminal::types::PtyInput::over_channel(input_tx.clone()),
             input_tx,
             resize_tx,

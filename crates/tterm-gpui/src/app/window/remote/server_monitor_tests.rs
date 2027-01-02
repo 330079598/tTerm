@@ -23,7 +23,6 @@ use tterm_core::events::AppEvent;
 use tterm_core::events::ssh::{SshConnectionProgressPayload, SshEvent};
 use tterm_core::monitor::compute::INITIAL_FOLLOWUP_MS;
 use tterm_core::monitor::types::{CpuTimes, MemoryMetrics, ServerMetricsSnapshot};
-use tterm_core::prompts::SessionKey;
 use tterm_core::services::AppServices;
 use tterm_core::workspace::tab::{ConnectionType, TabConnection};
 
@@ -79,7 +78,11 @@ impl MockMonitor {
 }
 
 impl MonitorBackend for MockMonitor {
-    fn get_snapshot(&self, target: ServerMonitorTarget) -> MonitorSnapshotFuture {
+    fn get_snapshot(
+        &self,
+        target: &ServerMonitorTarget,
+        _details: tterm_core::monitor::diagnostics::Details,
+    ) -> MonitorSnapshotFuture {
         self.requests.fetch_add(1, Ordering::SeqCst);
         self.nonces
             .lock()
@@ -133,6 +136,7 @@ fn sample() -> ServerMetricsSnapshot {
         load_average: None,
         uptime_secs: Some(90_061),
         network_latency_ms: Some(42),
+        diagnostics: Default::default(),
     }
 }
 
@@ -656,16 +660,9 @@ fn block_on<F: Future>(future: F) -> F::Output {
 
 #[test]
 fn the_live_backend_polls_outside_a_tokio_runtime() {
-    // The sample resolves the connection's default proxy from the settings
-    // file, so it needs the binary's shared isolated config directory.
+    // Keep the test services in the binary's shared isolated config directory.
     ensure_storage();
     let runtime = test_runtime();
-    // A monitor never reuses the terminal's session, but its side connection still needs
-    // that generation registered with the prompt broker.
-    runtime.services.shared.prompts.open_session(&SessionKey {
-        tab_id: "live-monitor".to_owned(),
-        session_nonce: 11,
-    });
     let backend = Arc::new(LiveMonitorBackend::new(Arc::clone(&runtime.services)));
 
     // A plain thread has no Tokio context, exactly like the executor GPUI
@@ -683,7 +680,7 @@ fn the_live_backend_polls_outside_a_tokio_runtime() {
             session_nonce: 11,
             connection,
         };
-        let snapshot = block_on(backend.get_snapshot(target));
+        let snapshot = block_on(backend.get_snapshot(&target, Default::default()));
         let release = block_on(backend.release_session("live-monitor".to_owned(), 11));
         (snapshot, release)
     });
@@ -691,10 +688,10 @@ fn the_live_backend_polls_outside_a_tokio_runtime() {
     let (snapshot, release) = worker
         .join()
         .expect("the live backend must not panic off the Tokio runtime");
-    let error = snapshot.expect_err("nothing listens on 127.0.0.1:1, so the SSH dial fails");
-    assert!(
-        error.contains("SSH connect failed"),
-        "the sample should have dialed the host: {error}"
+    let error = snapshot.expect_err("the terminal is already gone");
+    assert_eq!(
+        error, "SSH terminal closed",
+        "a late poll must not dial the host"
     );
     assert!(
         !error.contains("there is no reactor running"),

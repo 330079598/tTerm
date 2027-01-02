@@ -83,6 +83,8 @@ pub fn spawn_ssh_attempt(
     .with_output_tail(output_tail.clone())
     .with_output_counter(input.output_counter());
 
+    let monitor = crate::monitor::shared::Slot::default();
+    let publication = monitor.clone();
     let task_guard = channel.tasks.begin();
     let task = runtime_handle.spawn(async move {
         let _task_guard = task_guard;
@@ -90,6 +92,7 @@ pub fn spawn_ssh_attempt(
             crate::ssh::client::SshAttemptContext {
                 channel,
                 connection: app,
+                monitor: publication,
             },
             settings,
             plan,
@@ -108,6 +111,7 @@ pub fn spawn_ssh_attempt(
     });
 
     ActiveSsh {
+        monitor,
         input_tx,
         input,
         resize_tx,

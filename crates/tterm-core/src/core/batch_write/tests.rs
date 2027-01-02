@@ -38,6 +38,7 @@ fn writable_ssh_target(runtime: &tokio::runtime::Runtime) -> WritableTarget {
     let (resize_tx, _) = mpsc::unbounded_channel();
     let active = Arc::new(TokioMutex::new(Some(ActiveSession::Ssh(
         crate::core::state::ActiveSsh {
+            monitor: Default::default(),
             input: crate::terminal::types::PtyInput::over_channel(input_tx.clone()),
             input_tx,
             resize_tx,

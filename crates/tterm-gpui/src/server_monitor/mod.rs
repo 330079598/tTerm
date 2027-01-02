@@ -21,6 +21,7 @@ use tterm_core::config::monitor_metrics::DEFAULT_MONITOR_VISIBLE_METRICS;
 use tterm_core::core::session::types::PtyConnectionOptions;
 use tterm_core::i18n::translate::{TranslationKey, TranslationRequest};
 use tterm_core::monitor::compute::MetricSeverity;
+use tterm_core::monitor::diagnostics::{Details, Rank};
 use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_core::monitor::{GetServerMetricsSnapshotInput, ReleaseServerMonitorSessionInput};
 use tterm_core::services::AppServices;
@@ -31,6 +32,13 @@ use tterm_ui::tokens::theme::Theme;
 use self::panel::{DEFAULT_PANEL_HEIGHT, MAX_PANEL_HEIGHT, MIN_PANEL_HEIGHT, MonitorTab};
 use self::state::{MonitorState, MonitorStatus, clamp_refresh_interval_ms};
 use crate::locale::{Locale, LocaleGlobal};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NetworkMode {
+    Traffic,
+    Latency,
+    Listeners,
+}
 
 pub mod bar;
 pub mod charts;
@@ -70,7 +78,7 @@ pub struct ServerMonitorTarget {
     pub tab_id: String,
     /// The session generation; a reconnect hands out a new one.
     pub session_nonce: u64,
-    /// The connection fields the monitor logs in with.
+    /// The profile used for display and forwarding actions.
     pub connection: TabConnection,
 }
 
@@ -83,7 +91,8 @@ pub type MonitorReleaseFuture = Pin<Box<dyn Future<Output = Result<(), String>>>
 /// The host calls a monitor needs. Tests answer from memory.
 pub trait MonitorBackend: 'static {
     /// Collects one sample of the target's metrics.
-    fn get_snapshot(&self, target: ServerMonitorTarget) -> MonitorSnapshotFuture;
+    fn get_snapshot(&self, target: &ServerMonitorTarget, details: Details)
+    -> MonitorSnapshotFuture;
     /// Releases the pooled session of the tab whose nonce is given.
     fn release_session(&self, tab_id: String, session_nonce: u64) -> MonitorReleaseFuture;
 }
@@ -101,17 +110,28 @@ impl LiveMonitorBackend {
 }
 
 impl MonitorBackend for LiveMonitorBackend {
-    fn get_snapshot(&self, target: ServerMonitorTarget) -> MonitorSnapshotFuture {
+    fn get_snapshot(
+        &self,
+        target: &ServerMonitorTarget,
+        details: Details,
+    ) -> MonitorSnapshotFuture {
         let runtime = self.services.shared.runtime.clone();
         let services = Arc::clone(&self.services);
+        let tab_id = target.tab_id.clone();
+        let session_nonce = target.session_nonce as u32;
         Box::pin(async move {
+            // Dropping a Tokio JoinHandle detaches its task. Keep a separate cancellation
+            // signal so hiding the view can stop a command already running on the host.
+            let (_lifetime, cancel) = tokio::sync::oneshot::channel();
             let input = GetServerMetricsSnapshotInput {
-                tab_id: target.tab_id,
-                session_nonce: target.session_nonce as u32,
-                connection: Some(connection_options_from_tab(&target.connection)),
+                details,
+                tab_id,
+                session_nonce,
+                connection: None,
+                cancel: Some(cancel),
             };
             // GPUI polls its own executor, which has no Tokio reactor, so the
-            // SSH connection the sample opens has to run on the application
+            // monitor channel has to run on the application
             // runtime that owns the network drivers.
             runtime
                 .spawn(async move { services.get_server_metrics_snapshot(input).await })
@@ -139,8 +159,7 @@ impl MonitorBackend for LiveMonitorBackend {
     }
 }
 
-/// The connection options the monitor service logs in with, rebuilt from the
-/// tab's saved fields.
+/// Converts saved fields for standalone clients. Live tab polling never needs credentials.
 pub fn connection_options_from_tab(connection: &TabConnection) -> PtyConnectionOptions {
     PtyConnectionOptions {
         connection_type: connection
@@ -207,6 +226,12 @@ fn saved_value<T: serde::de::DeserializeOwned + Default>(value: Option<&serde_js
 /// showing a toast.
 pub type CopyIpHook = Rc<dyn Fn(String, &mut App)>;
 
+/// Prepares an unsaved local forward in the originating workspace.
+pub type ForwardHook = Rc<dyn Fn(std::net::SocketAddr, Option<String>, &mut Window, &mut App)>;
+
+/// Opens a mount in the originating tab's SFTP drawer.
+pub type MountHook = Rc<dyn Fn(String, &mut Window, &mut App)>;
+
 /// The fields a monitor is built from, grouped so the constructor keeps a
 /// readable argument list.
 pub struct ServerMonitorInit {
@@ -226,6 +251,10 @@ pub struct ServerMonitorInit {
     pub connected: bool,
     /// Runs after the host's address reaches the clipboard.
     pub on_copy_ip: Option<CopyIpHook>,
+    /// Opens a directory through the window that owns this tab.
+    pub open_mount: Option<MountHook>,
+    /// Opens the forwarding editor without starting a tunnel.
+    pub forward: Option<ForwardHook>,
 }
 
 impl ServerMonitorInit {
@@ -246,6 +275,8 @@ impl ServerMonitorInit {
             active: true,
             connected: true,
             on_copy_ip: None,
+            open_mount: None,
+            forward: None,
         }
     }
 }
@@ -278,6 +309,15 @@ pub struct ServerMonitorView {
     pub(super) connected: bool,
     /// Whether the detail panel is open.
     pub(super) panel_expanded: bool,
+    maximized: bool,
+    previous_focus: Option<gpui_kit::WeakFocusHandle>,
+    open_mount: Option<MountHook>,
+    forward: Option<ForwardHook>,
+    network_mode: NetworkMode,
+    rank: Rank,
+    range_minutes: u64,
+    trend_cache: panel::trend::TrendCache,
+    hover_sample: Option<std::time::Instant>,
     /// The detail panel's height in logical pixels.
     pub(super) panel_height: f32,
     /// The detail panel's selected tab.
@@ -300,6 +340,8 @@ pub struct ServerMonitorView {
     pub(super) resize_origin: Option<(f32, f32)>,
     /// The focus handle that claims the resize handle's arrow keys.
     pub(super) resize_focus: FocusHandle,
+    /// Focus handle for Escape-to-restore when maximized.
+    pub(super) panel_focus: FocusHandle,
 }
 
 impl ServerMonitorView {
@@ -314,6 +356,8 @@ impl ServerMonitorView {
             active,
             connected,
             on_copy_ip,
+            open_mount,
+            forward,
         } = init;
         let interval_ms = clamp_refresh_interval_ms(config.refresh_interval_secs);
         let locale = LocaleGlobal::get(cx);
@@ -334,6 +378,15 @@ impl ServerMonitorView {
             active,
             connected,
             panel_expanded: false,
+            maximized: false,
+            previous_focus: None,
+            open_mount,
+            forward,
+            network_mode: NetworkMode::Traffic,
+            rank: Rank::Cpu,
+            range_minutes: 5,
+            trend_cache: Default::default(),
+            hover_sample: None,
             panel_height: DEFAULT_PANEL_HEIGHT,
             active_tab: MonitorTab::Overview,
             on_copy_ip,
@@ -345,6 +398,7 @@ impl ServerMonitorView {
             generation: 0,
             resize_origin: None,
             resize_focus: cx.focus_handle(),
+            panel_focus: cx.focus_handle(),
         };
         if connected {
             view.start_polling(cx);
@@ -352,6 +406,15 @@ impl ServerMonitorView {
             view.state.mark_disconnected();
         }
         view
+    }
+
+    /// A hidden or replaced connection must not retain a full hour of chart data.
+    fn reset_samples(&mut self) {
+        self.state.reset_session();
+        self.trend_cache = Default::default();
+        self.hover_sample = None;
+        self.network_mode = NetworkMode::Traffic;
+        self.maximized = false;
     }
 
     /// Shows or hides the monitor bar.
@@ -364,7 +427,7 @@ impl ServerMonitorView {
         }
         self.visible = visible;
         if visible {
-            self.state.reset_session();
+            self.reset_samples();
             if !self.connected {
                 self.state.mark_disconnected();
             }
@@ -372,7 +435,7 @@ impl ServerMonitorView {
         } else {
             self.cancel_polling();
             self.release_session(cx);
-            self.state.reset_session();
+            self.reset_samples();
             self.panel_expanded = false;
         }
         cx.notify();
@@ -405,13 +468,13 @@ impl ServerMonitorView {
         self.connected = connected;
         if connected {
             if self.visible {
-                self.state.reset_session();
+                self.reset_samples();
                 self.start_polling(cx);
             }
         } else {
             self.cancel_polling();
             self.release_session(cx);
-            self.state.reset_session();
+            self.reset_samples();
             self.state.mark_disconnected();
             self.panel_expanded = false;
         }
@@ -429,14 +492,14 @@ impl ServerMonitorView {
     ) {
         let changed =
             self.target.session_nonce != session_nonce || self.target.connection != connection;
-        self.connected = connected;
         if !changed {
-            cx.notify();
+            self.set_connected(connected, cx);
             return;
         }
+        self.connected = connected;
         self.cancel_polling();
         self.release_session(cx);
-        self.state.reset_session();
+        self.reset_samples();
         self.target = ServerMonitorTarget {
             session_nonce,
             connection,
@@ -456,7 +519,7 @@ impl ServerMonitorView {
             .state
             .set_interval(clamp_refresh_interval_ms(config.refresh_interval_secs));
         self.config = config;
-        if interval_changed {
+        if interval_changed && !self.state.in_flight && !self.state.paused {
             if self.polling {
                 self.cancel_polling();
                 self.start_polling(cx);
@@ -556,6 +619,8 @@ impl ServerMonitorView {
             return;
         }
         self.active_tab = tab;
+        self.request_details(cx);
+        self.hover_sample = None;
         cx.notify();
     }
 
@@ -581,6 +646,9 @@ impl ServerMonitorView {
             return;
         }
         self.panel_expanded = expanded;
+        self.request_details(cx);
+        self.hover_sample = None;
+        self.maximized = false;
         cx.notify();
     }
 
@@ -604,7 +672,7 @@ impl ServerMonitorView {
     pub fn retry(&mut self, cx: &mut Context<Self>) {
         self.cancel_polling();
         self.release_session(cx);
-        self.state.reset_session();
+        self.reset_samples();
         if self.connected {
             self.start_polling(cx);
         } else {
@@ -618,7 +686,7 @@ impl ServerMonitorView {
     pub fn shutdown(&mut self, cx: &mut Context<Self>) {
         self.cancel_polling();
         self.release_session(cx);
-        self.state.reset_session();
+        self.reset_samples();
         self.panel_expanded = false;
         cx.notify();
     }
@@ -675,6 +743,22 @@ impl Render for ServerMonitorView {
         let bar = bar::ServerMonitorBar { view: self }.render(cx);
         div()
             .flex_none()
+            .when(self.maximized && panel.is_some(), |root| {
+                root.absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(hsla(self.theme.colors.background, 1.0))
+                    .track_focus(&self.panel_focus)
+                    .on_key_down(
+                        cx.listener(|view, event: &gpui_kit::KeyDownEvent, window, cx| {
+                            if event.keystroke.key == "escape" {
+                                view.restore_panel(window, cx);
+                                window.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }),
+                    )
+            })
             .flex()
             .flex_col()
             .children(panel)

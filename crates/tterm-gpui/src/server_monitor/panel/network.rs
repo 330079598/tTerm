@@ -8,10 +8,152 @@ use tterm_ui::components::icons::{DOWNLOAD, NETWORK, UPLOAD};
 use tterm_ui::tokens::color::Hsl;
 use tterm_ui::tokens::gpui::hsla;
 
-use super::super::{ServerMonitorView, charts};
+use super::super::{NetworkMode, ServerMonitorView};
 use super::{PANEL_NETWORK_ID, ServerMonitorPanel, format_rate, format_total, stat_card};
 
 impl ServerMonitorPanel<'_> {
+    fn interfaces(
+        &self,
+        snapshot: &ServerMetricsSnapshot,
+        cx: &mut Context<ServerMonitorView>,
+    ) -> AnyElement {
+        let colors = self.view.theme.colors;
+        let mut row = div()
+            .id("monitor-nics")
+            .flex()
+            .overflow_x_scroll()
+            .min_w_0()
+            .gap(px(5.));
+        for (i, name) in std::iter::once(None)
+            .chain(
+                snapshot
+                    .diagnostics
+                    .interfaces
+                    .iter()
+                    .map(|n| Some(n.interface.clone())),
+            )
+            .enumerate()
+        {
+            let active = name == self.view.state.interface;
+            let label = name
+                .clone()
+                .unwrap_or_else(|| self.view.text(cx, keys::server_monitor::AUTO));
+            row = row.child(
+                div()
+                    .id(("nic", i))
+                    .flex_none()
+                    .px(px(6.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(active, |s| s.bg(hsla(colors.muted, 1.)))
+                    .child(label)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if v.state.interface == name {
+                            return;
+                        }
+                        v.state.interface = name.clone();
+                        // Update displayed interface counters immediately so even a paused
+                        // view reflects the selected NIC instead of showing the previous one.
+                        if let Some(snapshot) = v.state.snapshot.as_mut() {
+                            let next_nic = match name.as_deref() {
+                                Some(target) => snapshot
+                                    .diagnostics
+                                    .interfaces
+                                    .iter()
+                                    .find(|n| n.interface == target)
+                                    .cloned(),
+                                None => snapshot.diagnostics.interfaces.first().cloned(),
+                            };
+                            if let Some(nic) = next_nic
+                                && snapshot
+                                    .network
+                                    .as_ref()
+                                    .is_none_or(|old| old.interface != nic.interface)
+                            {
+                                snapshot.network = Some(nic);
+                                v.state.network_rate = None;
+                                v.state.network_history.clear();
+                                for reading in &mut v.state.timeline {
+                                    reading.network = None;
+                                }
+                                v.trend_cache = Default::default();
+                                v.hover_sample = None;
+                            }
+                        }
+                        v.request_details(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        row.into_any_element()
+    }
+
+    fn network_controls(
+        &self,
+        snapshot: &ServerMetricsSnapshot,
+        cx: &mut Context<ServerMonitorView>,
+    ) -> AnyElement {
+        let colors = self.view.theme.colors;
+        let mode = self.view.network_mode;
+        let mut switch = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .text_size(px(11.));
+        for (choice, key) in [
+            (NetworkMode::Traffic, keys::server_monitor::TAB_NETWORK),
+            (NetworkMode::Latency, keys::server_monitor::CHANNEL),
+            (NetworkMode::Listeners, keys::server_monitor::LISTENERS),
+        ] {
+            if choice == NetworkMode::Listeners
+                && !snapshot
+                    .kernel
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("Linux"))
+            {
+                continue;
+            }
+            let mut label = self.view.text(cx, key);
+            if choice == NetworkMode::Latency {
+                label.push_str(&format!(
+                    "  {}",
+                    tterm_core::monitor::compute::format_latency(snapshot.network_latency_ms)
+                ));
+            }
+            switch = switch.child(
+                div()
+                    .id(("monitor-net-mode", choice as usize))
+                    .debug_selector(move || format!("monitor-net-{}", choice as usize))
+                    .px(px(7.))
+                    .py(px(3.))
+                    .rounded(px(4.))
+                    .cursor_pointer()
+                    .when(choice == mode, |s| {
+                        s.bg(hsla(colors.primary, 0.14))
+                            .text_color(hsla(colors.primary, 1.))
+                    })
+                    .child(label)
+                    .on_click(cx.listener(move |v, _, _, cx| {
+                        if v.network_mode == choice {
+                            return;
+                        }
+                        v.network_mode = choice;
+                        if choice != NetworkMode::Latency {
+                            v.request_details(cx);
+                        }
+                        v.hover_sample = None;
+                        cx.notify();
+                    })),
+            );
+        }
+        if mode == NetworkMode::Traffic && !snapshot.diagnostics.interfaces.is_empty() {
+            switch = switch.child(self.interfaces(snapshot, cx));
+        }
+        switch.into_any_element()
+    }
+
     /// Throughput, its chart and the interface's counters.
     pub(super) fn network_body(
         &self,
@@ -22,25 +164,17 @@ impl ServerMonitorPanel<'_> {
         let colors = theme.colors;
         let rate = self.view.state.network_rate;
         let network = snapshot.network.as_ref();
-        let received: Vec<f64> = self
-            .view
-            .state
-            .network_history
-            .iter()
-            .map(|rate| rate.received_bytes_per_second)
-            .collect();
-        let transmitted: Vec<f64> = self
-            .view
-            .state
-            .network_history
-            .iter()
-            .map(|rate| rate.transmitted_bytes_per_second)
-            .collect();
-        let chart = if received.len() >= 2 {
-            charts::trend_chart(&received, &transmitted, None, theme)
-        } else {
-            self.empty_label(cx, keys::server_monitor::NO_TREND)
-        };
+        let switch = self.network_controls(snapshot, cx);
+        if self.view.network_mode == NetworkMode::Listeners {
+            return div()
+                .id(PANEL_NETWORK_ID)
+                .debug_selector(|| PANEL_NETWORK_ID.to_string())
+                .child(switch)
+                .child(self.listeners(snapshot, cx))
+                .into_any_element();
+        }
+        let chart = self.trend(cx);
+        let latency = self.view.network_mode == NetworkMode::Latency;
         let summary = div()
             .grid()
             .grid_cols(2)
@@ -113,17 +247,25 @@ impl ServerMonitorPanel<'_> {
             .child(self.value_label(
                 cx,
                 keys::server_monitor::ERRORS,
-                format!(
-                    "{}",
-                    network.map_or(0, |n| n.receive_errors + n.transmit_errors)
+                network.map_or_else(
+                    || "--".to_owned(),
+                    |n| {
+                        n.receive_errors
+                            .saturating_add(n.transmit_errors)
+                            .to_string()
+                    },
                 ),
             ))
             .child(self.value_label(
                 cx,
                 keys::server_monitor::DROPPED,
-                format!(
-                    "{}",
-                    network.map_or(0, |n| n.receive_dropped + n.transmit_dropped)
+                network.map_or_else(
+                    || "--".to_owned(),
+                    |n| {
+                        n.receive_dropped
+                            .saturating_add(n.transmit_dropped)
+                            .to_string()
+                    },
                 ),
             ));
         div()
@@ -132,18 +274,24 @@ impl ServerMonitorPanel<'_> {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .h_full()
+            .w_full()
+            .child(switch)
             .child(
                 div()
                     .flex()
-                    .flex_1()
                     .min_h(px(0.0))
                     .items_center()
                     .gap(px(24.0))
-                    .child(summary)
-                    .child(div().flex_1().min_w(px(0.0)).child(chart).child(legend)),
+                    .when(!latency, |d| d.child(summary))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .child(chart)
+                            .when(!latency, |d| d.child(legend)),
+                    ),
             )
-            .child(totals)
+            .when(!latency, |d| d.child(totals))
             .into_any_element()
     }
 }

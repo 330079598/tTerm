@@ -168,6 +168,8 @@ pub enum ActiveSession {
 }
 
 pub struct ActiveSsh {
+    /// Only this authentication attempt may publish a monitor channel source.
+    pub(crate) monitor: crate::monitor::shared::Slot,
     pub input_tx: mpsc::UnboundedSender<Vec<u8>>,
     /// Typed and pasted input, paced and cancelled like a local shell's; it
     /// reaches `input_tx` in order, while ZMODEM writes there directly.

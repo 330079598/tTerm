@@ -350,3 +350,22 @@ fn names_a_host_from_os_release_or_sw_vers() {
 
     assert!(parse_os_identity("").is_none());
 }
+
+#[test]
+fn linux_cpu_totals_and_compact_cores_share_the_counter_order() {
+    let s = parse_metrics_output(
+        "__TTERM_UNAME__ Linux 6.8\n__TTERM_PROC_STAT__ 10 20 30 40 50 60 70 80 90 100\n\
+         __TTERM_PROC_STAT_CORES__ cpu0=1,2,3,4,5,6,7,8,9,10 cpu1=invalid cpu2=9,18,27,36,45,54,63,72,81,90\n",
+    );
+    assert_eq!(s.cpu_times.unwrap().idle, 40);
+    assert_eq!(s.cpu_core_times.len(), 2);
+    assert_eq!(s.cpu_core_times[0].times.idle, 4);
+    assert_eq!(s.cpu_core_times[1].id, "cpu2");
+    assert_eq!(s.cpu_core_times[1].times.guest_nice, 90);
+}
+
+#[test]
+fn memory_fallback_is_bounded_even_if_remote_counters_overflow() {
+    let m = parse_memory_metrics("MemTotal=100 MemFree=18446744073709551615 Cached=20").unwrap();
+    assert_eq!(m.available_kib, 100);
+}

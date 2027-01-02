@@ -99,6 +99,7 @@ pub struct SshChannelIo {
 }
 
 pub struct SshAttemptContext {
+    pub(crate) monitor: crate::monitor::shared::Slot,
     pub channel: ChannelContext,
     pub connection: ConnectionContext,
 }
@@ -119,6 +120,7 @@ pub async fn run_single_ssh_connection(
         mut sender,
     } = io;
     let SshAttemptContext {
+        monitor,
         channel: tab,
         connection: app,
     } = context;
@@ -219,6 +221,7 @@ pub async fn run_single_ssh_connection(
         Err(signal) => return signal,
     };
 
+    let first = crate::monitor::shared::publish(&monitor, &session);
     let _ = tab.sink.state_changed(
         SshConnectionProgressPayload::new(
             "ready",
@@ -230,10 +233,12 @@ pub async fn run_single_ssh_connection(
         .shell_integration(shell_integration_status),
     );
 
-    // Asked once the shell is requested, so its answer travels alongside the
-    // first prompt instead of ahead of it.
-    if crate::config::tab_icons_enabled() {
-        super::remote_os::probe(app.events.clone(), &tab_id, &session.handle).await;
+    // Even opening an extra channel costs a round trip. Start accepting terminal
+    // input immediately, and only make the first monitor sample wait for the probe.
+    if let Some(permit) = first
+        && crate::config::tab_icons_enabled()
+    {
+        tokio::spawn(super::remote_os::probe(app.events.clone(), tab_id, permit));
     }
 
     read_connection(ConnectedSession {

@@ -15,6 +15,7 @@ pub type MonitorSessionMap =
     Arc<Mutex<std::collections::HashMap<String, Arc<Mutex<MonitorSession>>>>>;
 
 pub struct MonitorSession {
+    pub(super) cache: super::cadence::Cache,
     pub session_nonce: u32,
     pub fingerprint: String,
     pub last_used_at: Instant,
@@ -115,6 +116,7 @@ pub struct LoadAverageMetrics {
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerMetricsSnapshot {
+    pub diagnostics: super::diagnostics::Diagnostics,
     pub supported: bool,
     pub distribution: Option<LinuxDistributionInfo>,
     pub kernel: Option<String>,

@@ -48,6 +48,15 @@ impl TunnelPageView {
                 editor_dialog::new_draft(&profiles)
             }
         };
+        self.open_draft(draft, window, cx);
+    }
+
+    pub(super) fn open_draft(
+        &mut self,
+        draft: super::draft::TunnelRuleDraft,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let placeholder = self.text(cx, keys::tunnels::FORM_NAME_PLACEHOLDER);
         self.editor = Some(TunnelEditorState::new(draft, placeholder, window, cx));
         cx.notify();

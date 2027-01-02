@@ -20,6 +20,66 @@ const DISK_CARD_MIN_WIDTH: f32 = 280.0;
 const DISK_CARD_MAX_WIDTH: f32 = 300.0;
 
 impl ServerMonitorPanel<'_> {
+    pub(super) fn io_summary(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
+        let rate = self.view.state.io;
+        let colors = self.view.theme.colors;
+        div()
+            .id("monitor-io")
+            .flex()
+            .flex_wrap()
+            .gap(px(18.))
+            .text_size(px(12.))
+            .cursor_pointer()
+            .on_click(
+                cx.listener(|view, _, _, cx| view.set_active_tab(super::MonitorTab::Disk, cx)),
+            )
+            .child(div().text_color(hsla(colors.primary, 1.)).child(format!(
+                "{}  {}",
+                self.view.text(cx, keys::server_monitor::READ),
+                super::format_rate(rate.map(|r| r.read))
+            )))
+            .child(div().text_color(hsla(colors.warning, 1.)).child(format!(
+                "{}  {}",
+                self.view.text(cx, keys::server_monitor::WRITE),
+                super::format_rate(rate.map(|r| r.write))
+            )))
+            .child(format!(
+                "IOPS  {}",
+                rate.map_or_else(|| "--".to_owned(), |r| format!("{:.1}", r.iops))
+            ))
+            .child(format!(
+                "Await  {}",
+                rate.and_then(|r| r.await_ms)
+                    .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ms"))
+            ))
+            .child(format!(
+                "{}  {}",
+                self.view.text(cx, keys::server_monitor::BUSY),
+                rounded_percent(rate.and_then(|r| r.peak_util))
+            ))
+            .into_any_element()
+    }
+
+    pub(super) fn disk_page(
+        &self,
+        snapshot: &ServerMetricsSnapshot,
+        cx: &mut Context<ServerMonitorView>,
+    ) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .when(
+                snapshot
+                    .kernel
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("Linux")),
+                |page| page.child(self.io_summary(cx)).child(self.trend(cx)),
+            )
+            .child(self.disk_body(snapshot, cx))
+            .into_any_element()
+    }
+
     /// Every filesystem the host reported.
     pub(super) fn disk_body(
         &self,
@@ -150,6 +210,46 @@ impl ServerMonitorPanel<'_> {
                 theme,
             ))
             .child(value_row)
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .text_size(px(11.))
+                    .children(
+                        self.view
+                            .state
+                            .snapshot
+                            .as_ref()
+                            .and_then(|s| s.diagnostics.inodes.get(&disk.mount))
+                            .map(|v| format!("Inode  {v}%")),
+                    )
+                    .when_some(
+                        self.view
+                            .open_mount
+                            .clone()
+                            .filter(|_| disk.mount.starts_with('/')),
+                        |row, open| {
+                            let mount = disk.mount.clone();
+                            let selector = format!("mount-{mount}");
+                            row.child(
+                                div()
+                                    .debug_selector(move || selector.clone())
+                                    .id(gpui_kit::SharedString::from(format!("mount-{mount}")))
+                                    .cursor_pointer()
+                                    .text_color(hsla(colors.primary, 1.))
+                                    .child(self.view.text(cx, keys::server_monitor::SFTP_OPEN))
+                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                        let open = open.clone();
+                                        let path = mount.clone();
+                                        view.restore_panel(window, cx);
+                                        view.set_panel_expanded(false, cx);
+                                        window.defer(cx, move |window, cx| open(path, window, cx));
+                                    })),
+                            )
+                        },
+                    ),
+            )
             .into_any_element()
     }
 

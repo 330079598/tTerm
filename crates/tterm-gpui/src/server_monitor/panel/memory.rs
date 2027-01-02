@@ -58,16 +58,61 @@ impl ServerMonitorPanel<'_> {
             configured: swap_configured,
             leading_separator: true,
         };
-        div()
+        let cards = div()
             .id(PANEL_MEMORY_ID)
             .debug_selector(|| PANEL_MEMORY_ID.to_string())
             .grid()
             .grid_cols(2)
             .gap(px(0.0))
-            .h_full()
             .child(self.memory_section(theme, &physical, cx))
-            .child(self.memory_section(theme, &swap, cx))
-            .into_any_element()
+            .child(self.memory_section(theme, &swap, cx));
+        let mut page = div().flex().flex_col().gap(px(12.)).child(cards);
+        if let (Some(m), Some(parts)) = (memory, &snapshot.diagnostics.memory) {
+            let cached = parts.cached.saturating_add(parts.reclaimable);
+            let other = m
+                .total_kib
+                .saturating_sub(parts.free)
+                .saturating_sub(parts.buffers)
+                .saturating_sub(cached);
+            let colors = theme.colors;
+            let mut bar = div().flex().h(px(7.)).rounded(px(4.)).overflow_hidden();
+            let mut legend = div().flex().flex_wrap().gap(px(14.)).text_size(px(11.));
+            for (label, value, color) in [
+                (
+                    self.view.text(cx, keys::server_monitor::OTHER),
+                    other,
+                    colors.primary,
+                ),
+                (
+                    self.view.text(cx, keys::server_monitor::MEM_CACHED),
+                    cached,
+                    colors.warning,
+                ),
+                (
+                    self.view.text(cx, keys::server_monitor::MEM_BUFFERS),
+                    parts.buffers,
+                    colors.foreground,
+                ),
+                (
+                    self.view.text(cx, keys::server_monitor::FREE),
+                    parts.free,
+                    colors.muted_foreground,
+                ),
+            ] {
+                bar = bar.child(
+                    div()
+                        .h_full()
+                        .w(gpui_kit::relative(value as f32 / m.total_kib.max(1) as f32))
+                        .bg(hsla(color, 1.)),
+                );
+                legend = legend.child(div().text_color(hsla(color, 1.)).child(format!(
+                    "{label}  {}",
+                    format_bytes(kib_bytes(value), false)
+                )));
+            }
+            page = page.child(bar).child(legend);
+        }
+        page.child(self.trend(cx)).into_any_element()
     }
 
     /// One memory card's head, usage bar and three values.
@@ -115,7 +160,7 @@ impl ServerMonitorPanel<'_> {
             .justify_center()
             .gap(px(14.0))
             .px(px(24.0))
-            .h_full()
+            .min_h(px(88.))
             .when(section.leading_separator, |card| {
                 card.border_l(px(1.0))
                     .border_color(hsla(colors.border, 0.68))

@@ -15,9 +15,43 @@ use tterm_core::monitor::compute::{
     INITIAL_FOLLOWUP_MS, MONITOR_HISTORY_LIMIT, NetworkRate, calculate_cpu_core_percents,
     calculate_cpu_percent, calculate_network_rate, smooth_cpu, stale_after_ms,
 };
-use tterm_core::monitor::types::{CpuCoreTimes, CpuTimes, NetworkMetrics, ServerMetricsSnapshot};
+use tterm_core::monitor::types::ServerMetricsSnapshot;
 
 use super::ServerMonitorView;
+use super::panel::MonitorTab;
+use std::collections::VecDeque;
+use tterm_core::monitor::diagnostics::{Details, IoRate, Rank, cpu_parts, io_rate};
+
+/// Display preferences for the CPU detail chart's multi-core overlay.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct CpuChartState {
+    /// Whether the busiest per-core curves are overlaid on the CPU trend chart.
+    pub show_cores: bool,
+    /// A specific core id pinned by clicking its card or legend entry.
+    pub selected_core: Option<String>,
+}
+
+impl Default for CpuChartState {
+    fn default() -> Self {
+        Self {
+            show_cores: true,
+            selected_core: None,
+        }
+    }
+}
+
+/// Raw readings use a separate timeline so smoothing never hides a spike.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Reading {
+    pub at: Instant,
+    pub time: chrono::DateTime<chrono::Local>,
+    pub cpu: Option<f64>,
+    pub memory: Option<f64>,
+    pub network: Option<NetworkRate>,
+    pub disk: Option<IoRate>,
+    pub latency: Option<u64>,
+    pub gap: bool,
+}
 
 /// The shortest interval a monitor may poll at, in milliseconds.
 pub const MIN_REFRESH_INTERVAL_MS: u64 = 1_000;
@@ -54,6 +88,23 @@ pub(super) enum SampleOutcome {
 
 /// One tab's newest sample, its history and the counters to diff against.
 pub struct MonitorState {
+    pub(super) paused: bool,
+    pub(super) in_flight: bool,
+    pub(super) manual: bool,
+    pub(super) manual_followup: bool,
+    pub(super) needs_follow_up: bool,
+    pub(super) cost_ms: u128,
+    pub(super) interface: Option<String>,
+    failures: u32,
+    pub(super) timeline: VecDeque<Reading>,
+    pub(super) cores: tterm_core::monitor::history::CoreHistory,
+    pub(super) current_cores: std::rc::Rc<Vec<(String, f64)>>,
+    pub(super) cpu_chart: CpuChartState,
+    pub(super) parts: Option<[f64; 4]>,
+    pub(super) io: Option<IoRate>,
+    ranked_at: Option<Instant>,
+    pub(super) gap: bool,
+    ranked_live: bool,
     /// What the bar shows.
     pub(super) status: MonitorStatus,
     /// The newest supported or unsupported sample.
@@ -65,7 +116,7 @@ pub struct MonitorState {
     /// Smoothed CPU totals for the bar's sparkline, oldest first.
     pub(super) cpu_history: Vec<f64>,
     /// Every core's use at each sampled point, oldest first.
-    pub(super) cpu_core_history: Vec<Vec<(String, f64)>>,
+    pub(super) core_series: std::rc::Rc<Vec<Vec<f64>>>,
     /// Network rates for the panel's chart, oldest first.
     pub(super) network_history: Vec<NetworkRate>,
     /// When the newest sample arrived.
@@ -74,37 +125,42 @@ pub struct MonitorState {
     pub(super) stale: bool,
     /// The current polling interval, in milliseconds.
     pub(super) interval_ms: u64,
-    /// Whether the next sample only re-establishes the pause's baselines.
-    pub(super) resuming: bool,
     /// Whether the newest sample came from a host the monitor cannot read.
     pub(super) unsupported: bool,
-    /// The counters the next sample is diffed against.
-    previous_cpu_times: Option<CpuTimes>,
-    /// The per-core counters the next sample is diffed against.
-    previous_cpu_core_times: Vec<CpuCoreTimes>,
-    /// The interface counters and their capture time.
-    previous_network: Option<(NetworkMetrics, Instant)>,
 }
 
 impl MonitorState {
     /// Builds an empty state that polls at `interval_ms`.
     pub fn new(interval_ms: u64) -> Self {
         Self {
+            paused: false,
+            in_flight: false,
+            manual: false,
+            manual_followup: false,
+            needs_follow_up: false,
+            cost_ms: 0,
+            interface: None,
+            failures: 0,
+            timeline: VecDeque::new(),
+            cores: Default::default(),
+            current_cores: Default::default(),
+            cpu_chart: CpuChartState::default(),
+            parts: None,
+            io: None,
+            ranked_at: None,
+            gap: false,
+            ranked_live: false,
             status: MonitorStatus::Loading,
             snapshot: None,
             cpu_percent: None,
             network_rate: None,
             cpu_history: Vec::new(),
-            cpu_core_history: Vec::new(),
+            core_series: Default::default(),
             network_history: Vec::new(),
             last_sample_at: None,
             stale: false,
             interval_ms: interval_ms.clamp(MIN_REFRESH_INTERVAL_MS, MAX_REFRESH_INTERVAL_MS),
-            resuming: false,
             unsupported: false,
-            previous_cpu_times: None,
-            previous_cpu_core_times: Vec::new(),
-            previous_network: None,
         }
     }
 
@@ -125,16 +181,28 @@ impl MonitorState {
         self.snapshot = None;
         self.cpu_percent = None;
         self.network_rate = None;
+        self.paused = false;
+        self.manual = false;
+        self.manual_followup = false;
+        self.needs_follow_up = false;
+        self.failures = 0;
+        self.cost_ms = 0;
+        self.interface = None;
+        self.timeline.clear();
+        self.cores = Default::default();
+        self.current_cores = Default::default();
+        self.cpu_chart.selected_core = None;
+        self.gap = false;
+        self.parts = None;
+        self.io = None;
+        self.ranked_at = None;
+        self.ranked_live = false;
         self.cpu_history.clear();
-        self.cpu_core_history.clear();
+        self.core_series = Default::default();
         self.network_history.clear();
         self.last_sample_at = None;
         self.stale = false;
-        self.resuming = false;
         self.unsupported = false;
-        self.previous_cpu_times = None;
-        self.previous_cpu_core_times.clear();
-        self.previous_network = None;
     }
 
     /// Marks the session as closed, which is what the bar shows first.
@@ -142,70 +210,157 @@ impl MonitorState {
         self.status = MonitorStatus::Disconnected;
         self.stale = false;
         self.last_sample_at = None;
-        self.resuming = false;
     }
 
     /// Records a failed sample while keeping the polling loop alive.
     pub(super) fn mark_error(&mut self, message: String) {
+        self.gap = true;
         self.status = MonitorStatus::Error(message);
         self.stale = false;
         self.last_sample_at = None;
     }
 
-    /// Marks the next sample as the one that only re-establishes baselines
-    /// after a pause, so no average spans the pause.
+    /// Start a new series so no rate spans the pause.
     pub(super) fn mark_resuming(&mut self) {
-        self.resuming = self.previous_cpu_times.is_some();
+        self.gap = true;
     }
 
     /// Folds one sample in and says when the next one is due.
     pub(super) fn apply_sample(
         &mut self,
-        snapshot: ServerMetricsSnapshot,
+        mut snapshot: ServerMetricsSnapshot,
         captured_at: Instant,
     ) -> SampleOutcome {
+        self.failures = 0;
+        if let Some(name) = &self.interface
+            && !snapshot.diagnostics.interfaces.is_empty()
+        {
+            if let Some(nic) = snapshot
+                .diagnostics
+                .interfaces
+                .iter()
+                .find(|n| &n.interface == name)
+            {
+                snapshot.network = Some(nic.clone());
+            } else {
+                self.interface = None;
+            }
+        }
+        if let Some(old) = self.snapshot.as_ref().and_then(|s| s.network.as_ref())
+            && snapshot
+                .network
+                .as_ref()
+                .is_some_and(|n| n.interface != old.interface)
+        {
+            // Never join lines or counters belonging to different devices.
+            self.network_history.clear();
+            for reading in &mut self.timeline {
+                reading.network = None;
+            }
+        }
         self.status = MonitorStatus::Ready;
         self.stale = false;
-        self.last_sample_at = Some(captured_at);
-        if std::mem::take(&mut self.resuming) {
-            self.capture_baselines(&snapshot, captured_at);
-            return SampleOutcome::Continue(quick_follow_up(self.interval_ms));
-        }
-
-        let had_cpu_baseline = self.previous_cpu_times.is_some();
-        let cpu_percent = snapshot.cpu_percent.or_else(|| {
-            match (&self.previous_cpu_times, snapshot.cpu_times.as_ref()) {
-                (Some(previous), Some(next)) => calculate_cpu_percent(previous, next),
-                _ => None,
-            }
+        let previous_at = self.last_sample_at.replace(captured_at);
+        let elapsed = previous_at.map(|at| captured_at.saturating_duration_since(at));
+        self.gap |=
+            elapsed.is_some_and(|d| d.as_millis() > u128::from(stale_after_ms(self.interval_ms)));
+        // Publish gauges immediately on resume, but only diff consecutive readings.
+        // The snapshot itself owns the baseline, including every core and disk.
+        let previous = self.snapshot.as_ref().filter(|_| !self.gap);
+        let cpu = previous.and_then(|s| s.cpu_times.as_ref());
+        let cpu_pair = cpu.zip(snapshot.cpu_times.as_ref());
+        let had_cpu_baseline = cpu.is_some();
+        let cpu_percent = snapshot
+            .cpu_percent
+            .or_else(|| cpu_pair.and_then(|(before, after)| calculate_cpu_percent(before, after)));
+        let core_percents = previous.map_or_else(Vec::new, |old| {
+            calculate_cpu_core_percents(&old.cpu_core_times, &snapshot.cpu_core_times)
         });
-        let core_percents =
-            calculate_cpu_core_percents(&self.previous_cpu_core_times, &snapshot.cpu_core_times);
-        let network_rate = match (&self.previous_network, snapshot.network.as_ref()) {
-            (Some((previous, previous_at)), Some(next)) => calculate_network_rate(
-                previous,
-                next,
-                captured_at
-                    .saturating_duration_since(*previous_at)
-                    .as_secs_f64(),
-            ),
-            _ => None,
-        };
+        let previous_nic = previous.and_then(|old| {
+            let target = snapshot.network.as_ref()?.interface.as_str();
+            old.network
+                .as_ref()
+                .filter(|n| n.interface == target)
+                .or_else(|| {
+                    old.diagnostics
+                        .interfaces
+                        .iter()
+                        .find(|n| n.interface == target)
+                })
+        });
+        let switched_without_baseline = previous
+            .and_then(|old| old.network.as_ref())
+            .zip(snapshot.network.as_ref())
+            .is_some_and(|(old, new)| old.interface != new.interface)
+            && previous_nic.is_none();
+        let network_rate = previous_nic
+            .zip(snapshot.network.as_ref())
+            .zip(elapsed)
+            .and_then(|((before, after), dt)| {
+                calculate_network_rate(before, after, dt.as_secs_f64())
+            });
+        self.parts = cpu_pair.and_then(|(a, b)| cpu_parts(a, b));
+        let had_io_baseline = previous.is_some_and(|old| !old.diagnostics.devices.is_empty());
+        self.io = elapsed.zip(previous).and_then(|(dt, old)| {
+            io_rate(
+                &old.diagnostics.devices,
+                &snapshot.diagnostics.devices,
+                dt.as_secs_f64(),
+            )
+        });
+        let needs_io_follow_up =
+            !had_io_baseline && !snapshot.diagnostics.devices.is_empty() && self.io.is_none();
+        if self.gap {
+            self.ranked_at = None;
+        }
+        if snapshot.diagnostics.rank.is_some() {
+            self.ranked_at = Some(captured_at);
+        } else if (self.manual_followup || self.recent_rank(captured_at))
+            && let Some(old) = self.snapshot.as_mut()
+        {
+            snapshot.diagnostics.rank = old.diagnostics.rank;
+            snapshot.diagnostics.live = old.diagnostics.live;
+            snapshot.diagnostics.processes = std::mem::take(&mut old.diagnostics.processes);
+        }
+        while self.timeline.len() >= 3601
+            || self.timeline.front().is_some_and(|r| {
+                captured_at.saturating_duration_since(r.at) > Duration::from_secs(3600)
+            })
+        {
+            self.timeline.pop_front();
+        }
+        self.timeline.push_back(Reading {
+            at: captured_at,
+            time: chrono::Local::now(),
+            cpu: cpu_percent,
+            memory: snapshot.memory.as_ref().map(|m| m.used_percent),
+            network: network_rate,
+            disk: self.io,
+            latency: snapshot.network_latency_ms,
+            gap: std::mem::take(&mut self.gap),
+        });
+        self.cores
+            .record(captured_at, &core_percents, self.timeline.len());
         if let Some(percent) = cpu_percent {
             let smoothed = smooth_cpu(self.cpu_history.last().copied(), percent);
             push_history(&mut self.cpu_history, smoothed);
         }
-        if !core_percents.is_empty() {
-            push_history(&mut self.cpu_core_history, core_percents);
-        }
+        self.current_cores = std::rc::Rc::new(core_percents);
+        self.core_series = std::rc::Rc::new(super::charts::top_core_series(
+            &self.cores,
+            self.cpu_history.len(),
+        ));
         if let Some(rate) = network_rate {
             push_history(&mut self.network_history, rate);
         }
 
         let supported = snapshot.supported;
-        let needs_quick_follow_up = supported && !had_cpu_baseline && snapshot.cpu_times.is_some();
+        let needs_quick_follow_up = supported
+            && ((!had_cpu_baseline && snapshot.cpu_times.is_some())
+                || needs_io_follow_up
+                || switched_without_baseline);
+        self.needs_follow_up = needs_quick_follow_up;
         self.unsupported = !supported;
-        self.capture_baselines(&snapshot, captured_at);
         self.cpu_percent = cpu_percent;
         self.network_rate = network_rate;
         self.snapshot = Some(snapshot);
@@ -232,18 +387,59 @@ impl MonitorState {
         true
     }
 
-    /// Stores the counters the next sample is diffed against.
-    fn capture_baselines(&mut self, snapshot: &ServerMetricsSnapshot, captured_at: Instant) {
-        self.previous_cpu_times = snapshot.cpu_times.clone();
-        self.previous_cpu_core_times = snapshot.cpu_core_times.clone();
-        self.previous_network = snapshot
-            .network
-            .clone()
-            .map(|network| (network, captured_at));
+    fn recent_rank(&self, now: Instant) -> bool {
+        self.ranked_at
+            .is_some_and(|at| now.saturating_duration_since(at) < Duration::from_secs(3))
     }
 }
 
 impl ServerMonitorView {
+    /// Re-evaluate demand at dispatch so rapid tab changes share one request.
+    pub(super) fn details(&self) -> Details {
+        if !self.polling_wanted() || !self.can_expand() {
+            return Details::default();
+        }
+        if !self.panel_expanded {
+            return Details {
+                counters_only: self.state.manual_followup,
+                interfaces: self.state.interface.is_some(),
+                ..Default::default()
+            };
+        }
+        if !self
+            .state
+            .snapshot
+            .as_ref()
+            .is_some_and(|s| s.kernel.as_deref().is_some_and(|k| k.starts_with("Linux")))
+        {
+            return Details::default();
+        }
+        let rank = match self.active_tab {
+            MonitorTab::Overview => Some(Rank::Cpu),
+            MonitorTab::Processes => Some(self.rank),
+            _ => None,
+        };
+        let cached = !self.state.gap
+            && self.state.recent_rank(Instant::now())
+            && self.state.snapshot.as_ref().is_some_and(|s| {
+                s.diagnostics.rank == rank
+                    && (self.active_tab != MonitorTab::Processes || self.state.ranked_live)
+            });
+        Details {
+            interfaces: (self.active_tab == MonitorTab::Network
+                && self.network_mode == super::NetworkMode::Traffic)
+                || self.state.interface.is_some(),
+            inode: self.active_tab == MonitorTab::Disk,
+            live: self.active_tab == MonitorTab::Processes,
+            ports: self.active_tab == MonitorTab::Network
+                && self.network_mode == super::NetworkMode::Listeners,
+            counters_only: self.state.manual_followup,
+            refresh: self.state.manual && !self.state.manual_followup,
+            io: matches!(self.active_tab, MonitorTab::Overview | MonitorTab::Disk),
+            rank: rank.filter(|_| !self.state.manual_followup && (self.state.manual || !cached)),
+        }
+    }
+
     /// Whether every condition for polling holds.
     pub(super) fn polling_wanted(&self) -> bool {
         self.visible && self.active && self.connected
@@ -251,36 +447,99 @@ impl ServerMonitorView {
 
     /// Starts the polling loop, replacing any earlier one.
     pub(super) fn start_polling(&mut self, cx: &mut Context<Self>) {
-        if !self.polling_wanted() {
+        if !self.polling_wanted() || (self.state.paused && !self.state.manual) {
             return;
         }
+        self.schedule_poll(Duration::ZERO, cx);
+    }
+
+    /// Coalesce clicks and never interrupt a sample to fetch a different page.
+    pub(super) fn request_details(&mut self, cx: &mut Context<Self>) {
+        if self.polling
+            && !self.state.in_flight
+            && !self.state.paused
+            && self.state.failures == 0
+            && self.panel_expanded
+            && self.details() != Details::default()
+        {
+            self.schedule_poll(Duration::from_millis(300), cx);
+        }
+    }
+
+    fn schedule_poll(&mut self, delay: Duration, cx: &mut Context<Self>) {
         self.generation = self.generation.wrapping_add(1);
         let generation = self.generation;
         self.polling = true;
         self.session_open = true;
         let backend = Arc::clone(&self.backend);
         self.poll_task = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
             loop {
-                let Ok(target) = this.update(cx, |this, _| this.target.clone()) else {
+                let Ok(Some((request, sent))) = this.update(cx, |this, _| {
+                    if !this.polling || this.generation != generation || !this.polling_wanted() {
+                        return None;
+                    }
+                    this.state.in_flight = true;
+                    let details = this.details();
+                    Some((backend.get_snapshot(&this.target, details), details))
+                }) else {
                     break;
                 };
-                let result = backend.get_snapshot(target).await;
+                let started = Instant::now();
+                let result = request.await;
                 let captured_at = Instant::now();
                 let outcome = this.update(cx, |this, cx| {
-                    this.finish_poll(generation, result, captured_at, cx)
+                    if generation != this.generation {
+                        return None;
+                    }
+                    this.state.in_flight = false;
+                    let manual = std::mem::take(&mut this.state.manual);
+                    if this.state.paused && !manual {
+                        this.polling = false;
+                        cx.notify();
+                        return None;
+                    }
+                    this.state.cost_ms = captured_at.duration_since(started).as_millis();
+                    if sent.rank.is_some() && result.is_ok() {
+                        this.state.ranked_live = sent.live;
+                    }
+                    let delay = this.finish_poll(generation, result, captured_at, cx);
+                    let was_followup = std::mem::take(&mut this.state.manual_followup);
+                    let wanted = this.details();
+                    let missing = (wanted.ports && !sent.ports)
+                        || (wanted.inode && !sent.inode)
+                        || (wanted.io && !sent.io)
+                        || (wanted.interfaces && !sent.interfaces)
+                        || (wanted.rank.is_some()
+                            && (wanted.rank != sent.rank || (wanted.live && !sent.live)));
+                    if this.state.paused {
+                        // A manual refresh after a pause only establishes counter baselines
+                        // on its first sample, so allow one quick follow-up to populate rates.
+                        if manual
+                            && !was_followup
+                            && this.state.failures == 0
+                            && this.state.needs_follow_up
+                        {
+                            this.state.manual = true;
+                            this.state.manual_followup = true;
+                            delay
+                        } else {
+                            this.polling = false;
+                            this.stale_task.take();
+                            None
+                        }
+                    } else if missing && this.state.failures == 0 {
+                        delay.map(|d| d.min(Duration::from_millis(300)))
+                    } else {
+                        delay
+                    }
                 });
                 let Ok(Some(delay)) = outcome else {
                     break;
                 };
                 cx.background_executor().timer(delay).await;
-                let keep = this
-                    .update(cx, |this, _| {
-                        this.polling && this.generation == generation && this.polling_wanted()
-                    })
-                    .unwrap_or(false);
-                if !keep {
-                    break;
-                }
             }
         }));
     }
@@ -290,6 +549,9 @@ impl ServerMonitorView {
     pub(super) fn cancel_polling(&mut self) {
         self.polling = false;
         self.generation = self.generation.wrapping_add(1);
+        self.state.in_flight = false;
+        self.state.manual = false;
+        self.state.manual_followup = false;
         self.poll_task.take();
         self.stale_task.take();
     }
@@ -323,10 +585,16 @@ impl ServerMonitorView {
         }
         match result {
             Err(message) => {
-                self.state.mark_error(message);
+                self.state.failures = self.state.failures.saturating_add(1);
+                if self.state.snapshot.is_some() && self.state.status == MonitorStatus::Ready {
+                    self.state.stale = true;
+                    self.state.gap = true;
+                } else {
+                    self.state.mark_error(message);
+                }
                 self.stale_task.take();
                 cx.notify();
-                Some(Duration::from_millis(self.state.interval_ms))
+                Some(retry_delay(self.state.interval_ms, self.state.failures))
             }
             Ok(snapshot) => match self.state.apply_sample(snapshot, captured_at) {
                 SampleOutcome::Unsupported => {
@@ -359,6 +627,10 @@ impl ServerMonitorView {
             });
         }));
     }
+}
+
+pub(super) fn retry_delay(interval: u64, failures: u32) -> Duration {
+    Duration::from_millis((interval << failures.saturating_sub(1).min(6)).min(60_000))
 }
 
 /// The delay before the second sample a fresh session collects.

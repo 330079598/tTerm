@@ -17,6 +17,11 @@ use tokio::task::JoinHandle;
 #[derive(Default)]
 struct Activity {
     connections: AtomicUsize,
+    hold_sample: std::sync::atomic::AtomicBool,
+    delay_next_open: std::sync::atomic::AtomicBool,
+    delayed_open: Mutex<Option<ChannelOpenHandle>>,
+    pending_samples: AtomicUsize,
+    cancelled_samples: AtomicUsize,
     peers: Mutex<HashMap<usize, TcpStream>>,
     shells: AtomicUsize,
     inputs: Mutex<Vec<u8>>,
@@ -120,6 +125,8 @@ impl ShellServer {
                     channels: Vec::new(),
                     shell_channel: None,
                     installer_channel: None,
+                    monitor_channels: Default::default(),
+                    held_channel: None,
                     before_exec_success: script.before_exec_success.clone(),
                     gate_buffer: Vec::new(),
                     initial: initial.clone(),
@@ -201,6 +208,8 @@ struct Shell {
     channels: Vec<Channel<Msg>>,
     shell_channel: Option<ChannelId>,
     installer_channel: Option<ChannelId>,
+    monitor_channels: std::collections::HashSet<ChannelId>,
+    held_channel: Option<ChannelId>,
     before_exec_success: Option<Vec<u8>>,
     gate_buffer: Vec<u8>,
     initial: Vec<Vec<u8>>,
@@ -256,7 +265,11 @@ impl russh::server::Handler for Shell {
         _: &mut Session,
     ) -> Result<(), Self::Error> {
         self.channels.push(channel);
-        reply.accept().await;
+        if self.activity.delay_next_open.swap(false, Ordering::SeqCst) {
+            *self.activity.delayed_open.lock().unwrap() = Some(reply);
+        } else {
+            reply.accept().await;
+        }
         Ok(())
     }
 
@@ -302,6 +315,10 @@ impl russh::server::Handler for Shell {
         command: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.shell_channel.is_some() && command == b"exec sh -s" {
+            self.monitor_channels.insert(channel);
+            return session.channel_success(channel);
+        }
         if self.before_exec_success.is_some() && command == b"exec sh -s" {
             self.installer_channel = Some(channel);
             return session.channel_success(channel);
@@ -318,11 +335,36 @@ impl russh::server::Handler for Shell {
         session.channel_failure(channel)
     }
 
+    async fn channel_close(
+        &mut self,
+        channel: ChannelId,
+        _: &mut Session,
+    ) -> Result<(), Self::Error> {
+        if self.held_channel == Some(channel) {
+            self.held_channel = None;
+            self.activity
+                .cancelled_samples
+                .fetch_add(1, Ordering::SeqCst);
+        }
+        Ok(())
+    }
+
     async fn channel_eof(
         &mut self,
         channel: ChannelId,
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.monitor_channels.remove(&channel) {
+            if self.held_channel == Some(channel) {
+                self.activity.pending_samples.fetch_add(1, Ordering::SeqCst);
+                return Ok(());
+            }
+            session.data(
+                channel,
+                b"__TTERM_UNAME__ Linux monitor-fixture\n__TTERM_UPTIME__ 456\n".to_vec(),
+            )?;
+            session.close(channel)?;
+        }
         if self.installer_channel == Some(channel) {
             self.installer_channel = None;
             session.data(channel, b"TTERM-SHELL-INTEGRATION ok /synthetic\n".to_vec())?;
@@ -337,6 +379,15 @@ impl russh::server::Handler for Shell {
         data: &[u8],
         session: &mut Session,
     ) -> Result<(), Self::Error> {
+        if self.monitor_channels.contains(&channel)
+            && data
+                .windows(b"linux_metrics()".len())
+                .any(|w| w == b"linux_metrics()")
+            && self.activity.hold_sample.swap(false, Ordering::SeqCst)
+        {
+            // Leave the monitor unanswered without blocking the server's packet loop.
+            self.held_channel = Some(channel);
+        }
         if self.shell_channel != Some(channel) {
             // The remote-OS probe opens its own channel. Its bytes are not part
             // of the interactive shell's input transcript.
@@ -363,4 +414,114 @@ async fn send_packets(
         session.data(channel, packet)?;
     }
     Ok(())
+}
+
+#[gpui_kit::test]
+fn server_monitor_uses_the_authenticated_shell_transport(cx: &mut gpui_kit::TestAppContext) {
+    let harness = super::harness(cx);
+    let server = ShellServer::start_scripted(
+        harness._runtime._runtime.handle(),
+        ShellScript::new(vec![b"READY\r\n".to_vec()])
+            .after_input(b"ping", vec![b"INTERACTIVE_REPLY\r\n".to_vec()]),
+    );
+    server.activity.hold_sample.store(true, Ordering::SeqCst);
+    super::trust_server("monitor-shared", "Monitor Shared", &server);
+    let launch = super::direct_launch("monitor-shared", "Monitor Shared", &server);
+    let root = harness.root.clone();
+    let id = harness.visual.update(|window, cx| {
+        root.update(cx, |workspace, cx| {
+            workspace
+                .open_saved_profile_launch(launch, window, cx)
+                .unwrap()
+        })
+    });
+    super::pump_until(harness.visual, "the authenticated shell", |_| {
+        server.shells() == 1
+    });
+    let monitor = harness.visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .get(id)
+            .unwrap()
+            .server_monitor
+            .clone()
+            .unwrap()
+    });
+    harness
+        .visual
+        .update(|_, cx| monitor.update(cx, |v, cx| v.set_visible(true, cx)));
+    super::pump_until(harness.visual, "the blocked monitor command", |_| {
+        server.activity.pending_samples.load(Ordering::SeqCst) == 1
+    });
+    let model = harness.visual.update(|_, cx| {
+        root.read(cx)
+            .tabs
+            .get(id)
+            .unwrap()
+            .binding
+            .as_ref()
+            .unwrap()
+            .session()
+            .unwrap()
+            .model()
+    });
+    harness.visual.simulate_keystrokes("p i n g enter");
+    super::pump_until(
+        harness.visual,
+        "shell reply while the monitor is blocked",
+        |_| super::output(&model).contains("INTERACTIVE_REPLY"),
+    );
+    assert_eq!(server.activity.cancelled_samples.load(Ordering::SeqCst), 0);
+    server
+        .activity
+        .delay_next_open
+        .store(true, Ordering::SeqCst);
+    harness.visual.update(|_, cx| {
+        monitor.update(cx, |v, cx| {
+            assert!(v.snapshot().is_none());
+            v.set_visible(false, cx);
+            v.set_visible(true, cx);
+        })
+    });
+    super::pump_until(
+        harness.visual,
+        "close of only the blocked monitor channel",
+        |_| server.activity.cancelled_samples.load(Ordering::SeqCst) == 1,
+    );
+    super::pump_until(harness.visual, "the unconfirmed monitor channel", |_| {
+        server.activity.delayed_open.lock().unwrap().is_some()
+    });
+    harness.visual.simulate_keystrokes("g a t e enter");
+    super::pump_until(harness.visual, "typing before channel confirmation", |_| {
+        server.inputs().windows(4).any(|w| w == b"gate")
+    });
+    let open = server.activity.delayed_open.lock().unwrap().take().unwrap();
+    harness._runtime._runtime.handle().block_on(open.accept());
+    super::pump_until(
+        harness.visual,
+        "a sample on the existing connection",
+        |cx| {
+            monitor
+                .read(cx)
+                .snapshot()
+                .is_some_and(|s| s.uptime_secs == Some(456))
+        },
+    );
+    // Restore the shell's actual keyboard focus, without clicking the terminal.
+    super::click(harness.visual, crate::server_monitor::bar::BAR_TOGGLE_ID);
+    super::click(harness.visual, "monitor-maximize");
+    harness.visual.simulate_keystrokes("escape");
+    harness.visual.run_until_parked();
+    harness.visual.simulate_keystrokes("b a c k enter");
+    super::pump_until(harness.visual, "terminal focus after Escape", |_| {
+        server.inputs().windows(4).any(|w| w == b"back")
+    });
+    harness
+        .visual
+        .update(|_, cx| monitor.update(cx, |v, cx| v.set_visible(false, cx)));
+    harness.visual.simulate_keystrokes("s t i l l enter");
+    super::pump_until(harness.visual, "typing after monitor release", |_| {
+        server.inputs().windows(5).any(|w| w == b"still")
+    });
+    assert_eq!((server.connections(), server.shells()), (1, 1));
 }

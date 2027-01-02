@@ -341,3 +341,23 @@ impl Prototype {
             })
     }
 }
+
+impl Prototype {
+    /// Hand the listener to the normal editor. Unsaved SSH tabs require an explicit profile.
+    pub(in crate::app::window) fn forward_listener(
+        &mut self,
+        endpoint: std::net::SocketAddr,
+        profile: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_tunnel_page(window, cx);
+        self.ui.tunnel_page.view.update(cx, |view, cx| {
+            view.open_draft(
+                draft::TunnelRuleDraft::for_listener(profile, endpoint),
+                window,
+                cx,
+            )
+        });
+    }
+}

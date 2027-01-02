@@ -1,7 +1,7 @@
 use crate::core::session::types::SessionPlan;
+use crate::monitor::metrics::parse_metrics_output;
 use crate::sftp::internal::exec::RemoteScript;
 use crate::ssh::context::ConnectionContext;
-use crate::{monitor::metrics::METRICS_SCRIPT, monitor::metrics::parse_metrics_output};
 use crate::{
     monitor::types::MONITOR_SESSION_IDLE_TIMEOUT, monitor::types::MonitorSession,
     monitor::types::MonitorSessionMap,
@@ -208,6 +208,7 @@ pub(crate) async fn get_or_open_monitor_session(
     })?;
 
     let cached_session = Arc::new(Mutex::new(MonitorSession {
+        cache: Default::default(),
         session_nonce,
         fingerprint: fingerprint.to_string(),
         last_used_at: Instant::now(),
@@ -231,6 +232,7 @@ pub(crate) async fn get_or_open_monitor_session(
 
 pub(crate) async fn collect_metrics_snapshot(
     monitor_session: Arc<Mutex<MonitorSession>>,
+    details: super::diagnostics::Details,
 ) -> Result<crate::monitor::types::ServerMetricsSnapshot, String> {
     let mut session = monitor_session.lock().await;
     session.last_used_at = Instant::now();
@@ -245,13 +247,62 @@ pub(crate) async fn collect_metrics_snapshot(
         .as_millis()
         .min(u64::MAX as u128) as u64;
 
-    let mut script = RemoteScript::start_on(channel, METRICS_SCRIPT).await?;
-    let mut stdout = Vec::new();
-    while let Some(output) = script.next_output().await {
-        stdout.extend_from_slice(&output);
-    }
-    let outcome = script.finish().await;
+    let result = read_sample(
+        channel,
+        &mut session.cache,
+        details,
+        network_latency_ms,
+        std::future::pending(),
+    )
+    .await;
     session.last_used_at = Instant::now();
+    result
+}
+
+/// Only the monitor channel is closed on timeout, even on a shared connection.
+pub(super) async fn read_sample(
+    channel: russh::Channel<russh::client::Msg>,
+    cache: &mut super::cadence::Cache,
+    details: super::diagnostics::Details,
+    network_latency_ms: u64,
+    cancelled: impl std::future::Future<Output = ()>,
+) -> Result<super::types::ServerMetricsSnapshot, String> {
+    use tokio::time::{Duration, timeout};
+    let request = cache.request(details);
+    let mut script = RemoteScript::on_channel(channel);
+    let mut stdout = Vec::new();
+    let collect = async {
+        timeout(Duration::from_secs(3), script.send_script(&request.source))
+            .await
+            .map_err(|_| "Monitor command startup timed out")?
+            .map_err(|_| "Cannot start monitor command. Check remote shell access.")?;
+        timeout(Duration::from_secs(11), async {
+            while let Some(output) = script.next_output().await {
+                if stdout.len() + output.len() > 2 * 1024 * 1024 {
+                    return Err("Monitor output exceeded 2 MiB. Check the remote device list.");
+                }
+                stdout.extend_from_slice(&output);
+            }
+            Ok(())
+        })
+        .await
+        .unwrap_or_else(|_| {
+            cache.timed_out(&request);
+            Err("Monitor sample timed out. Check remote mounts.")
+        })
+    };
+    let read = tokio::select! {
+        biased;
+        _ = cancelled => Err("Monitor sample cancelled"),
+        result = collect => result,
+    };
+    if let Err(error) = read {
+        let _ = timeout(Duration::from_millis(500), script.stop()).await;
+        return Err(error.into());
+    }
+    let outcome = timeout(Duration::from_secs(1), script.finish())
+        .await
+        .map_err(|_| "Monitor channel close timed out")?;
 
     // A server that closes the channel without an exit status still sent
     // the output.
@@ -259,7 +310,12 @@ pub(crate) async fn collect_metrics_snapshot(
         return Err(outcome.failure_message("Metrics command"));
     }
 
-    let mut snapshot = parse_metrics_output(&String::from_utf8_lossy(&stdout));
+    let output = String::from_utf8_lossy(&stdout);
+    let mut snapshot = parse_metrics_output(&output);
+    if snapshot.kernel.is_none() {
+        return Err("Incomplete monitor output. Check remote shell access.".to_owned());
+    }
+    cache.merge(request, &mut snapshot, &output);
     snapshot.network_latency_ms = Some(network_latency_ms);
     Ok(snapshot)
 }

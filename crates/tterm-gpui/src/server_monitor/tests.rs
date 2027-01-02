@@ -53,6 +53,7 @@ struct MockMonitor {
     results: Mutex<VecDeque<Result<ServerMetricsSnapshot, String>>>,
     requests: AtomicUsize,
     request_nonces: Mutex<Vec<u64>>,
+    details: Mutex<Vec<super::Details>>,
     releases: Mutex<Vec<(String, u64)>>,
 }
 
@@ -62,6 +63,7 @@ impl MockMonitor {
             results: Mutex::new(results.into()),
             requests: AtomicUsize::new(0),
             request_nonces: Mutex::new(Vec::new()),
+            details: Mutex::default(),
             releases: Mutex::new(Vec::new()),
         })
     }
@@ -80,8 +82,13 @@ impl MockMonitor {
 }
 
 impl MonitorBackend for MockMonitor {
-    fn get_snapshot(&self, target: ServerMonitorTarget) -> MonitorSnapshotFuture {
+    fn get_snapshot(
+        &self,
+        target: &ServerMonitorTarget,
+        details: tterm_core::monitor::diagnostics::Details,
+    ) -> MonitorSnapshotFuture {
         self.requests.fetch_add(1, Ordering::SeqCst);
+        self.details.lock().unwrap().push(details);
         self.request_nonces
             .lock()
             .expect("request log")
@@ -193,6 +200,7 @@ fn supported_snapshot(cpu: CpuTimes, network_metrics: NetworkMetrics) -> ServerM
         }),
         uptime_secs: Some(90_061),
         network_latency_ms: Some(42),
+        diagnostics: Default::default(),
     }
 }
 
@@ -232,6 +240,7 @@ fn mac_snapshot() -> ServerMetricsSnapshot {
         }),
         uptime_secs: Some(3_600),
         network_latency_ms: Some(12),
+        diagnostics: Default::default(),
     }
 }
 
@@ -415,7 +424,7 @@ fn the_first_linux_sample_only_sets_baselines_and_asks_for_a_quick_follow_up() {
         })
     );
     assert_eq!(state.network_history.len(), 1);
-    assert_eq!(state.cpu_core_history.len(), 1);
+    assert_eq!(state.core_series[0].len(), 1);
 }
 
 #[test]
@@ -456,7 +465,7 @@ fn the_history_stops_growing_at_its_limit() {
         let _ = state.apply_sample(snapshot, start + Duration::from_secs(index as u64));
     }
     assert_eq!(state.cpu_history.len(), MONITOR_HISTORY_LIMIT);
-    assert_eq!(state.cpu_core_history.len(), MONITOR_HISTORY_LIMIT);
+    assert_eq!(state.core_series[0].len(), MONITOR_HISTORY_LIMIT);
     assert!(state.cpu_history.iter().all(|value| *value == 50.0));
 }
 
@@ -469,7 +478,7 @@ fn resuming_spends_one_sample_on_baselines_without_touching_the_history() {
     assert_eq!(state.cpu_history.len(), 1);
 
     state.mark_resuming();
-    assert!(state.resuming);
+    assert!(state.gap);
     let resumed_at = first_at + Duration::from_secs(60);
     let outcome = state.apply_sample(
         supported_snapshot(cpu_times(9_000, 9_000), network(9_000, 9_000)),
@@ -480,7 +489,20 @@ fn resuming_spends_one_sample_on_baselines_without_touching_the_history() {
         SampleOutcome::Continue(delay) if delay == Duration::from_millis(INITIAL_FOLLOWUP_MS)
     ));
     assert_eq!(state.cpu_history.len(), 1);
-    assert!(!state.resuming);
+    assert!(!state.gap);
+    assert!(state.cpu_percent.is_none() && state.network_rate.is_none());
+    assert_eq!(
+        state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .network
+            .as_ref()
+            .unwrap()
+            .received_bytes,
+        9000
+    );
+    assert!(state.timeline.back().unwrap().gap);
 
     let next_at = resumed_at + Duration::from_millis(INITIAL_FOLLOWUP_MS);
     let outcome = state.apply_sample(
@@ -815,7 +837,7 @@ fn the_bar_follows_the_configured_metric_order_and_the_ip_copies(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn the_panel_renders_five_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
+fn the_panel_renders_six_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
     let backend = MockMonitor::new(vec![
         Ok(first_linux_snapshot()),
         Ok(second_linux_snapshot()),
@@ -843,8 +865,21 @@ fn the_panel_renders_five_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
         assert!(harness.shown(tab.debug_id()), "{} is drawn", tab.debug_id());
     }
     assert!(harness.shown(PANEL_OVERVIEW_ID));
+    assert!(harness.read(|v| v.details().io));
+    assert_eq!(harness.read(|v| v.details().rank), Some(super::Rank::Cpu));
+    assert!(harness.click("monitor-maximize"));
+    assert!(harness.read(|v| v.maximized));
+    assert!(harness.bounds(PANEL_ID).unwrap().size.height > panel.size.height);
+    assert!(harness.click("monitor-maximize"));
+    assert_eq!(
+        harness.bounds(PANEL_ID).unwrap().size.height,
+        panel.size.height
+    );
 
     assert!(harness.click(MonitorTab::Cpu.debug_id()));
+    assert_eq!(harness.read(|v| v.details()), super::Details::default());
+    assert!(harness.click("monitor-range-15"));
+    assert_eq!(harness.read(|v| v.range_minutes), 15);
     assert_eq!(harness.read(|view| view.active_tab), MonitorTab::Cpu);
     assert!(harness.shown(PANEL_CPU_ID));
     for body in [
@@ -860,6 +895,7 @@ fn the_panel_renders_five_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
         MonitorTab::Memory,
         MonitorTab::Network,
         MonitorTab::Disk,
+        MonitorTab::Processes,
         MonitorTab::Overview,
     ] {
         harness.update(|view, cx| view.set_active_tab(tab, cx));
@@ -870,6 +906,7 @@ fn the_panel_renders_five_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
             MonitorTab::Memory => PANEL_MEMORY_ID,
             MonitorTab::Network => PANEL_NETWORK_ID,
             MonitorTab::Disk => PANEL_DISK_ID,
+            MonitorTab::Processes => "server-monitor-processes",
         }));
     }
 
@@ -1155,4 +1192,458 @@ fn the_disk_tab_scrolls_its_list_when_the_panel_is_short(cx: &mut TestAppContext
         list_before.origin.y.as_f32(),
         list_after.origin.y.as_f32()
     );
+}
+
+#[test]
+fn timeline_preserves_raw_spikes_gaps_and_expires_old_samples() {
+    let mut state = MonitorState::new(1000);
+    let start = Instant::now();
+    for (secs, percent) in [(0, 0.), (1, 100.), (2, 0.), (3601, 35.)] {
+        let mut sample = mac_snapshot();
+        sample.cpu_percent = Some(percent);
+        let _ = state.apply_sample(sample, start + Duration::from_secs(secs));
+    }
+    assert_eq!(state.timeline.len(), 3);
+    assert_eq!(state.timeline[0].cpu, Some(100.));
+    assert!(state.timeline[2].gap);
+    state.reset_session();
+    assert!(state.timeline.is_empty());
+}
+
+#[test]
+fn io_needs_two_successive_visible_samples_and_process_ranking_is_throttled() {
+    let mut state = MonitorState::new(1000);
+    let start = Instant::now();
+    let sample = |sectors: u64, rank: bool| {
+        let heading = if rank {
+            "__TTERM_RANK__ pcpu\n__TTERM_PROCESS__ 10 25.0 1024 worker\n"
+        } else {
+            ""
+        };
+        tterm_core::monitor::metrics::parse_metrics_output(&format!(
+            "__TTERM_UNAME__ Linux 6 x86_64\n{heading}__TTERM_IO__ sda 10 {sectors} 15 20\n"
+        ))
+    };
+    let _ = state.apply_sample(sample(20, true), start);
+    assert!(state.io.is_none());
+    let _ = state.apply_sample(sample(24, false), start + Duration::from_secs(1));
+    assert_eq!(state.io.unwrap().read, 2048.);
+    assert_eq!(
+        state.snapshot.as_ref().unwrap().diagnostics.processes.len(),
+        1
+    );
+    let _ = state.apply_sample(first_linux_snapshot(), start + Duration::from_secs(3));
+    assert!(
+        state
+            .snapshot
+            .as_ref()
+            .unwrap()
+            .diagnostics
+            .processes
+            .is_empty()
+    );
+    let _ = state.apply_sample(sample(50, false), start + Duration::from_secs(4));
+    assert!(state.io.is_none());
+}
+
+#[test]
+fn sparkline_only_prepares_the_six_busiest_cores_by_identity() {
+    let a = (0..16)
+        .map(|i| (format!("cpu{i}"), f64::from(i)))
+        .collect::<Vec<_>>();
+    let b = a.iter().rev().cloned().collect::<Vec<_>>();
+    let mut history = tterm_core::monitor::history::CoreHistory::default();
+    let now = Instant::now();
+    history.record(now, &a, 1);
+    history.record(now + Duration::from_secs(1), &b, 2);
+    let lines = charts::top_core_series(&history, 2);
+    assert_eq!(lines.len(), 6);
+    assert_eq!(lines[0], [15., 15.]);
+    assert_eq!(lines[5], [10., 10.]);
+}
+
+#[gpui_kit::test]
+fn quick_links_and_pause_allow_a_single_manual_refresh(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+        Ok(third_linux_snapshot()),
+        Ok(fourth_linux_snapshot()),
+    ]);
+    let init = view_init(
+        backend.clone(),
+        config(&["cpu", "latency"]),
+        true,
+        true,
+        true,
+        None,
+    );
+    let mut h = Harness::new(cx, init, backend.clone());
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    assert!(h.click(metric_id(MonitorMetricId::Cpu)));
+    assert!(h.shown(PANEL_CPU_ID));
+    assert!(h.click("monitor-pause"));
+    assert!(h.read(|v| v.state.paused));
+    let count = backend.requests();
+    h.advance(Duration::from_secs(30));
+    assert_eq!(backend.requests(), count);
+    // Manual refresh after a pause runs baseline + one quick follow-up so CPU% is populated, then stops.
+    assert!(h.click("monitor-refresh"));
+    h.advance(Duration::from_secs(30));
+    assert_eq!(backend.requests(), count + 2);
+    assert!(h.read(|v| v.state.cpu_percent.is_some()));
+    assert!(h.click("monitor-interval"));
+    assert_eq!(h.read(|v| v.refresh_interval_ms()), 10000);
+    assert!(h.click("monitor-pause"));
+    h.pump();
+    assert!(backend.requests() > count + 2);
+    assert!(h.click(metric_id(MonitorMetricId::Latency)));
+    assert!(
+        h.read(|v| v.network_mode == super::NetworkMode::Latency
+            && v.active_tab == MonitorTab::Network)
+    );
+}
+
+#[test]
+fn changing_interface_does_not_join_unrelated_counters() {
+    let mut state = MonitorState::new(1000);
+    let start = Instant::now();
+    let _ = state.apply_sample(first_linux_snapshot(), start);
+    let _ = state.apply_sample(second_linux_snapshot(), start + Duration::from_secs(1));
+    state.interface = Some("wg0".into());
+    let mut sample = third_linux_snapshot();
+    let mut nic = network(9000, 6000);
+    nic.interface = "wg0".into();
+    sample.diagnostics.interfaces.push(nic);
+    let _ = state.apply_sample(sample, start + Duration::from_secs(2));
+    assert!(state.timeline.iter().all(|r| r.network.is_none()));
+    assert!(state.timeline.iter().all(|r| r.latency == Some(42)));
+    assert_eq!(state.snapshot.unwrap().network.unwrap().interface, "wg0");
+}
+
+#[test]
+fn retry_delays_are_bounded() {
+    assert_eq!(super::state::retry_delay(5000, 2), Duration::from_secs(10));
+    assert_eq!(super::state::retry_delay(5000, 80), Duration::from_secs(60));
+}
+
+#[gpui_kit::test]
+fn disk_card_hands_the_exact_mount_to_sftp(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![Ok(snapshot_with_mount("/srv/shared files"))]);
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let captured = opened.clone();
+    let mut init = view_init(backend.clone(), config(&["disk"]), true, true, true, None);
+    init.open_mount = Some(Rc::new(move |path, _, _| captured.borrow_mut().push(path)));
+    let mut h = Harness::new(cx, init, backend);
+    h.pump();
+    assert!(h.click(metric_id(MonitorMetricId::Disk)));
+    assert!(h.click("monitor-maximize"));
+    assert!(h.click("mount-/srv/shared files"));
+    h.pump();
+    assert_eq!(&*opened.borrow(), &["/srv/shared files"]);
+    assert!(!h.read(|v| v.panel_expanded));
+}
+
+#[gpui_kit::test]
+fn only_a_visible_listener_page_requests_ports_and_hands_off_a_draft(cx: &mut TestAppContext) {
+    let endpoint = "127.0.0.1:5432".parse().unwrap();
+    let mut sample = first_linux_snapshot();
+    sample.diagnostics.listeners = Some(vec![endpoint]);
+    let backend = MockMonitor::new(vec![Ok(sample)]);
+    let mut init = view_init(
+        backend.clone(),
+        config(&["network"]),
+        true,
+        true,
+        true,
+        None,
+    );
+    init.target.connection.set_profile_id(Some("work".into()));
+    let opened = Rc::new(RefCell::new(Vec::new()));
+    let captured = opened.clone();
+    init.forward = Some(Rc::new(move |addr, profile, _, _| {
+        captured.borrow_mut().push((addr, profile))
+    }));
+    let mut h = Harness::new(cx, init, backend);
+    h.pump();
+    assert!(!h.read(|v| v.details().ports));
+    assert!(h.click(metric_id(MonitorMetricId::Network)));
+    assert!(!h.read(|v| v.details().ports));
+    assert!(h.click("monitor-net-2"));
+    assert!(h.read(|v| v.details().ports));
+    assert!(h.click("monitor-forward-0"));
+    h.pump();
+    assert_eq!(
+        opened.borrow().as_slice(),
+        [(endpoint, Some("work".into()))]
+    );
+    h.update(|v, cx| v.set_active_tab(MonitorTab::Processes, cx));
+    assert!(h.read(|v| v.details().live && !v.details().ports));
+    h.update(|v, cx| v.set_panel_expanded(false, cx));
+    assert_eq!(h.read(|v| v.details()), super::Details::default());
+}
+
+#[test]
+fn a_failure_breaks_cpu_network_and_io_deltas() {
+    let mut state = MonitorState::new(5000);
+    let at = Instant::now();
+    let devices = |n| {
+        tterm_core::monitor::metrics::parse_metrics_output(&format!(
+            "__TTERM_UNAME__ Linux 6\n__TTERM_IO__ sda 1 {n} 3 4\n"
+        ))
+        .diagnostics
+        .devices
+    };
+    let mut before = first_linux_snapshot();
+    before.diagnostics.devices = devices(10);
+    let _ = state.apply_sample(before, at);
+    state.mark_error("timeout".to_owned());
+    let mut recovered = second_linux_snapshot();
+    recovered.diagnostics.devices = devices(20);
+    let _ = state.apply_sample(recovered, at + Duration::from_secs(2));
+    assert!(state.io.is_none());
+    assert!(state.cpu_percent.is_none() && state.parts.is_none());
+    assert!(state.network_rate.is_none());
+    assert!(state.timeline.back().unwrap().gap);
+    let mut after = third_linux_snapshot();
+    after.diagnostics.devices = devices(21);
+    let _ = state.apply_sample(after, at + Duration::from_secs(3));
+    assert_eq!(state.io.unwrap().read, 512.);
+    assert_eq!(state.cpu_percent, Some(50.));
+    assert_eq!(state.network_rate.unwrap().received_bytes_per_second, 4000.);
+}
+
+#[gpui_kit::test]
+fn switching_pages_coalesces_requests_and_live_rank_ignores_overview_cache(
+    cx: &mut TestAppContext,
+) {
+    let mut sample = first_linux_snapshot();
+    sample.diagnostics.rank = Some(super::Rank::Cpu);
+    let backend = MockMonitor::new(vec![Ok(sample)]);
+    let mut init = view_init(backend.clone(), config(&["cpu"]), true, true, true, None);
+    init.config.refresh_interval_secs = 60;
+    let mut h = Harness::new(cx, init, backend.clone());
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    let count = backend.requests();
+    h.update(|v, cx| {
+        v.set_panel_expanded(true, cx);
+        assert_eq!(v.details().rank, None);
+        v.set_active_tab(MonitorTab::Disk, cx);
+        v.set_active_tab(MonitorTab::Processes, cx);
+        assert_eq!(v.details().rank, Some(super::Rank::Cpu));
+        assert!(v.details().live);
+    });
+    h.pump();
+    assert_eq!(backend.requests(), count);
+    h.advance(Duration::from_millis(300));
+    assert_eq!(backend.requests(), count + 1);
+    assert_eq!(h.read(|v| v.details().rank), None);
+    h.advance(Duration::from_secs(2));
+    assert_eq!(backend.requests(), count + 1);
+}
+
+#[test]
+fn first_disk_io_sample_and_nic_switch_request_quick_follow_up_or_diff_immediately() {
+    let mut state = MonitorState::new(30_000);
+    let start = Instant::now();
+    let _ = state.apply_sample(first_linux_snapshot(), start);
+    let mut second = second_linux_snapshot();
+    let mut wg0_before = network(1_000, 2_000);
+    wg0_before.interface = "wg0".into();
+    second.diagnostics.interfaces.push(wg0_before);
+    let _ = state.apply_sample(second, start + Duration::from_secs(1));
+
+    // Switching to an interface already present in the previous diagnostics computes its rate immediately.
+    state.interface = Some("wg0".into());
+    let mut third = third_linux_snapshot();
+    let mut wg0_after = network(5_000, 4_000);
+    wg0_after.interface = "wg0".into();
+    third.diagnostics.interfaces.push(wg0_after);
+    let outcome = state.apply_sample(third, start + Duration::from_secs(3));
+    assert!(matches!(
+        outcome,
+        SampleOutcome::Continue(delay) if delay == Duration::from_millis(30_000)
+    ));
+    assert_eq!(
+        state.network_rate,
+        Some(NetworkRate {
+            received_bytes_per_second: 2_000.0,
+            transmitted_bytes_per_second: 1_000.0,
+        })
+    );
+
+    // First sample containing disk devices asks for a quick follow-up instead of waiting 30s.
+    let mut with_io = fourth_linux_snapshot();
+    with_io.diagnostics.devices = tterm_core::monitor::metrics::parse_metrics_output(
+        "__TTERM_UNAME__ Linux 6\n__TTERM_IO__ sda 10 20 15 20\n",
+    )
+    .diagnostics
+    .devices;
+    let outcome = state.apply_sample(with_io, start + Duration::from_secs(4));
+    assert!(matches!(
+        outcome,
+        SampleOutcome::Continue(delay) if delay == Duration::from_millis(INITIAL_FOLLOWUP_MS)
+    ));
+}
+
+#[gpui_kit::test]
+fn non_linux_hosts_hide_processes_and_escape_restores_maximized_panel(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![Ok(mac_snapshot())]);
+    let init = view_init(
+        backend.clone(),
+        config(&["cpu", "network"]),
+        true,
+        true,
+        true,
+        None,
+    );
+    let mut h = Harness::new(cx, init, backend);
+    h.pump();
+    assert!(h.click(BAR_TOGGLE_ID));
+    assert!(!h.shown(MonitorTab::Processes.debug_id()));
+
+    assert!(h.click("monitor-maximize"));
+    assert!(h.read(|v| v.maximized));
+    h.visual.simulate_keystrokes("escape");
+    h.pump();
+    assert!(!h.read(|v| v.maximized));
+}
+
+#[gpui_kit::test]
+fn bar_clicks_preserve_listener_mode_on_other_tabs_and_switch_back_on_net(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+    ]);
+    let mut init = view_init(
+        backend.clone(),
+        config(&["cpu", "network"]),
+        true,
+        true,
+        true,
+        None,
+    );
+    init.config.refresh_interval_secs = 60;
+    let mut h = Harness::new(cx, init, backend.clone());
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    assert!(h.click(metric_id(MonitorMetricId::Network)));
+    assert!(h.click("monitor-net-2"));
+    assert!(h.read(|v| v.network_mode == super::NetworkMode::Listeners));
+
+    // Clicking CPU should not clobber the user's selected Network sub-mode.
+    assert!(h.click(metric_id(MonitorMetricId::Cpu)));
+    assert_eq!(h.read(|v| v.active_tab), MonitorTab::Cpu);
+    assert!(h.read(|v| v.network_mode == super::NetworkMode::Listeners));
+
+    // Return to Network -> Listeners, then click NET in the bar to switch back to Traffic.
+    h.update(|v, cx| v.set_active_tab(MonitorTab::Network, cx));
+    h.advance(Duration::from_millis(300));
+    let before = backend.requests();
+    assert!(h.click(metric_id(MonitorMetricId::Network)));
+    assert!(h.read(|v| v.network_mode == super::NetworkMode::Traffic));
+    h.advance(Duration::from_millis(300));
+    assert!(backend.requests() > before);
+}
+
+#[test]
+fn core_timeline_tracks_per_core_tenths_and_expires_with_timeline() {
+    let mut state = MonitorState::new(1_000);
+    let start = Instant::now();
+    let sample = |u0: u64, i0: u64, u1: u64, i1: u64| {
+        let mut s = supported_snapshot(cpu_times(u0 + u1, i0 + i1), network(1_000, 1_000));
+        s.cpu_core_times = vec![core_times("cpu0", u0, i0), core_times("cpu1", u1, i1)];
+        s
+    };
+    let _ = state.apply_sample(sample(100, 100, 100, 100), start);
+    assert!(state.cores.busiest(6).is_empty());
+
+    let _ = state.apply_sample(sample(180, 120, 120, 180), start + Duration::from_secs(1));
+    assert_eq!(state.cores.busiest(6), [0, 1]);
+    for (id, value) in [("cpu0", 80.), ("cpu1", 20.)] {
+        let mut points = Vec::new();
+        state.cores.visit(
+            state.cores.slot(id).unwrap(),
+            state.timeline.len(),
+            |i, v, _| points.push((i, v)),
+        );
+        assert_eq!(points, [(1, value)]);
+    }
+
+    // Jumping past the one-hour window evicts stale per-core snapshots alongside timeline entries.
+    let _ = state.apply_sample(
+        sample(200, 200, 200, 200),
+        start + Duration::from_secs(3605),
+    );
+    assert!(state.cores.busiest(6).is_empty());
+}
+
+#[gpui_kit::test]
+fn cpu_panel_toggles_multicore_mode_and_pins_clicked_core(cx: &mut TestAppContext) {
+    let mut first = first_linux_snapshot();
+    first.cpu_core_times = vec![core_times("cpu0", 100, 100), core_times("cpu1", 100, 100)];
+    let mut second = second_linux_snapshot();
+    second.cpu_core_times = vec![core_times("cpu0", 190, 110), core_times("cpu1", 110, 190)];
+    let mut third = third_linux_snapshot();
+    third.cpu_core_times = vec![core_times("cpu0", 280, 120), core_times("cpu1", 120, 280)];
+    let backend = MockMonitor::new(vec![Ok(first), Ok(second), Ok(third)]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, true, true, None);
+    let mut h = Harness::new(cx, init, backend);
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    h.advance(Duration::from_secs(5));
+
+    assert!(h.click(metric_id(MonitorMetricId::Cpu)));
+    assert!(h.click("monitor-maximize"));
+    assert!(h.read(|v| v.state.cpu_chart.show_cores));
+    assert!(h.shown("monitor-cpu-total"));
+    assert!(h.shown("monitor-cpu-multicore"));
+    assert!(h.shown("monitor-cpu-core-cpu0"));
+
+    assert!(h.click("monitor-cpu-core-cpu0"));
+    assert_eq!(
+        h.read(|v| v.state.cpu_chart.selected_core.clone()),
+        Some("cpu0".to_owned())
+    );
+    assert!(h.shown("monitor-cpu-clear-core"));
+
+    assert!(h.click("monitor-cpu-clear-core"));
+    assert_eq!(h.read(|v| v.state.cpu_chart.selected_core.clone()), None);
+
+    assert!(h.click("monitor-cpu-total"));
+    assert!(!h.read(|v| v.state.cpu_chart.show_cores));
+    assert!(h.click("monitor-cpu-multicore"));
+    assert!(h.read(|v| v.state.cpu_chart.show_cores));
+}
+
+#[gpui_kit::test]
+fn paired_manual_sample_reuses_the_first_process_ranking(cx: &mut TestAppContext) {
+    let mut ranked = third_linux_snapshot();
+    ranked.diagnostics.rank = Some(super::Rank::Cpu);
+    ranked.diagnostics.live = true;
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+        Ok(ranked),
+        Ok(fourth_linux_snapshot()),
+    ]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, true, true, None);
+    let mut h = Harness::new(cx, init, backend.clone());
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    assert!(h.click(metric_id(MonitorMetricId::Cpu)));
+    assert!(h.click("monitor-pause"));
+    h.update(|v, cx| v.set_active_tab(MonitorTab::Processes, cx));
+    let count = backend.requests();
+    assert!(h.click("monitor-refresh"));
+    h.advance(Duration::from_secs(30));
+    assert_eq!(backend.requests(), count + 2);
+    let requests = backend.details.lock().unwrap();
+    assert_eq!(requests[count].rank, Some(super::Rank::Cpu));
+    assert!(requests[count].live && requests[count].refresh);
+    assert!(requests[count + 1].counters_only && !requests[count + 1].refresh);
+    assert!(requests[count + 1].rank.is_none());
+    assert!(h.read(|v| v.snapshot().unwrap().diagnostics.live && v.state.cpu_percent.is_some()));
 }

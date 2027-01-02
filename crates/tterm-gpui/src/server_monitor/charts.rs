@@ -31,14 +31,13 @@ const CHART_PADDING: f32 = 2.0;
 /// line and its newest dot.
 pub fn cpu_sparkline(
     history: &[f64],
-    core_history: &[Vec<(String, f64)>],
+    cores: std::rc::Rc<Vec<Vec<f64>>>,
     severity: MetricSeverity,
     theme: Theme,
 ) -> AnyElement {
     let palette = sparkline_palette(severity, theme);
     let colors = theme.colors;
     let values: Vec<f64> = history.to_vec();
-    let cores: Vec<Vec<(String, f64)>> = core_history.to_vec();
     let threshold = hsla(colors.warning, 0.42);
     let placeholder = hsla(colors.muted_foreground, 0.32);
     canvas(
@@ -48,11 +47,16 @@ pub fn cpu_sparkline(
             paint_threshold(bounds, threshold, window);
             let points = sparkline_points(&values, bounds);
             if points.len() > 1 {
-                for (index, series) in top_core_series(&cores, values.len())
-                    .into_iter()
-                    .enumerate()
-                {
-                    let core_points = sparkline_points(&series, bounds);
+                for (index, series) in cores.iter().enumerate() {
+                    if series.len() < 2 {
+                        continue;
+                    }
+                    let mut tail = bounds;
+                    let start =
+                        points[points.len().saturating_sub(series.len())].x - px(CHART_PADDING);
+                    tail.size.width -= start - bounds.origin.x;
+                    tail.origin.x = start;
+                    let core_points = sparkline_points(series, tail);
                     paint_curve(&core_points, px(0.85), palette.core_line(index), window);
                 }
                 paint_sparkline_area(&points, bounds, palette.area, window);
@@ -70,61 +74,6 @@ pub fn cpu_sparkline(
     .w(px(SPARKLINE_WIDTH))
     .h(px(SPARKLINE_HEIGHT))
     .flex_none()
-    .into_any_element()
-}
-
-/// A two-line trend chart: the primary series and an optional dashed
-/// secondary one, over three grid lines.
-pub fn trend_chart(
-    primary: &[f64],
-    secondary: &[f64],
-    max_value: Option<f64>,
-    theme: Theme,
-) -> AnyElement {
-    let colors = theme.colors;
-    let primary_values: Vec<f64> = primary.to_vec();
-    let secondary_values: Vec<f64> = secondary.to_vec();
-    let maximum = max_value.unwrap_or_else(|| {
-        primary_values
-            .iter()
-            .chain(secondary_values.iter())
-            .copied()
-            .fold(0.0_f64, f64::max)
-            .max(1.0)
-    });
-    let grid = hsla(colors.border, 0.56);
-    let primary_color = hsla(colors.primary, 1.0);
-    let secondary_color = hsla(colors.warning, 1.0);
-    canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            for step in 1..4 {
-                let y = bounds.origin.y + bounds.size.height * (step as f32 / 4.0);
-                let mut builder = PathBuilder::stroke(px(1.0));
-                builder.move_to(point(bounds.origin.x, y));
-                builder.line_to(point(bounds.origin.x + bounds.size.width, y));
-                if let Ok(path) = builder.build() {
-                    window.paint_path(path, grid);
-                }
-            }
-            paint_series(
-                &trend_points(&secondary_values, maximum, bounds),
-                px(1.8),
-                Some(&[px(4.0), px(3.0)]),
-                secondary_color,
-                window,
-            );
-            paint_series(
-                &trend_points(&primary_values, maximum, bounds),
-                px(1.8),
-                None,
-                primary_color,
-                window,
-            );
-        },
-    )
-    .w_full()
-    .h(px(TREND_HEIGHT))
     .into_any_element()
 }
 
@@ -270,62 +219,25 @@ pub(super) fn sparkline_points(values: &[f64], bounds: Bounds<Pixels>) -> Vec<Po
         .collect()
 }
 
-/// The trend chart's points in the bounds it was given.
-pub(super) fn trend_points(
-    values: &[f64],
-    maximum: f64,
-    bounds: Bounds<Pixels>,
-) -> Vec<Point<Pixels>> {
-    if values.len() < 2 || maximum <= 0.0 {
-        return Vec::new();
-    }
-    let plot_height = bounds.size.height - px(CHART_PADDING * 2.0);
-    values
-        .iter()
-        .enumerate()
-        .map(|(index, value)| {
-            let x =
-                bounds.origin.x + bounds.size.width * (index as f32 / (values.len() - 1) as f32);
-            let clamped = value.clamp(0.0, maximum) / maximum;
-            let y = bounds.origin.y + px(CHART_PADDING) + plot_height * (1.0 - clamped as f32);
-            point(x, y)
+/// A gap or a temporarily offline CPU starts a new contiguous sparkline.
+pub(super) fn top_core_series(
+    history: &tterm_core::monitor::history::CoreHistory,
+    len: usize,
+) -> Vec<Vec<f64>> {
+    history
+        .busiest(SPARKLINE_MAX_CORE_LINES)
+        .into_iter()
+        .map(|slot| {
+            let mut values = Vec::with_capacity(len);
+            history.visit(slot, len, |_, value, gap| {
+                if gap {
+                    values.clear();
+                }
+                values.push(value);
+            });
+            values
         })
         .collect()
-}
-
-/// The cores whose newest reading is highest, up to the number the sparkline
-/// draws, in descending order. Every series covers the same sampled points.
-fn top_core_series(core_history: &[Vec<(String, f64)>], sample_count: usize) -> Vec<Vec<f64>> {
-    let mut by_core: Vec<(String, Vec<f64>)> = Vec::new();
-    for (sample_index, sample) in core_history.iter().enumerate() {
-        for (id, percent) in sample {
-            let index = match by_core.iter().position(|(known, _)| known == id) {
-                Some(index) => index,
-                None => {
-                    by_core.push((id.clone(), vec![0.0; sample_count]));
-                    by_core.len() - 1
-                }
-            };
-            if let Some(slot) = by_core[index].1.get_mut(sample_index) {
-                *slot = *percent;
-            }
-        }
-    }
-    by_core.sort_by(|(_, first), (_, second)| {
-        latest(second)
-            .partial_cmp(&latest(first))
-            .unwrap_or(std::cmp::Ordering::Equal)
-    });
-    by_core
-        .into_iter()
-        .take(SPARKLINE_MAX_CORE_LINES)
-        .map(|(_, series)| series)
-        .collect()
-}
-
-/// A series' newest value, or zero when it has none.
-fn latest(series: &[f64]) -> f64 {
-    series.last().copied().unwrap_or(0.0)
 }
 
 /// The sparkline's background, outline, vertical grid lines and the subtle
@@ -447,7 +359,7 @@ pub(super) fn sparkline_end_dot(points: &[Point<Pixels>]) -> Option<Point<Pixels
 }
 
 /// The newest sample's dot on the sparkline.
-fn paint_dot(center: Point<Pixels>, color: Hsla, window: &mut Window) {
+pub(super) fn paint_dot(center: Point<Pixels>, color: Hsla, window: &mut Window) {
     let radius = px(1.8);
     let bounds = Bounds::new(
         point(center.x - radius, center.y - radius),

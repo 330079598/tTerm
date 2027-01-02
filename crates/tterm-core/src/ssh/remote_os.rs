@@ -7,8 +7,8 @@ use crate::events::{AppEvent, EventSink};
 
 use crate::monitor::metrics::parse_os_identity;
 
+use crate::monitor::shared::Permit;
 use crate::sftp::internal::exec::RemoteScript;
-use russh::client::{Handle, Handler};
 use std::time::Duration;
 
 /// Bounds starting the script and, separately, reading its output, so a
@@ -24,38 +24,42 @@ const SCRIPT: &str = "if [ -r /etc/os-release ]; then cat /etc/os-release; \
 /// Asks the host what it runs on a channel of its own, and reports the
 /// answer for `tab_id` in the background. A server that refuses another
 /// channel, such as one allowing a single session, reports nothing.
-pub(crate) async fn probe<H: Handler>(
-    events: std::sync::Arc<dyn EventSink>,
-    tab_id: &str,
-    session: &Handle<H>,
-) {
-    let Ok(Ok(script)) = tokio::time::timeout(TIMEOUT, RemoteScript::start(session, SCRIPT)).await
-    else {
+pub(crate) async fn probe(events: std::sync::Arc<dyn EventSink>, tab_id: String, permit: Permit) {
+    let Ok((permit, channel)) = permit.open(TIMEOUT).await else {
         return;
     };
-    let tab_id = tab_id.to_string();
-    tokio::spawn(async move {
-        let Ok(output) = tokio::time::timeout(TIMEOUT, read_output(script)).await else {
-            return;
-        };
-        let payload = RemoteOsPayload {
-            tab_id,
-            distribution: parse_os_identity(&output),
-        };
-        if let Err(error) = events.emit(AppEvent::Ssh(SshEvent::RemoteOs(payload))) {
-            eprintln!("Failed to report the remote OS: {error}");
-        }
-    });
+    let mut script = RemoteScript::on_channel(channel);
+    let collect = async {
+        script.send_script(SCRIPT).await.ok()?;
+        read_output(&mut script).await
+    };
+    let Ok(Some(output)) = tokio::time::timeout(TIMEOUT, collect).await else {
+        let _ = tokio::time::timeout(Duration::from_millis(500), script.stop()).await;
+        return;
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(500), script.finish()).await;
+    if !permit.is_current() {
+        return;
+    }
+    let payload = RemoteOsPayload {
+        tab_id,
+        distribution: parse_os_identity(&output),
+    };
+    if let Err(error) = events.emit(AppEvent::Ssh(SshEvent::RemoteOs(payload))) {
+        eprintln!("Failed to report the remote OS: {error}");
+    }
 }
 
-/// Everything the script prints, once it is done.
-async fn read_output(mut script: RemoteScript) -> String {
+/// An OS release file is tiny. Discard a misconfigured shell's endless output.
+async fn read_output(script: &mut RemoteScript) -> Option<String> {
     let mut output = Vec::new();
     while let Some(chunk) = script.next_output().await {
+        if output.len() + chunk.len() > 64 * 1024 {
+            return None;
+        }
         output.extend_from_slice(&chunk);
     }
-    script.finish().await;
-    String::from_utf8_lossy(&output).into_owned()
+    Some(String::from_utf8_lossy(&output).into_owned())
 }
 
 #[cfg(all(test, unix))]
@@ -71,10 +75,11 @@ mod tests {
         let sshd =
             TestSshd::spawn(12352, &["-t", "ed25519"], "Subsystem sftp internal-sftp\n").await;
         let (ssh, _sftp) = sshd.sftp_session().await;
-        let script = RemoteScript::start(&ssh, SCRIPT)
+        let mut script = RemoteScript::start(&ssh, SCRIPT)
             .await
             .expect("start script");
-        let output = read_output(script).await;
+        let output = read_output(&mut script).await.unwrap();
+        script.finish().await;
 
         let distribution = parse_os_identity(&output).expect("distribution");
         if cfg!(target_os = "macos") {

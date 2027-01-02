@@ -21,6 +21,15 @@ pub(super) fn parse(output: &str) -> ServerMetricsSnapshot {
 
     ServerMetricsSnapshot {
         supported: true,
+        diagnostics: crate::monitor::diagnostics::Diagnostics {
+            listeners: super::listeners::parse(output),
+            interfaces: output
+                .lines()
+                .filter_map(|line| parse_network_metrics(line.strip_prefix("__TTERM_NIC__ ")?))
+                .take(128)
+                .collect(),
+            ..crate::monitor::diagnostics::parse(output)
+        },
         cpu_times: find_prefixed_line(output, "__TTERM_PROC_STAT__")
             .and_then(|line| parse_cpu_times(&line)),
         cpu_core_times: find_prefixed_line(output, "__TTERM_PROC_STAT_CORES__")
@@ -41,26 +50,22 @@ pub(super) fn parse(output: &str) -> ServerMetricsSnapshot {
 }
 
 fn parse_cpu_times(line: &str) -> Option<CpuTimes> {
-    let values = line
-        .split_whitespace()
-        .map(str::parse::<u64>)
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    if values.len() < 10 {
-        return None;
-    }
-
+    let mut values = line
+        .split(|c: char| c == ',' || c.is_ascii_whitespace())
+        .filter(|s| !s.is_empty())
+        .map(str::parse::<u64>);
+    let mut next = || values.next()?.ok();
     Some(CpuTimes {
-        user: values[0],
-        nice: values[1],
-        system: values[2],
-        idle: values[3],
-        iowait: values[4],
-        irq: values[5],
-        softirq: values[6],
-        steal: values[7],
-        guest: values[8],
-        guest_nice: values[9],
+        user: next()?,
+        nice: next()?,
+        system: next()?,
+        idle: next()?,
+        iowait: next()?,
+        irq: next()?,
+        softirq: next()?,
+        steal: next()?,
+        guest: next()?,
+        guest_nice: next()?,
     })
 }
 
@@ -68,7 +73,7 @@ fn parse_cpu_core_times(line: &str) -> Vec<CpuCoreTimes> {
     line.split_whitespace()
         .filter_map(|item| {
             let (id, raw_times) = item.split_once('=')?;
-            let times = parse_cpu_times(&raw_times.replace(',', " "))?;
+            let times = parse_cpu_times(raw_times)?;
             Some(CpuCoreTimes {
                 id: id.to_string(),
                 times,
@@ -106,14 +111,12 @@ pub(super) fn parse_memory_metrics(line: &str) -> Option<MemoryMetrics> {
     }
 
     let total = total?;
-    let available = available.or_else(|| {
-        Some(
-            free.unwrap_or(0)
-                + buffers.unwrap_or(0)
-                + cached.unwrap_or(0)
-                + reclaimable.unwrap_or(0),
-        )
-    })?;
+    let available = available.unwrap_or_else(|| {
+        [free, buffers, cached, reclaimable]
+            .into_iter()
+            .flatten()
+            .fold(0, u64::saturating_add)
+    });
     Some(MemoryMetrics::new(
         total,
         available,

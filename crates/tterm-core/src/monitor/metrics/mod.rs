@@ -9,6 +9,7 @@ mod bsd;
 mod darwin;
 mod freebsd;
 mod linux;
+mod listeners;
 #[cfg(all(test, unix))]
 mod real_sshd_tests;
 #[cfg(test)]
@@ -19,7 +20,11 @@ use super::types::{DiskMetrics, LoadAverageMetrics, ServerMetricsSnapshot};
 /// Prints the metrics between `__TTERM_*__` markers. Run it under `sh -s`
 /// with the script on standard input, which works whatever the account's
 /// login shell is.
-pub const METRICS_SCRIPT: &str = include_str!("collect.sh");
+pub const METRICS_SCRIPT: &str = concat!(
+    include_str!("linux.sh"),
+    include_str!("capacity.sh"),
+    include_str!("collect.sh")
+);
 
 pub fn parse_metrics_output(output: &str) -> ServerMetricsSnapshot {
     let uname = find_prefixed_line(output, "__TTERM_UNAME__").unwrap_or_default();

@@ -75,9 +75,25 @@ pub fn calculate_cpu_core_percents(
     if previous.is_empty() || next.is_empty() {
         return Vec::new();
     }
-    let mut percents = Vec::new();
-    for core in next {
-        let Some(before) = previous.iter().find(|candidate| candidate.id == core.id) else {
+    let mut percents = Vec::with_capacity(next.len());
+    let mut by_id = None;
+    for (index, core) in next.iter().enumerate() {
+        // CPU order usually stays stable. Fall back to IDs after a hotplug.
+        let Some(before) = previous
+            .get(index)
+            .filter(|candidate| candidate.id == core.id)
+            .or_else(|| {
+                by_id
+                    .get_or_insert_with(|| {
+                        previous
+                            .iter()
+                            .map(|c| (c.id.as_str(), c))
+                            .collect::<std::collections::HashMap<_, _>>()
+                    })
+                    .get(core.id.as_str())
+                    .copied()
+            })
+        else {
             continue;
         };
         if let Some(percent) = calculate_cpu_percent(&before.times, &core.times) {
@@ -272,7 +288,7 @@ pub fn unsupported_os_name(snapshot: &ServerMetricsSnapshot) -> Option<&str> {
 }
 
 /// The sum of the counters that advance with time, which is the CPU's total.
-fn cpu_total(times: &CpuTimes) -> f64 {
+pub(super) fn cpu_total(times: &CpuTimes) -> f64 {
     let counters = [
         times.user,
         times.nice,
