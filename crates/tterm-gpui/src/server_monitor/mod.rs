@@ -40,6 +40,7 @@ enum NetworkMode {
     Listeners,
 }
 
+pub(crate) mod archive;
 pub mod bar;
 pub mod charts;
 pub mod panel;
@@ -283,6 +284,7 @@ impl ServerMonitorInit {
 
 /// One SSH tab's server monitor.
 pub struct ServerMonitorView {
+    archive: archive::Archive,
     /// The tab and generation the samples belong to.
     pub(super) target: ServerMonitorTarget,
     /// The bar's metric order and the polling interval.
@@ -365,6 +367,7 @@ impl ServerMonitorView {
             cx.observe(locale, |_, _, cx| cx.notify()).detach();
         }
         let mut view = Self {
+            archive: archive::Archive::new(&target.connection),
             target,
             config,
             theme,
@@ -400,6 +403,7 @@ impl ServerMonitorView {
             resize_focus: cx.focus_handle(),
             panel_focus: cx.focus_handle(),
         };
+        archive::observe_changes(cx);
         if connected {
             view.start_polling(cx);
         } else {
@@ -410,6 +414,7 @@ impl ServerMonitorView {
 
     /// A hidden or replaced connection must not retain a full hour of chart data.
     fn reset_samples(&mut self) {
+        self.archive.close();
         self.state.reset_session();
         self.trend_cache = Default::default();
         self.hover_sample = None;
@@ -448,6 +453,7 @@ impl ServerMonitorView {
             return;
         }
         self.active = active;
+        self.archive_visibility(cx);
         if active {
             if self.visible && self.connected {
                 self.state.mark_resuming();
@@ -500,6 +506,7 @@ impl ServerMonitorView {
         self.cancel_polling();
         self.release_session(cx);
         self.reset_samples();
+        self.archive = archive::Archive::new(&connection);
         self.target = ServerMonitorTarget {
             session_nonce,
             connection,
@@ -619,6 +626,7 @@ impl ServerMonitorView {
             return;
         }
         self.active_tab = tab;
+        self.archive_visibility(cx);
         self.request_details(cx);
         self.hover_sample = None;
         cx.notify();
@@ -646,6 +654,7 @@ impl ServerMonitorView {
             return;
         }
         self.panel_expanded = expanded;
+        self.archive_visibility(cx);
         self.request_details(cx);
         self.hover_sample = None;
         self.maximized = false;

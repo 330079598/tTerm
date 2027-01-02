@@ -2,6 +2,7 @@
 //! types the clients show, the pure calculations and formatting the monitor UI
 //! shares, and the sessions that collect them.
 
+pub mod archive;
 mod cadence;
 pub mod compute;
 pub mod diagnostics;

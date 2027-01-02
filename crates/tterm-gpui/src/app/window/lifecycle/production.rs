@@ -231,6 +231,7 @@ fn run_application(cx: &mut App, launch: WindowLaunch) {
     LocaleGlobal::set(cx, locale.clone());
     tterm_terminal_view::view::bind_keys(cx);
     let quit_persistence = workspace.persistence.clone();
+    crate::server_monitor::archive::install(&services, cx);
     lifecycle.install_quit_flush(cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {

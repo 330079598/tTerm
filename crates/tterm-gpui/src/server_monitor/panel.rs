@@ -1,6 +1,6 @@
 //! The expandable server monitor panel, drawn above the status bar.
 //!
-//! It shows six tabs of figures the bar has no room for, a drag handle that
+//! It shows seven tabs of figures the bar has no room for, a drag handle that
 //! resizes it and the same translated labels the WebView panel uses. The
 //! panel only exists while a supported sample is ready, so every body works
 //! on a borrowed snapshot without checking for one.
@@ -70,22 +70,26 @@ pub enum MonitorTab {
     Disk,
     /// Ranked processes on Linux.
     Processes,
+    /// Server history retained locally across sessions.
+    Archive,
 }
 
 impl MonitorTab {
     /// Every tab, in header order.
-    pub const ALL: [MonitorTab; 6] = [
+    pub const ALL: [MonitorTab; 7] = [
         MonitorTab::Overview,
         MonitorTab::Cpu,
         MonitorTab::Memory,
         MonitorTab::Network,
         MonitorTab::Disk,
         MonitorTab::Processes,
+        MonitorTab::Archive,
     ];
 
     /// The catalogue key the tab's label uses.
     pub fn label_key(self) -> TranslationKey {
         match self {
+            MonitorTab::Archive => keys::server_monitor::ARCHIVE,
             MonitorTab::Overview => keys::server_monitor::TAB_OVERVIEW,
             MonitorTab::Cpu => keys::server_monitor::TAB_CPU,
             MonitorTab::Memory => keys::server_monitor::TAB_MEMORY,
@@ -98,6 +102,7 @@ impl MonitorTab {
     /// The tab's debug selector.
     pub fn debug_id(self) -> &'static str {
         match self {
+            MonitorTab::Archive => "server-monitor-tab-history",
             MonitorTab::Overview => "server-monitor-tab-overview",
             MonitorTab::Cpu => "server-monitor-tab-cpu",
             MonitorTab::Memory => "server-monitor-tab-memory",
@@ -311,6 +316,7 @@ impl ServerMonitorPanel<'_> {
             .px(px(16.0))
             .py(px(14.0));
         section = match self.view.active_tab {
+            MonitorTab::Archive => section.child(self.view.archive_page(cx)),
             MonitorTab::Overview => section.child(self.overview(snapshot, cx)),
             MonitorTab::Cpu => section.child(self.cpu_body(snapshot, cx)),
             MonitorTab::Memory => section.child(self.memory_body(snapshot, cx)),
@@ -548,7 +554,7 @@ impl ServerMonitorView {
         }
         self.maximized = false;
         let previous = self.previous_focus.take().and_then(|f| f.upgrade());
-        if self.panel_focus.is_focused(window)
+        if (self.panel_focus.is_focused(window) || self.panel_focus.contains_focused(window, cx))
             && let Some(focus) = previous
         {
             window.focus(&focus, cx);

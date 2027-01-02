@@ -1,6 +1,6 @@
 //! The app's SQLite database (`tterm.db` in the config directory).
 //!
-//! One connection is shared by every store. Stores keep their queries in
+//! All writes share one connection. Stores keep their queries in
 //! functions that take a `&Connection` so tests can run them against an
 //! in-memory database, and reach the app database through [`get`].
 
@@ -57,6 +57,28 @@ impl Database {
         Ok(Self {
             connection: Mutex::new(connection),
         })
+    }
+
+    /// A long history scan can share the WAL without monopolizing the app's
+    /// connection mutex. In-memory databases have no second connection.
+    pub(crate) fn open_reader(&self) -> Result<Option<Self>, String> {
+        let path =
+            self.read(|conn| Ok(conn.path().filter(|p| !p.is_empty()).map(str::to_owned)))?;
+        let Some(path) = path else {
+            return Ok(None);
+        };
+        let connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+                .map_err(sql_error("Open history reader"))?;
+        connection
+            .busy_timeout(Duration::from_millis(150))
+            .map_err(sql_error("Configure history reader"))?;
+        connection
+            .execute_batch("PRAGMA cache_size = -1024; PRAGMA query_only = ON;")
+            .map_err(sql_error("Configure history cache"))?;
+        Ok(Some(Self {
+            connection: Mutex::new(connection),
+        }))
     }
 
     pub fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {

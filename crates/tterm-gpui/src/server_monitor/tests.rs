@@ -837,7 +837,7 @@ fn the_bar_follows_the_configured_metric_order_and_the_ip_copies(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
-fn the_panel_renders_six_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
+fn the_panel_renders_seven_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
     let backend = MockMonitor::new(vec![
         Ok(first_linux_snapshot()),
         Ok(second_linux_snapshot()),
@@ -896,6 +896,7 @@ fn the_panel_renders_six_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
         MonitorTab::Network,
         MonitorTab::Disk,
         MonitorTab::Processes,
+        MonitorTab::Archive,
         MonitorTab::Overview,
     ] {
         harness.update(|view, cx| view.set_active_tab(tab, cx));
@@ -907,6 +908,7 @@ fn the_panel_renders_six_tabs_and_clamps_its_height(cx: &mut TestAppContext) {
             MonitorTab::Network => PANEL_NETWORK_ID,
             MonitorTab::Disk => PANEL_DISK_ID,
             MonitorTab::Processes => "server-monitor-processes",
+            MonitorTab::Archive => "monitor-history",
         }));
     }
 
@@ -1461,6 +1463,18 @@ fn first_disk_io_sample_and_nic_switch_request_quick_follow_up_or_diff_immediate
     let mut wg0_after = network(5_000, 4_000);
     wg0_after.interface = "wg0".into();
     third.diagnostics.interfaces.push(wg0_after);
+    let baseline = state.snapshot.as_ref().unwrap().network.as_ref().unwrap();
+    third.network = Some(network(
+        baseline.received_bytes + 100,
+        baseline.transmitted_bytes + 80,
+    ));
+    assert_eq!(
+        state.primary_rate(&third, start + Duration::from_secs(3)),
+        Some(NetworkRate {
+            received_bytes_per_second: 50.,
+            transmitted_bytes_per_second: 40.
+        })
+    );
     let outcome = state.apply_sample(third, start + Duration::from_secs(3));
     assert!(matches!(
         outcome,
@@ -1646,4 +1660,79 @@ fn paired_manual_sample_reuses_the_first_process_ranking(cx: &mut TestAppContext
     assert!(requests[count + 1].counters_only && !requests[count + 1].refresh);
     assert!(requests[count + 1].rank.is_none());
     assert!(h.read(|v| v.snapshot().unwrap().diagnostics.live && v.state.cpu_percent.is_some()));
+}
+
+#[gpui_kit::test]
+fn local_history_survives_panel_collapse_and_never_requests_a_remote_refresh(
+    cx: &mut TestAppContext,
+) {
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .unwrap();
+    cx.update(|cx| super::archive::install_test_recorder(rt.handle(), cx));
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+    ]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, true, true, None);
+    let mut h = Harness::new(cx, init, backend.clone());
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    let before = backend.requests();
+    h.update(|v, cx| {
+        v.set_active_tab(MonitorTab::Archive, cx);
+        v.set_panel_expanded(true, cx);
+        assert_eq!(v.details(), super::Details::default());
+    });
+    let wait = |h: &mut Harness<'_>, id: &str| {
+        let start = Instant::now();
+        while !h.shown(id) {
+            assert!(start.elapsed() < Duration::from_secs(5), "Expected {id}");
+            std::thread::yield_now();
+            h.pump();
+        }
+    };
+    wait(&mut h, "archive-export");
+    assert!(h.click("monitor-maximize"));
+    assert!(h.click("archive-7d"));
+    wait(&mut h, "archive-export");
+    assert!(h.click("archive-custom"));
+    assert!(h.shown("archive-apply"));
+    assert!(h.click("archive-cancel"));
+    h.update(|v, cx| {
+        v.set_panel_expanded(false, cx);
+        v.set_panel_expanded(true, cx);
+    });
+    wait(&mut h, "archive-export");
+    assert!(h.click("monitor-maximize"));
+    assert!(h.click("archive-clear"));
+    assert!(h.shown("archive-confirm"));
+    assert!(h.click("archive-cancel"));
+    assert!(h.shown("archive-export"));
+    // Clearing from another tab invalidates even a visible, previously loaded page.
+    let sibling = h.update(|_, cx| {
+        let mut init = view_init(backend.clone(), config(&["cpu"]), true, true, false, None);
+        init.target.tab_id = "tab-2".to_owned();
+        cx.new(|cx| ServerMonitorView::new(init, cx))
+    });
+    h.update(|_, cx| {
+        sibling.update(cx, |v, cx| {
+            v.load_archive(tterm_core::monitor::archive::Change::Clear, cx)
+        })
+    });
+    let start = Instant::now();
+    while h.shown("archive-export") {
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "Sibling still offers stale CSV"
+        );
+        std::thread::yield_now();
+        h.pump();
+    }
+    wait(&mut h, "archive-toggle");
+    assert!(!h.shown("archive-export"));
+    h.advance(Duration::from_millis(500));
+    assert_eq!(backend.requests(), before);
 }

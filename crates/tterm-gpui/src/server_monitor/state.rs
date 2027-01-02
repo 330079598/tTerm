@@ -460,6 +460,7 @@ impl ServerMonitorView {
             && !self.state.paused
             && self.state.failures == 0
             && self.panel_expanded
+            && self.active_tab != MonitorTab::Archive
             && self.details() != Details::default()
         {
             self.schedule_poll(Duration::from_millis(300), cx);
@@ -583,6 +584,12 @@ impl ServerMonitorView {
         if generation != self.generation || !self.polling || !self.polling_wanted() {
             return None;
         }
+        // The visible NIC is per-tab. Persist the host's default interface so
+        // simultaneous panes do not combine unrelated network counters.
+        let primary = result
+            .as_ref()
+            .ok()
+            .and_then(|s| self.state.primary_rate(s, captured_at));
         match result {
             Err(message) => {
                 self.state.failures = self.state.failures.saturating_add(1);
@@ -605,6 +612,7 @@ impl ServerMonitorView {
                     None
                 }
                 SampleOutcome::Continue(delay) => {
+                    self.archive_reading(primary, cx);
                     self.arm_stale_watchdog(captured_at, cx);
                     cx.notify();
                     Some(delay)

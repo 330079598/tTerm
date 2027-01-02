@@ -341,13 +341,15 @@ fn failed_calls_do_not_store_output_digest_or_prefix() {
 }
 
 #[test]
-fn migration_creates_version_15_and_the_audit_table() {
+fn migration_installs_version_15_and_the_audit_table() {
     let database = Database::open_in_memory().expect("open database");
     let connection = database.lock().expect("lock database");
     let version: i64 = connection
-        .query_row("SELECT MAX(version) FROM schema_migrations", [], |row| {
-            row.get(0)
-        })
+        .query_row(
+            "SELECT version FROM schema_migrations WHERE version = 15",
+            [],
+            |row| row.get(0),
+        )
         .expect("read schema version");
     assert_eq!(version, 15);
     let table_count: i64 = connection
