@@ -389,3 +389,35 @@ fn inherited_retention_only_trims_servers_without_a_saved_lifetime() {
     store::change(&db, "one", Change::Retain(None), now + 8 * DAY).unwrap();
     assert!(load(&db, now + 8 * DAY).rows.is_empty());
 }
+
+#[tokio::test]
+async fn monitor_recording_external_changes_reach_running_recorder() {
+    let db: &'static Database = Box::leak(Box::new(Database::open_in_memory().unwrap()));
+    let recorder = Recorder::start(&tokio::runtime::Handle::current(), db);
+    let mut prefs = recorder.subscribe();
+    let id = "a".repeat(64);
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        prefs.wait_for(|p| p.is_some()).await.unwrap();
+        let mut imported = transfer::Settings::default();
+        imported.defaults.mode = Mode::Continuous;
+        imported.servers.insert(
+            id.clone(),
+            transfer::Overrides {
+                mode: Some(Mode::Live),
+                days: None,
+            },
+        );
+        db.write(|tx| imported.apply(tx, false)).unwrap();
+        db.monitor_settings_changed();
+        prefs
+            .wait_for(|p| {
+                p.as_ref().is_some_and(|p| {
+                    p.defaults == imported.defaults && p.policy(&id).effective_mode() == Mode::Live
+                })
+            })
+            .await
+            .unwrap();
+    })
+    .await
+    .unwrap();
+}

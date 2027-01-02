@@ -269,6 +269,7 @@ async fn run(
     mut rx: mpsc::Receiver<Message>,
     settings: watch::Sender<Option<Arc<Preferences>>>,
 ) {
+    let mut changes = db.subscribe_monitor_settings();
     let mut worker = Worker::new(db, settings).await;
     // Align writes with the UTC buckets to avoid rewriting the same minute twice.
     let delay = 60_000 - chrono::Utc::now().timestamp_millis().rem_euclid(60_000);
@@ -280,6 +281,15 @@ async fn run(
     let mut maintenance = tokio::time::Instant::now();
     loop {
         let message = tokio::select! {
+            _ = changes.changed() => {
+                match run_blocking(move ||store::load(db)).await {
+                    Ok(prefs) => {
+                        worker.settings.send_replace(Some(Arc::new(prefs)));
+                    }
+                    Err(error) => eprintln!("Cannot refresh synced monitor preferences: {error}"),
+                }
+                continue;
+            }
             _ = tick.tick() => {
                 if let Err(error) = worker.flush(None).await {
                     worker.save_error=Some(error);

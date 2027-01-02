@@ -100,6 +100,7 @@ fn sync_category_name_key(category: &str) -> Option<TranslationKey> {
         "commands" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_COMMANDS),
         "knownHosts" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_KNOWN_HOSTS),
         "settings" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_SETTINGS),
+        "monitorRecording" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_MONITOR_RECORDING),
         "themes" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_THEMES),
         "serialSends" => Some(keys::DATA_MIGRATION_SYNC_CATEGORY_NAME_SERIAL_SENDS),
         "collapsedTabsPinned" => {

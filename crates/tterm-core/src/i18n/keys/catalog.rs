@@ -381,6 +381,7 @@ translation_keys! {
     DATA_MIGRATION_SYNC_CATEGORY_NAME_SECRETS => "dataMigration.sync.categoryNames.secrets",
     DATA_MIGRATION_SYNC_CATEGORY_NAME_COMMANDS => "dataMigration.sync.categoryNames.commands",
     DATA_MIGRATION_SYNC_CATEGORY_NAME_KNOWN_HOSTS => "dataMigration.sync.categoryNames.knownHosts",
+    DATA_MIGRATION_SYNC_CATEGORY_NAME_MONITOR_RECORDING => "dataMigration.sync.categoryNames.monitorRecording",
     DATA_MIGRATION_SYNC_CATEGORY_NAME_SETTINGS => "dataMigration.sync.categoryNames.settings",
     DATA_MIGRATION_SYNC_CATEGORY_NAME_THEMES => "dataMigration.sync.categoryNames.themes",
     DATA_MIGRATION_SYNC_CATEGORY_NAME_SERIAL_SENDS => "dataMigration.sync.categoryNames.serialSends",

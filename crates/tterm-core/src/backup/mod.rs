@@ -199,6 +199,9 @@ struct BackupLogFile {
 #[serde(rename_all = "camelCase")]
 struct BackupPayload {
     config: Option<Value>,
+    /// Recording preferences travel with settings. Old backups lack this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    monitor_recording: Option<crate::monitor::archive::transfer::Settings>,
     profiles: Option<Value>,
     profile_groups: Option<Value>,
     /// Port-forwarding rules; travel with `profiles` because they reference profile ids.
@@ -509,6 +512,9 @@ fn import_backup_blocking(
             }
         };
 
+    if options.selection.settings && payload.monitor_recording.is_some() {
+        crate::db::get()?.monitor_settings_changed();
+    }
     if let Some(password) = options.backup_password.as_mut() {
         password.zeroize();
     }

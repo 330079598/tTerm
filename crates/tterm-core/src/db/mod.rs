@@ -15,7 +15,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-const DATABASE_FILE: &str = "tterm.db";
+pub(crate) const DATABASE_FILE: &str = "tterm.db";
 
 static DATABASE: OnceLock<Result<Database, String>> = OnceLock::new();
 /// Set when the JSON import failed; the database then refuses to be used so
@@ -24,6 +24,7 @@ pub static IMPORT_ERROR: OnceLock<String> = OnceLock::new();
 
 pub struct Database {
     connection: Mutex<Connection>,
+    monitor_changes: tokio::sync::watch::Sender<()>,
 }
 
 impl Database {
@@ -36,6 +37,7 @@ impl Database {
 
         Ok(Self {
             connection: Mutex::new(connection),
+            monitor_changes: tokio::sync::watch::Sender::new(()),
         })
     }
 
@@ -56,6 +58,7 @@ impl Database {
         migrations::apply(&mut connection)?;
         Ok(Self {
             connection: Mutex::new(connection),
+            monitor_changes: tokio::sync::watch::Sender::new(()),
         })
     }
 
@@ -78,7 +81,17 @@ impl Database {
             .map_err(sql_error("Configure history cache"))?;
         Ok(Some(Self {
             connection: Mutex::new(connection),
+            monitor_changes: tokio::sync::watch::Sender::new(()),
         }))
+    }
+
+    /// Only committed settings imports and syncs bypass the recorder's own queue.
+    pub(crate) fn monitor_settings_changed(&self) {
+        self.monitor_changes.send_replace(());
+    }
+
+    pub(crate) fn subscribe_monitor_settings(&self) -> tokio::sync::watch::Receiver<()> {
+        self.monitor_changes.subscribe()
     }
 
     pub fn lock(&self) -> Result<MutexGuard<'_, Connection>, String> {

@@ -29,6 +29,7 @@ pub(super) type ProfilesSnapshot = (
 #[derive(Default)]
 pub(super) struct DatabaseSnapshot {
     pub(super) profiles: Option<ProfilesSnapshot>,
+    monitor_recording: Option<crate::monitor::archive::transfer::Settings>,
     /// Ciphertext as stored. Taken with profiles too: replacing profiles
     /// deletes the passwords of the removed ones.
     pub(super) secrets: Option<Vec<SecretRow>>,
@@ -73,6 +74,10 @@ pub(super) fn snapshot_database(
     selection: &BackupSelection,
 ) -> Result<DatabaseSnapshot, String> {
     Ok(DatabaseSnapshot {
+        monitor_recording: selection
+            .settings
+            .then(|| crate::monitor::archive::transfer::Settings::read(connection))
+            .transpose()?,
         profiles: if selection.profiles {
             Some((
                 crate::profiles::storage::list_saved_profiles(connection)?,
@@ -123,6 +128,9 @@ pub(super) fn restore_database(
     transaction: &rusqlite::Connection,
     snapshot: &DatabaseSnapshot,
 ) -> Result<(), String> {
+    if let Some(settings) = &snapshot.monitor_recording {
+        settings.apply(transaction, false)?;
+    }
     if let Some((profiles, groups, tunnels, proxies)) = snapshot.profiles.as_ref() {
         crate::profiles::storage::replace_profiles(transaction, profiles)?;
         crate::profiles::groups::replace_groups(transaction, groups)?;

@@ -48,6 +48,13 @@ pub(super) fn calculate_diff(payload: &BackupPayload) -> Result<BackupDiff, Stri
         }
         None => false,
     };
+    let settings_changed = settings_changed
+        || match &payload.monitor_recording {
+            Some(settings) => crate::db::read(|db| {
+                Ok(&crate::monitor::archive::transfer::Settings::read(db)? != settings)
+            })?,
+            None => false,
+        };
     let webdav_account = match payload.webdav_backup.as_ref() {
         Some(settings) => remote::account_change(settings)?,
         None => None,

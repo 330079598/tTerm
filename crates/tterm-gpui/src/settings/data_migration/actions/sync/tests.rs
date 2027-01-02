@@ -114,6 +114,7 @@ fn every_sync_outcome_category_has_its_own_label_key() {
         "commands",
         "knownHosts",
         "settings",
+        "monitorRecording",
         "themes",
         "serialSends",
         "collapsedTabsPinned",

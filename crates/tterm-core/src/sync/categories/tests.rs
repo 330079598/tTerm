@@ -21,6 +21,7 @@ fn names_every_category_the_backend_reports() {
             "commands",
             "knownHosts",
             "settings",
+            "monitorRecording",
             "themes",
             "serialSends",
             "collapsedTabsPinned",

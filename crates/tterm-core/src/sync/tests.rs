@@ -1624,3 +1624,143 @@ fn a_sync_file_from_before_groups_had_ids_files_profiles_by_group_name() {
     assert_eq!(b.profile("p1").unwrap().group_id.as_deref(), Some("ops"));
     assert!(b.sync(&mut remote).is_empty());
 }
+
+#[test]
+fn monitor_recording_sync_merges_per_server_and_resets_to_inheritance_without_samples() {
+    use crate::monitor::archive::transfer::Settings;
+    use crate::sync::snapshot::{MONITOR_RECORDING, SyncSelection};
+    let mut selection = SyncSelection::default();
+    assert!(selection.categories(false).contains(&MONITOR_RECORDING));
+    selection.settings = false;
+    assert!(!selection.categories(true).contains(&MONITOR_RECORDING));
+    let mut a = Device::new().with_categories(&[MONITOR_RECORDING]);
+    let mut b = Device::new().with_categories(&[MONITOR_RECORDING]);
+    let mut remote = None;
+    let first = "a".repeat(64);
+    let second = "b".repeat(64);
+    a.database
+        .write(|tx| {
+            tx.execute("UPDATE monitor_defaults SET mode=2,days=1,seconds=60", [])
+                .unwrap();
+            tx.execute("INSERT INTO monitor_preferences VALUES (?1,0,30)", [&first])
+                .unwrap();
+            tx.execute(
+                "INSERT INTO monitor_history VALUES (?1,60,60,100,X'AA')",
+                [&first],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    b.database
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO monitor_preferences VALUES (?1,1,NULL)",
+                [&second],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO monitor_history VALUES (?1,60,60,100,X'BB')",
+                [&first],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    a.sync(&mut remote);
+    assert_eq!(b.sync(&mut remote), vec![MONITOR_RECORDING]);
+    a.sync(&mut remote);
+    let rows = &remote.as_ref().unwrap().0[MONITOR_RECORDING];
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        rows["defaults"].data,
+        json!({"mode":"continuous","days":1,"seconds":60})
+    );
+    assert_eq!(rows[&first].data, json!({"mode":"live","days":30}));
+    assert_eq!(rows[&second].data, json!({"mode":"foreground"}));
+    assert_eq!(
+        a.database.read(Settings::read).unwrap(),
+        b.database.read(Settings::read).unwrap()
+    );
+    a.database
+        .write(|tx| {
+            tx.execute(
+                "UPDATE monitor_preferences SET mode=NULL WHERE server=?1",
+                [&first],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    b.database
+        .write(|tx| {
+            tx.execute("DELETE FROM monitor_preferences WHERE server=?1", [&second])
+                .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    b.sync(&mut remote);
+    a.sync(&mut remote);
+    b.sync(&mut remote);
+    let mut merged = b.database.read(Settings::read).unwrap();
+    assert_eq!(merged.servers.len(), 1);
+    assert_eq!(merged.servers[&first].mode, None);
+    assert_eq!(merged.servers[&first].days, Some(30));
+    merged.servers.clear();
+    merged.defaults = Default::default();
+    b.database.write(|tx| merged.apply(tx, false)).unwrap();
+    b.sync(&mut remote);
+    a.sync(&mut remote);
+    assert!(a.sync(&mut remote).is_empty());
+    assert_eq!(
+        a.database.read(Settings::read).unwrap(),
+        Settings::default()
+    );
+    for (device, byte) in [(&a, 0xaa), (&b, 0xbb)] {
+        device
+            .database
+            .read(|db| {
+                let samples: Vec<Vec<u8>> = db
+                    .prepare("SELECT metrics FROM monitor_history")
+                    .unwrap()
+                    .query_map([], |r| r.get(0))
+                    .unwrap()
+                    .collect::<Result<_, _>>()
+                    .unwrap();
+                assert_eq!(samples, vec![vec![byte]]);
+                Ok(())
+            })
+            .unwrap();
+    }
+}
+
+#[test]
+fn monitor_recording_sync_rejects_invalid_or_stale_updates() {
+    use crate::sync::merge::{Collection, SyncRecord};
+    let db = Database::open_in_memory().unwrap();
+    let id = "a".repeat(64);
+    for (key, value) in [
+        (
+            "defaults".into(),
+            json!({"mode":"continuous","days":1,"seconds":2}),
+        ),
+        ("host".into(), json!({"mode":"live"})),
+        (id.clone(), json!({"days":8})),
+        (id.clone(), json!({"mode":"live","metrics":"sample"})),
+    ] {
+        let rows = Collection::from([(key, SyncRecord::new(value, None))]);
+        assert!(monitor::normalize(&rows).is_err());
+    }
+    let local = db.read(monitor::collect).unwrap();
+    db.write(|tx| {
+        tx.execute("INSERT INTO monitor_preferences VALUES (?1,1,NULL)", [&id])
+            .unwrap();
+        Ok(())
+    })
+    .unwrap();
+    assert!(
+        db.write(|tx| monitor::apply(tx, &local, &Collection::new()))
+            .is_err()
+    );
+    assert!(db.read(monitor::collect).unwrap().contains_key(&id));
+}

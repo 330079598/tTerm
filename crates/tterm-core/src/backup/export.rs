@@ -72,6 +72,10 @@ pub(super) fn collect_payload(
     };
     let mut payload = BackupPayload {
         config: read_selected_json(selection.settings, "config.json")?,
+        monitor_recording: selection
+            .settings
+            .then(|| crate::db::read(crate::monitor::archive::transfer::Settings::read))
+            .transpose()?,
         profiles: read_selected_data(
             selection.profiles,
             crate::profiles::storage::list_saved_profiles,
@@ -138,7 +142,7 @@ pub(super) fn collect_payload(
         },
         secrets: Vec::new(),
         logs: if selection.logs {
-            collect_log_files()?
+            collect_log_files(&configured_log_root()?)?
         } else {
             Vec::new()
         },
@@ -307,8 +311,7 @@ fn configured_log_root() -> Result<PathBuf, String> {
     }
 }
 
-fn collect_log_files() -> Result<Vec<BackupLogFile>, String> {
-    let root = configured_log_root()?;
+pub(super) fn collect_log_files(root: &std::path::Path) -> Result<Vec<BackupLogFile>, String> {
     if !root.exists() {
         return Ok(Vec::new());
     }
@@ -333,6 +336,14 @@ fn collect_log_files() -> Result<Vec<BackupLogFile>, String> {
                 continue;
             }
             if !metadata.is_file() {
+                continue;
+            }
+            // The user can point the log directory at the application data folder.
+            let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+            if name
+                .strip_prefix(crate::db::DATABASE_FILE)
+                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('-'))
+            {
                 continue;
             }
             if result.len() >= 5_000 {

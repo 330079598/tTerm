@@ -309,6 +309,9 @@ pub(super) fn apply_database_payload(
 ) -> Result<usize, String> {
     let merge = options.conflict_strategy == "merge";
     if options.selection.settings {
+        if let Some(settings) = &payload.monitor_recording {
+            settings.apply(transaction, merge)?;
+        }
         if let Some(settings) = payload.webdav_backup.clone() {
             remote::restore_settings(transaction, settings)?;
         }

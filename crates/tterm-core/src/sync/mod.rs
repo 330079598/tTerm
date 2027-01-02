@@ -12,6 +12,7 @@ mod category_merge;
 pub mod collapsed_tabs;
 mod document;
 pub mod merge;
+mod monitor;
 pub mod service;
 pub(crate) mod snapshot;
 mod state;
@@ -445,6 +446,7 @@ async fn apply(
         }
     }
 
+    let monitor_changed = changed.contains(&snapshot::MONITOR_RECORDING);
     let collapsed_sets = run_blocking(move || {
         crate::db::write(|transaction| {
             // Settings live in a file; writing them first means a failure
@@ -489,6 +491,9 @@ async fn apply(
         })
     })
     .await?;
+    if monitor_changed {
+        crate::db::get()?.monitor_settings_changed();
+    }
     if let Some(sets) = collapsed_sets
         && let Err(error) = crate::session_restore::collapsed::prune_orphaned_content(&sets)
     {

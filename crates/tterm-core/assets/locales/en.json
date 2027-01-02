@@ -3202,7 +3202,7 @@
     "webdavAccountNone": "Not set up",
     "importDescription": "Inspect a backup before applying it. A local recovery snapshot is created automatically.",
     "categories": {
-      "settings": "Application settings, the notification sound, backup and sync setup",
+      "settings": "App settings, including notification sound, backup, sync and monitoring settings. Excludes monitoring history.",
       "profiles": "Connection profiles, groups, and port-forwarding tunnels",
       "session": "Session and workspace layout",
       "knownHosts": "SSH known hosts",
@@ -3346,11 +3346,12 @@
         "secrets": "Saved passwords and SSH key vault",
         "commands": "Command library and serial send history",
         "knownHosts": "SSH known hosts",
-        "settings": "Preferences",
+        "settings": "Preferences, including monitoring settings. Excludes monitoring history.",
         "themes": "Custom themes",
         "collapsedTabs": "Collapsed & pinned tabs"
       },
       "categoryNames": {
+        "monitorRecording": "monitor recording settings",
         "profiles": "profiles",
         "profileGroups": "profile groups",
         "tunnels": "tunnels",

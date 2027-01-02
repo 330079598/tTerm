@@ -3172,7 +3172,7 @@
     "webdavAccountNone": "未设置",
     "importDescription": "应用前先检查备份内容，导入时会自动创建本机恢复快照。",
     "categories": {
-      "settings": "应用设置（含通知提示音、备份与同步配置）",
+      "settings": "应用设置（含提示音、备份、同步和监控配置，不含监控历史）",
       "profiles": "连接配置、分组和端口转发隧道",
       "session": "会话和工作区布局",
       "knownHosts": "SSH 已知主机",
@@ -3315,11 +3315,12 @@
         "secrets": "已保存的密码和 SSH 密钥库",
         "commands": "命令库和串口发送历史",
         "knownHosts": "SSH 已知主机",
-        "settings": "偏好设置",
+        "settings": "偏好设置（含监控配置，不含监控历史）",
         "themes": "自定义主题",
         "collapsedTabs": "已收起与收藏的标签页"
       },
       "categoryNames": {
+        "monitorRecording": "监控记录设置",
         "profiles": "连接配置",
         "profileGroups": "分组",
         "tunnels": "隧道",

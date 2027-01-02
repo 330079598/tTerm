@@ -47,6 +47,12 @@ pub(super) fn merge_with_handoff(input: MergeInput<'_>) -> Result<Collections, S
         Some(None) => !collapsed_tabs::is_collapsed_tabs_category(category),
     };
     let mut merged = merge_categories(categories, base, local, remote, was_applied);
+    // Drop empty overrides from simultaneous resets before uploading the merge.
+    if categories.contains(&snapshot::MONITOR_RECORDING)
+        && let Some(rows) = merged.get_mut(snapshot::MONITOR_RECORDING)
+    {
+        *rows = super::monitor::normalize(rows)?;
+    }
     let handoff_base = base.filter(|_| was_applied(collapsed_tabs::COLLAPSED_TABS_PINNED));
     collapsed_tabs::handoff::handoff_unpinned(
         &mut merged,

@@ -15,6 +15,7 @@ pub enum SyncCategory {
     Commands,
     KnownHosts,
     Settings,
+    MonitorRecording,
     Themes,
     SerialSends,
     CollapsedTabsPinned,
@@ -22,7 +23,7 @@ pub enum SyncCategory {
 }
 
 /// Every category in the order the client declares them.
-pub const SYNC_CATEGORIES: [SyncCategory; 12] = [
+pub const SYNC_CATEGORIES: [SyncCategory; 13] = [
     SyncCategory::Profiles,
     SyncCategory::ProfileGroups,
     SyncCategory::Tunnels,
@@ -31,6 +32,7 @@ pub const SYNC_CATEGORIES: [SyncCategory; 12] = [
     SyncCategory::Commands,
     SyncCategory::KnownHosts,
     SyncCategory::Settings,
+    SyncCategory::MonitorRecording,
     SyncCategory::Themes,
     SyncCategory::SerialSends,
     SyncCategory::CollapsedTabsPinned,
@@ -49,6 +51,7 @@ impl SyncCategory {
             SyncCategory::Commands => "commands",
             SyncCategory::KnownHosts => "knownHosts",
             SyncCategory::Settings => "settings",
+            SyncCategory::MonitorRecording => super::snapshot::MONITOR_RECORDING,
             SyncCategory::Themes => "themes",
             SyncCategory::SerialSends => "serialSends",
             SyncCategory::CollapsedTabsPinned => "collapsedTabsPinned",

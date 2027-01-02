@@ -205,6 +205,9 @@ fn validate_manifest(manifest: &BackupManifest) -> Result<(), String> {
 }
 
 pub(super) fn validate_payload(payload: &BackupPayload) -> Result<(), String> {
+    if let Some(settings) = &payload.monitor_recording {
+        settings.validate()?;
+    }
     if let Some(value) = payload.config.clone() {
         serde_json::from_value::<AppConfig>(value)
             .map_err(|error| format!("Invalid settings data in backup: {error}"))?;

@@ -1479,3 +1479,108 @@ fn serial_sends_merge_by_their_later_use_or_replace() {
         })
         .unwrap();
 }
+
+#[test]
+fn monitor_recording_backup_round_trip_respects_selection_strategy_and_rollback() {
+    use crate::db::Database;
+    use crate::monitor::archive::transfer::Settings;
+    let source = Database::open_in_memory().unwrap();
+    let target = Database::open_in_memory().unwrap();
+    let id = "a".repeat(64);
+    let other = "b".repeat(64);
+    source
+        .write(|tx| {
+            tx.execute("UPDATE monitor_defaults SET mode=2,days=1,seconds=60", [])
+                .unwrap();
+            tx.execute("INSERT INTO monitor_preferences VALUES (?1,NULL,30)", [&id])
+                .unwrap();
+            tx.execute(
+                "INSERT INTO monitor_history VALUES (?1,60,60,100,X'AA')",
+                [&id],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    target
+        .write(|tx| {
+            tx.execute(
+                "INSERT INTO monitor_preferences VALUES (?1,1,NULL)",
+                [&other],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO monitor_history VALUES (?1,120,60,200,X'BB')",
+                [&id],
+            )
+            .unwrap();
+            Ok(())
+        })
+        .unwrap();
+    let mut options = import_options("replace");
+    options.selection = BackupSelection {
+        settings: true,
+        ..Default::default()
+    };
+    let mut payload = BackupPayload::default();
+    payload.monitor_recording = Some(source.read(Settings::read).unwrap());
+    let archive = build_archive_for_version("1.0.0", &options.selection, &payload, None).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.tterm");
+    fs::write(&path, archive).unwrap();
+    let decoded = decode_archive(&path, None).unwrap().payload.unwrap();
+    assert_eq!(
+        serde_json::to_value(&decoded).unwrap()["monitorRecording"],
+        serde_json::json!({"defaults":{"mode":"continuous","days":1,"seconds":60},
+            "servers":{(id):{"days":30}}})
+    );
+    let before = target.read(Settings::read).unwrap();
+    let snapshot = target
+        .read(|db| snapshot_database(db, &options.selection))
+        .unwrap();
+    target
+        .write(|tx| {
+            apply_database_payload(tx, &BackupPayload::default(), &options)?;
+            options.selection.settings = false;
+            apply_database_payload(tx, &decoded, &options)?;
+            assert_eq!(Settings::read(tx)?, before);
+            options.selection.settings = true;
+            options.conflict_strategy = "merge".into();
+            apply_database_payload(tx, &decoded, &options)?;
+            assert_eq!(Settings::read(tx)?.servers.len(), 2);
+            options.conflict_strategy = "replace".into();
+            apply_database_payload(tx, &decoded, &options)?;
+            assert_eq!(Some(Settings::read(tx)?), payload.monitor_recording);
+            restore_database(tx, &snapshot)?;
+            assert_eq!(Settings::read(tx)?, before);
+            let rows: Vec<Vec<u8>> = tx
+                .prepare("SELECT metrics FROM monitor_history")
+                .unwrap()
+                .query_map([], |r| r.get(0))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert_eq!(rows, vec![vec![0xbb]]);
+            Ok(())
+        })
+        .unwrap();
+}
+
+#[test]
+fn monitor_recording_database_is_excluded_even_if_log_directory_contains_app_data() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("data");
+    fs::create_dir(&dir).unwrap();
+    for name in [
+        "tterm.db",
+        "TTerm.db-shm",
+        "tterm.db-wal",
+        "tterm.db-journal",
+        "session.log",
+    ] {
+        fs::write(dir.join(name), b"log").unwrap();
+    }
+    let files = crate::backup::export::collect_log_files(root.path()).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].relative_path, "data/session.log");
+}

@@ -32,6 +32,8 @@ pub(crate) const SECRETS: &str = "secrets";
 pub(crate) const COMMANDS: &str = "commands";
 pub(crate) const KNOWN_HOSTS: &str = "knownHosts";
 pub(crate) const SETTINGS: &str = "settings";
+/// A separate collection keeps older clients from treating overrides as deleted settings.
+pub(crate) const MONITOR_RECORDING: &str = "monitorRecording";
 pub(crate) const THEMES: &str = "themes";
 /// What serial send bars sent; synced with the command library.
 pub(crate) const SERIAL_SENDS: &str = "serialSends";
@@ -160,6 +162,7 @@ impl SyncSelection {
             (self.commands, SERIAL_SENDS),
             (self.known_hosts, KNOWN_HOSTS),
             (self.settings, SETTINGS),
+            (self.settings, MONITOR_RECORDING),
             (self.themes && themes_ready, THEMES),
         ] {
             if enabled {
@@ -210,6 +213,7 @@ pub(crate) fn collect(
                 .map(|send| Ok((send.id.clone(), serial_send_record(send)?)))
                 .collect::<Result<_, String>>()?,
             SETTINGS => collect_settings()?,
+            MONITOR_RECORDING => super::monitor::collect(connection)?,
             THEMES => collect_rows(connection, "custom_themes", |value| Ok(value.clone()))?,
             COLLAPSED_TABS_PINNED => crate::sync::collapsed_tabs::collect(connection, true)?,
             COLLAPSED_TABS_RECENT => crate::sync::collapsed_tabs::collect(connection, false)?,
@@ -332,6 +336,9 @@ fn collect_settings() -> Result<Collection, String> {
 
 /// Runs each record of `collection` through the app's model for `category`.
 pub(crate) fn normalize(category: &str, collection: &Collection) -> Result<Collection, String> {
+    if category == MONITOR_RECORDING {
+        return super::monitor::normalize(collection);
+    }
     collection
         .iter()
         .map(|(id, record)| {
@@ -553,6 +560,7 @@ pub(crate) fn apply_database(
 ) -> Result<(), String> {
     let removed = removed_ids(local, merged);
     match category {
+        MONITOR_RECORDING => super::monitor::apply(transaction, local, merged)?,
         PROFILES => {
             crate::profiles::storage::delete_profiles(transaction, &removed)?;
             for (id, record) in changed(local, merged) {
