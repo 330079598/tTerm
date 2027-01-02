@@ -151,6 +151,7 @@ pub fn styled_frame(
         surface,
         None,
         CardOpacity::uniform(surface.background.a),
+        false,
     )
 }
 
@@ -162,6 +163,7 @@ pub(crate) fn styled_frame_with_holes(
     surface: FrameSurface,
     island_holes: Option<IslandHoles>,
     single_opacity: CardOpacity,
+    flush_bottom: bool,
 ) -> Div {
     let content_area = if surface.islands {
         let gap = surface.island_gap.max(0.0);
@@ -174,7 +176,7 @@ pub(crate) fn styled_frame_with_holes(
             .min_h(px(0.0))
             .pt(px(top))
             .px(px(gap))
-            .pb(px(gap));
+            .pb(px(if flush_bottom { 0.0 } else { gap }));
         if surface.round_content {
             let card = div()
                 .debug_selector(|| ISLANDS_CARD.to_string())
@@ -306,6 +308,7 @@ mod tests {
                     self.surface,
                     Some(holes),
                     CardOpacity::uniform(self.surface.background.a),
+                    false,
                 )
             } else {
                 styled_frame(div().h(px(BAR)).w_full(), content, self.surface)

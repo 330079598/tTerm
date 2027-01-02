@@ -213,6 +213,18 @@ impl Prototype {
         )
     }
 
+    /// The strip and the island margin share a fill. Give both to the strip
+    /// only when it is the last row of the whole workspace.
+    pub(in crate::app::window) fn monitor_uses_bottom_margin(&self, cx: &App) -> bool {
+        self.uses_islands(cx)
+            && !self.settings_is_open()
+            && !self.tunnel_page_is_open()
+            && !self.remote_editor_in_front()
+            && !self.is_split_workspace()
+            && self.command_composer_dock(cx).is_none()
+            && self.server_monitor_visible(self.tabs.active_id(), cx) == Some(true)
+    }
+
     /// Shows or hides one SSH tab's monitor bar and remembers the choice.
     ///
     /// The choice is written into the tab's saved connection, which the

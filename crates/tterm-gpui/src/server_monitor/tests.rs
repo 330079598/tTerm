@@ -753,6 +753,67 @@ fn an_error_shows_its_message_and_retry_releases_and_polls_again(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn monitor_bar_is_left_aligned_and_vertically_centered(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+    ]);
+    let init = view_init(
+        backend.clone(),
+        config(&["cpu", "ip", "memory"]),
+        true,
+        true,
+        true,
+        None,
+    );
+    let mut h = Harness::new(cx, init, backend);
+    h.visual.simulate_resize(size(px(960.0), px(540.0)));
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+
+    let bar = h.bounds(BAR_ID).unwrap();
+    let first = h.bounds(super::bar::BAR_DISTRO_ID).unwrap();
+    let wide = h.bounds(super::bar::BAR_STATUS_ID).unwrap();
+    assert_eq!(first.origin.x - wide.origin.x, px(5.0));
+    assert_eq!(bar.size.height, px(26.0));
+    let toggle = h.bounds(BAR_TOGGLE_ID).unwrap();
+    assert_eq!(toggle.size.height, bar.size.height);
+    assert_eq!(toggle.center().y, bar.center().y);
+    for id in [
+        "monitor-server-icon",
+        super::bar::BAR_DISTRO_ID,
+        metric_id(MonitorMetricId::Cpu),
+        BAR_IP_ID,
+        metric_id(MonitorMetricId::Memory),
+        "server-monitor-metric-memory-value",
+        "monitor-toggle-icon",
+    ] {
+        let item = h.bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        assert_eq!(item.center().y, bar.center().y, "{id} {item:?} {bar:?}");
+    }
+
+    h.visual.simulate_resize(size(px(320.0), px(540.0)));
+    h.pump();
+    let viewport = h.bounds(super::bar::BAR_STATUS_ID).unwrap();
+    let toggle = h.bounds(BAR_TOGGLE_ID).unwrap();
+    let distro = h.bounds(super::bar::BAR_DISTRO_ID).unwrap();
+    assert_eq!(distro.origin.x - viewport.origin.x, px(5.0));
+    assert!(viewport.origin.x + viewport.size.width <= toggle.origin.x);
+    h.visual.simulate_event(ScrollEvent {
+        position: viewport.center(),
+        delta: ScrollDelta::Pixels(point(px(-1000.0), px(0.0))),
+        ..Default::default()
+    });
+    h.render();
+    let last = h.bounds(metric_id(MonitorMetricId::Memory)).unwrap();
+    assert!(last.origin.x + last.size.width <= toggle.origin.x);
+    assert_eq!(last.center().y, bar.center().y);
+    assert_eq!(h.bounds(BAR_TOGGLE_ID).unwrap(), toggle);
+    assert!(h.click(BAR_TOGGLE_ID));
+    assert!(h.shown(PANEL_OVERVIEW_ID));
+}
+
+#[gpui_kit::test]
 fn the_bar_follows_the_configured_metric_order_and_the_ip_copies(cx: &mut TestAppContext) {
     let backend = MockMonitor::new(vec![
         Ok(first_linux_snapshot()),

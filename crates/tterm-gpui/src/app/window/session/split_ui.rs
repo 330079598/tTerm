@@ -409,6 +409,26 @@ impl Prototype {
         pane
     }
 
+    fn sync_monitor_edge(&self, tab: &WindowTab, look: PaneLook, cx: &mut Context<Self>) {
+        if let Some(monitor) = &tab.server_monitor {
+            // The monitor owns the lower corners unless the single card
+            // continues below it into the command composer.
+            let radius = if look.split || !self.ui.command_tools.composer.read(cx).is_open() {
+                look.corner_radius()
+            } else {
+                px(0.)
+            };
+            let margin = if self.monitor_uses_bottom_margin(cx) {
+                px(look.island_gap)
+            } else {
+                px(0.)
+            };
+            monitor.update(cx, |monitor, cx| {
+                monitor.set_bottom_edge(radius, margin, cx)
+            });
+        }
+    }
+
     fn render_pane(
         &self,
         tab_id: usize,
@@ -421,16 +441,7 @@ impl Prototype {
         };
         self.output_frames
             .check_pane_on_frame(tab, tab_id == frame.active, cx);
-        if let Some(monitor) = &tab.server_monitor {
-            // The monitor owns the lower corners unless the single card
-            // continues below it into the command composer.
-            let radius = if frame.look.split || !self.ui.command_tools.composer.read(cx).is_open() {
-                frame.look.corner_radius()
-            } else {
-                px(0.)
-            };
-            monitor.update(cx, |monitor, cx| monitor.set_bottom_radius(radius, cx));
-        }
+        self.sync_monitor_edge(tab, frame.look, cx);
         let source = frame.source;
         let pane_source = frame.pane_source;
         let owner = cx.entity_id();

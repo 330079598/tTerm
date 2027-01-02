@@ -299,6 +299,8 @@ pub struct ServerMonitorView {
     pub(super) window_opacity_percent: u8,
     /// The card's lower corners when the bar sits on its bottom edge.
     pub(super) bottom_radius: Pixels,
+    /// The workspace margin assigned to the strip for a single floating pane.
+    bottom_margin: Pixels,
     /// Where samples and releases go.
     pub(super) backend: Arc<dyn MonitorBackend>,
     /// The newest sample, its history and whether it is stale.
@@ -375,6 +377,7 @@ impl ServerMonitorView {
             window_blur_cells: true,
             window_opacity_percent: 100,
             bottom_radius: Pixels::default(),
+            bottom_margin: Pixels::default(),
             backend,
             state: MonitorState::new(interval_ms),
             visible,
@@ -564,14 +567,6 @@ impl ServerMonitorView {
         self.window_blur_cells = window_blur_cells;
         self.window_opacity_percent = opacity_percent;
         cx.notify();
-    }
-
-    /// Matches the lower edge of the terminal card without changing the bar height.
-    pub(crate) fn set_bottom_radius(&mut self, radius: Pixels, cx: &mut Context<Self>) {
-        if self.bottom_radius != radius {
-            self.bottom_radius = radius;
-            cx.notify();
-        }
     }
 
     /// Whether the monitor bar is shown for this tab.

@@ -1,4 +1,4 @@
-//! The 26px server monitor strip under an SSH tab's terminal.
+//! The server monitor strip under an SSH tab's terminal.
 //!
 //! The bar shows one line of figures at most, so every metric is a small
 //! fixed-size item: an icon, a 10px label and a value in the severity's
@@ -6,7 +6,9 @@
 //! monitor is turned off.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, Div, FontWeight, Role, SharedString, Stateful, div, px};
+use gpui_kit::{
+    AnyElement, App, Context, Div, FontWeight, Pixels, Role, SharedString, Stateful, div, px,
+};
 use tterm_core::config::monitor_metrics::{MonitorMetricId, normalize_monitor_visible_metrics};
 use tterm_core::distro::detect_distro_id;
 use tterm_core::i18n::keys;
@@ -20,7 +22,7 @@ use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::icons::{
     ACTIVITY, CHEVRON_DOWN, CHEVRON_UP, CLOCK_3, CPU, DOWNLOAD, GAUGE, HARD_DRIVE, MEMORY_STICK,
-    NETWORK, REFRESH_CCW, SERVER, UPLOAD, icon,
+    NETWORK, PAUSE, REFRESH_CCW, SERVER, UPLOAD, icon,
 };
 use tterm_ui::components::tab_icons::distro_icon;
 use tterm_ui::tokens::gpui::hsla;
@@ -47,6 +49,11 @@ pub const BAR_TOGGLE_ID: &str = "server-monitor-toggle";
 pub const BAR_STALE_ID: &str = "server-monitor-stale";
 /// The clickable host address, which is also the IP metric's selector.
 pub const BAR_IP_ID: &str = "server-monitor-metric-ip";
+/// Reserve space for the server icon and toggle outside the scrollable row.
+const END_WIDTH: f32 = 30.0;
+const BAR_HEIGHT: f32 = 26.0;
+const ITEM_HEIGHT: f32 = 20.0;
+
 /// The widest the disk label may grow before its mount path is truncated.
 const DISK_LABEL_MAX_WIDTH: f32 = 96.0;
 
@@ -71,6 +78,21 @@ pub struct ServerMonitorBar<'a> {
 }
 
 impl ServerMonitorView {
+    /// The frame gives up the same margin that the strip takes over, keeping
+    /// the terminal and the top divider at their original positions.
+    pub(crate) fn set_bottom_edge(
+        &mut self,
+        radius: Pixels,
+        margin: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        if (self.bottom_radius, self.bottom_margin) != (radius, margin) {
+            self.bottom_radius = radius;
+            self.bottom_margin = margin;
+            cx.notify();
+        }
+    }
+
     /// The ground needs the strip's alpha only when it owns the bottom corners.
     pub(crate) fn bottom_edge_alpha(&self) -> Option<f32> {
         (self.visible && self.bottom_radius > px(0.)).then(|| self.bar_alpha())
@@ -85,6 +107,10 @@ impl ServerMonitorView {
             0.45
         }
     }
+}
+
+fn bar_slot() -> Div {
+    div().flex().items_center().h_full()
 }
 
 impl ServerMonitorBar<'_> {
@@ -102,43 +128,52 @@ impl ServerMonitorBar<'_> {
             .flex_none()
             .flex()
             .items_center()
-            .h(px(26.0))
-            .min_h(px(26.0))
-            .max_h(px(26.0))
-            .border_t(px(1.0))
-            .border_color(hsla(colors.border, 0.72))
+            .relative()
+            .h(px(BAR_HEIGHT) + view.bottom_margin)
             .rounded_b(view.bottom_radius)
             .bg(hsla(colors.titlebar, background_alpha))
             .text_size(px(11.0))
-            .line_height(px(11.0))
+            .line_height(px(14.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
             .overflow_hidden()
+            // Paint the divider without taking a pixel from the centered line box.
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.0))
+                    .bg(hsla(colors.border, 0.72)),
+            )
+            .child(
+                bar_slot()
+                    .flex_none()
+                    .w(px(END_WIDTH))
+                    .justify_center()
+                    .child(
+                        icon(SERVER, hsla(colors.muted_foreground, 1.0), 14.0)
+                            .debug_selector(|| "monitor-server-icon".to_owned()),
+                    ),
+            )
             .child(self.status_area(cx))
             .child(self.toggle_button(cx))
             .into_any_element()
     }
 
-    /// The leading icon and whichever content the newest state shows.
+    /// Keep the first metric next to the server icon at every window width.
     fn status_area(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
-        let view = self.view;
-        let colors = view.theme.colors;
-        div()
+        bar_slot()
             .id(BAR_STATUS_ID)
             .debug_selector(|| BAR_STATUS_ID.to_string())
-            .flex()
             .flex_1()
-            .min_w(px(0.0))
-            .items_center()
-            .gap(px(10.0))
-            .pl(px(10.0))
-            .pr(px(6.0))
-            .overflow_hidden()
-            .child(icon(SERVER, hsla(colors.muted_foreground, 1.0), 13.0))
+            .min_w_0()
+            .overflow_x_scroll()
             .child(self.content(cx))
             .into_any_element()
     }
 
-    /// The state-specific content beside the leading icon.
+    /// The state-specific content between the two end slots.
     fn content(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
         let view = self.view;
         if !view.connected {
@@ -231,24 +266,36 @@ impl ServerMonitorBar<'_> {
         cx: &mut Context<ServerMonitorView>,
     ) -> AnyElement {
         let view = self.view;
+        let colors = view.theme.colors;
         let metrics = normalize_monitor_visible_metrics(Some(&view.config.visible_metrics));
-        let mut row = div()
-            .flex()
-            .min_w(px(0.0))
-            .items_center()
-            .gap(px(10.0))
-            .child(
-                div()
-                    .id("monitor-host")
-                    .cursor_pointer()
-                    .child(self.distro_chip(snapshot))
-                    .on_click(cx.listener(|v, _, _, cx| {
-                        v.set_active_tab(super::panel::MonitorTab::Overview, cx);
-                        v.set_panel_expanded(true, cx);
-                    })),
-            );
+        let separator = || {
+            div()
+                .flex_none()
+                .w(px(1.0))
+                .h(px(12.0))
+                .bg(hsla(colors.border, 0.68))
+        };
+        let pill_hover = hsla(colors.muted, 0.85);
+        let mut row = div().flex().flex_none().items_center().gap(px(4.0)).child(
+            div()
+                .id("monitor-host")
+                .flex_none()
+                .flex()
+                .items_center()
+                .h(px(ITEM_HEIGHT))
+                .px(px(5.0))
+                .rounded(px(4.0))
+                .cursor_pointer()
+                .hover(move |s| s.bg(pill_hover))
+                .child(self.distro_chip(snapshot))
+                .on_click(cx.listener(|v, _, _, cx| {
+                    v.set_active_tab(super::panel::MonitorTab::Overview, cx);
+                    v.set_panel_expanded(true, cx);
+                })),
+        );
         for metric in metrics {
             let content = self.metric(metric, snapshot, cx);
+            row = row.child(separator());
             if metric == MonitorMetricId::Ip {
                 row = row.child(content);
                 continue;
@@ -256,8 +303,14 @@ impl ServerMonitorBar<'_> {
             row = row.child(
                 div()
                     .id(("metric-link", metric as usize))
-                    .cursor_pointer()
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .h(px(ITEM_HEIGHT))
+                    .px(px(5.0))
+                    .rounded(px(4.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pill_hover))
                     .child(content)
                     .on_click(cx.listener(move |v, _, _, cx| {
                         use super::panel::MonitorTab;
@@ -297,23 +350,27 @@ impl ServerMonitorBar<'_> {
         if view.state.paused {
             row = row.child(
                 div()
-                    .text_color(hsla(view.theme.colors.warning, 1.))
-                    .child("Ⅱ"),
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .h(px(18.0))
+                    .px(px(5.0))
+                    .rounded(px(4.0))
+                    .bg(hsla(colors.warning, 0.16))
+                    .child(icon(PAUSE, hsla(colors.warning, 1.0), 10.0)),
             );
         }
         if view.state.stale {
             let label = stale_badge_label(&self.view.text(cx, keys::server_monitor::STALE));
-            row = row.child(
+            row = row.child(separator()).child(
                 div()
                     .id(BAR_STALE_ID)
                     .debug_selector(|| BAR_STALE_ID.to_string())
                     .flex_none()
-                    .pl(px(10.0))
-                    .border_l(px(1.0))
-                    .border_color(hsla(view.theme.colors.border, 0.74))
                     .text_size(px(10.0))
                     .font_weight(FontWeight(700.0))
-                    .text_color(hsla(view.theme.colors.warning, 1.0))
+                    .text_color(hsla(colors.warning, 1.0))
                     .child(label),
             );
         }
@@ -433,7 +490,7 @@ impl ServerMonitorBar<'_> {
                 .flex()
                 .items_center()
                 .gap(px(2.0))
-                .child(icon(data, hsla(colors.muted_foreground, 1.0), 11.0))
+                .child(icon(data, hsla(colors.muted_foreground, 1.0), 12.0))
                 .child(text)
                 .into_any_element()
         };
@@ -478,11 +535,11 @@ impl ServerMonitorBar<'_> {
             .flex()
             .items_center()
             .gap(px(5.0))
-            .pl(px(10.0))
-            .border_l(px(1.0))
-            .border_color(hsla(colors.border, 0.74))
+            .h(px(ITEM_HEIGHT))
+            .px(px(5.0))
+            .rounded(px(4.0))
             .text_color(hsla(colors.foreground, 1.0))
-            .child(icon(NETWORK, hsla(colors.muted_foreground, 1.0), 13.0))
+            .child(icon(NETWORK, hsla(colors.muted_foreground, 1.0), 14.0))
             .child(
                 div()
                     .text_size(px(10.0))
@@ -496,10 +553,7 @@ impl ServerMonitorBar<'_> {
                 .cursor_pointer()
                 .role(Role::Button)
                 .aria_label(copy_label)
-                .py(px(4.0))
-                .pr(px(4.0))
-                .rounded(px(4.0))
-                .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
+                .hover(move |style| style.bg(hsla(colors.muted, 0.85)))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.copy_ip(address.clone(), cx);
                 }));
@@ -628,13 +682,15 @@ impl ServerMonitorBar<'_> {
             .flex()
             .items_center()
             .gap(px(5.0))
-            .pl(px(10.0))
-            .border_l(px(1.0))
-            .border_color(hsla(colors.border, 0.74))
             .text_color(severity_color(severity, theme))
-            .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 13.0))
+            .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 14.0))
             .child(label_element.child(label.into()))
-            .child(div().font_weight(FontWeight(600.0)).child(value))
+            .child(
+                div()
+                    .debug_selector(move || format!("{}-value", metric_id(metric)))
+                    .font_weight(FontWeight(600.0))
+                    .child(value),
+            )
             .into_any_element()
     }
 
@@ -649,17 +705,22 @@ impl ServerMonitorBar<'_> {
             self.view.text(cx, keys::server_monitor::EXPAND)
         };
         let data = if expanded { CHEVRON_DOWN } else { CHEVRON_UP };
-        let mut button: Stateful<Div> = div()
+        let mut button: Stateful<Div> = bar_slot()
             .id(BAR_TOGGLE_ID)
             .debug_selector(|| BAR_TOGGLE_ID.to_string())
             .flex_none()
-            .flex()
-            .items_center()
             .justify_center()
-            .w(px(30.0))
-            .h(px(25.0))
-            .border_l(px(1.0))
-            .border_color(hsla(colors.border, 0.74))
+            .relative()
+            .w(px(END_WIDTH))
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(1.0))
+                    .bg(hsla(colors.border, 0.74)),
+            )
             .role(Role::Button)
             .aria_label(label);
         if view.can_expand() {
@@ -673,14 +734,15 @@ impl ServerMonitorBar<'_> {
         } else {
             button = button.opacity(0.38);
         }
-        button
-            .action_icon_if(
-                view.can_expand(),
-                data,
-                hsla(colors.muted_foreground, 1.0),
-                14.0,
-            )
-            .into_any_element()
+        let glyph = icon(data, hsla(colors.muted_foreground, 1.0), 14.0)
+            .flex_none()
+            .debug_selector(|| "monitor-toggle-icon".to_owned());
+        if view.can_expand() {
+            button.action_glyph(glyph, data)
+        } else {
+            button.child(glyph)
+        }
+        .into_any_element()
     }
 }
 

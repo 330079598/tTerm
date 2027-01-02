@@ -378,6 +378,39 @@ impl<'a> Harness<'a> {
 }
 
 #[gpui_kit::test]
+fn island_monitor_centers_the_visible_row_down_to_the_window_edge(cx: &mut TestAppContext) {
+    use crate::app_window::chrome::shell::{ISLANDS_CARD, ISLANDS_FRAME};
+
+    let mut h = Harness::new(cx);
+    let ssh = h.open_ssh_tab();
+    h.connect(ssh);
+    let frame = h.visual.debug_bounds(ISLANDS_FRAME).unwrap();
+    let card = h.visual.debug_bounds(ISLANDS_CARD).unwrap();
+    let gap = frame.bottom() - card.bottom();
+    assert_eq!(gap, px(6.0));
+    assert!(h.click(MONITOR_BUTTON_ID));
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    let bar = h.visual.debug_bounds(BAR_ID).unwrap();
+    assert_eq!(bar.top(), card.bottom() - px(26.0));
+    assert_eq!(bar.bottom(), frame.bottom());
+    let center = (bar.top() + frame.bottom()) / 2.0;
+    for id in [
+        "monitor-server-icon",
+        metric_id(MonitorMetricId::Cpu),
+        "server-monitor-metric-memory-value",
+        "monitor-toggle-icon",
+    ] {
+        let content = h
+            .visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert_eq!(content.center().y, center, "{id}");
+    }
+    assert!(h.click(MONITOR_BUTTON_ID));
+    assert_eq!(h.visual.debug_bounds(ISLANDS_CARD), Some(card));
+}
+
+#[gpui_kit::test]
 fn the_header_toggle_shows_the_monitor_and_remembers_the_choice(cx: &mut TestAppContext) {
     let mut harness = Harness::new(cx);
     let ssh = harness.open_ssh_tab();

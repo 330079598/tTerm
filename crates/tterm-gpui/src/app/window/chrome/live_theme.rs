@@ -685,7 +685,14 @@ impl Prototype {
         } else {
             CardOpacity::uniform(surface.background.a)
         };
-        shell::styled_frame_with_holes(titlebar, content, surface, holes, opacity)
+        shell::styled_frame_with_holes(
+            titlebar,
+            content,
+            surface,
+            holes,
+            opacity,
+            self.monitor_uses_bottom_margin(cx),
+        )
     }
 
     /// Whether the interface floats each pane as a rounded card.
