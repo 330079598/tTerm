@@ -1160,6 +1160,66 @@ fn a_long_disk_mount_is_truncated_so_later_metrics_stay_in_view(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn overview_resources_and_detail_controls_stay_aligned(cx: &mut TestAppContext) {
+    let backend = MockMonitor::new(vec![
+        Ok(first_linux_snapshot()),
+        Ok(second_linux_snapshot()),
+    ]);
+    let init = view_init(backend.clone(), config(&["cpu"]), true, true, true, None);
+    let mut h = Harness::new(cx, init, backend);
+    h.visual.simulate_resize(size(px(960.0), px(540.0)));
+    h.pump();
+    h.advance(Duration::from_millis(INITIAL_FOLLOWUP_MS));
+    assert!(h.click(BAR_TOGGLE_ID));
+    let panel = h.bounds(PANEL_ID).unwrap();
+    let cpu = h.bounds("server-monitor-stat-cpu").unwrap();
+    let load = h.bounds("server-monitor-stat-load").unwrap();
+    assert_eq!(cpu.origin.x - panel.origin.x, px(16.0));
+    assert!(cpu.size.height >= px(90.0), "{cpu:?}");
+    assert!(load.origin.y >= cpu.origin.y + cpu.size.height);
+    assert!(
+        load.origin.y + load.size.height <= panel.origin.y + panel.size.height,
+        "{panel:?} {load:?}"
+    );
+    for metric in ["memory", "disk"] {
+        let card = h.bounds(&format!("server-monitor-stat-{metric}")).unwrap();
+        assert_eq!(cpu.center().y, card.center().y);
+        assert!((f32::from(cpu.size.width - card.size.width)).abs() <= 1.0);
+    }
+    assert!(h.click("server-monitor-stat-download"));
+    assert!(h.shown(PANEL_NETWORK_ID));
+    for (tab, ids) in [
+        (MonitorTab::Network, ["monitor-net-0", "monitor-net-1"]),
+        (
+            MonitorTab::Cpu,
+            ["monitor-cpu-total", "monitor-cpu-multicore"],
+        ),
+        (MonitorTab::Processes, ["rank-cpu", "rank-rss"]),
+        (MonitorTab::Archive, ["archive-1h", "archive-refresh"]),
+    ] {
+        assert!(h.click(tab.debug_id()));
+        let [a, b] = ids.map(|id| h.bounds(id).unwrap_or_else(|| panic!("{id}")));
+        assert_eq!(a.size.height, px(28.0), "{ids:?}");
+        assert_eq!(a.size.height, b.size.height, "{ids:?}");
+        assert_eq!(a.center().y, b.center().y, "{ids:?}");
+    }
+    h.visual.simulate_resize(size(px(420.0), px(540.0)));
+    h.update(|v, cx| v.set_active_tab(MonitorTab::Memory, cx));
+    h.pump();
+    let nav = h.bounds(MonitorTab::Memory.debug_id()).unwrap();
+    let pause = h.bounds("monitor-pause").unwrap();
+    assert!(
+        pause.origin.y + pause.size.height <= nav.origin.y,
+        "{pause:?} {nav:?}"
+    );
+    assert!(h.click(MonitorTab::Memory.debug_id()));
+    let physical = h.bounds("server-monitor-memory-physical").unwrap();
+    let swap = h.bounds("server-monitor-memory-swap").unwrap();
+    assert!(physical.origin.y + physical.size.height <= swap.origin.y);
+    assert_eq!(physical.size.width, swap.size.width);
+}
+
+#[gpui_kit::test]
 fn the_panel_header_sits_above_a_scrolling_body(cx: &mut TestAppContext) {
     let backend = MockMonitor::new(vec![
         Ok(first_linux_snapshot()),
@@ -1183,9 +1243,35 @@ fn the_panel_header_sits_above_a_scrolling_body(cx: &mut TestAppContext) {
     let header = harness
         .bounds(PANEL_HEADER_ID)
         .expect("the header is drawn");
-    assert!((f32::from(header.size.height) - 38.0).abs() < 0.5);
+    assert!((f32::from(header.size.height) - 40.0).abs() < 0.5);
+    let track = harness.bounds("monitor-tabs").expect("tab background");
+    assert_eq!(track.size.height, px(32.0));
+    assert_eq!(track.origin.x, header.origin.x + px(16.0));
+    let overview = harness.bounds(MonitorTab::Overview.debug_id()).unwrap();
+    assert_eq!(overview.origin.x, track.origin.x + px(2.0));
+    assert_eq!(overview.center().y, track.center().y);
+    for id in MonitorTab::ALL
+        .map(MonitorTab::debug_id)
+        .into_iter()
+        .chain([
+            "monitor-interval",
+            "monitor-pause",
+            "monitor-refresh",
+            "monitor-maximize",
+            PANEL_COLLAPSE_ID,
+        ])
+    {
+        let button = harness.bounds(id).expect("toolbar button");
+        assert_eq!(button.size.height, px(28.0), "{id} {button:?}");
+        assert!(
+            (f32::from(button.center().y - header.center().y)).abs() <= 1.0,
+            "{id} {button:?} {header:?}"
+        );
+    }
     let body = harness.bounds(PANEL_BODY_ID).expect("the body is drawn");
-    assert!((f32::from(body.origin.y) - (f32::from(header.origin.y) + 38.0)).abs() < 0.5);
+    assert!(
+        (f32::from(body.origin.y) - (f32::from(header.origin.y + header.size.height))).abs() < 0.5
+    );
     let panel = harness.bounds(PANEL_ID).expect("the panel is drawn");
     assert!(
         f32::from(body.origin.y) + f32::from(body.size.height)
@@ -1357,6 +1443,13 @@ fn quick_links_and_pause_allow_a_single_manual_refresh(cx: &mut TestAppContext) 
     assert_eq!(backend.requests(), count + 2);
     assert!(h.read(|v| v.state.cpu_percent.is_some()));
     assert!(h.click("monitor-interval"));
+    assert_eq!(h.read(|v| v.refresh_interval_ms()), 5_000);
+    for choice in [1, 2, 5, 10, 15, 30, 60] {
+        assert!(h.shown(&format!("monitor-interval-{choice}")));
+    }
+    assert!(h.click("monitor-interval-10"));
+    assert!(!h.shown("monitor-interval-10"));
+    assert_eq!(backend.requests(), count + 2);
     assert_eq!(h.read(|v| v.refresh_interval_ms()), 10000);
     assert!(h.click("monitor-pause"));
     h.pump();

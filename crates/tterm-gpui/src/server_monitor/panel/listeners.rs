@@ -6,13 +6,16 @@ use tterm_core::i18n::keys::server_monitor as k;
 use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_ui::tokens::gpui::hsla;
 
+use super::controls;
+
 impl ServerMonitorPanel<'_> {
     pub(super) fn listeners(
         &self,
         s: &ServerMetricsSnapshot,
         cx: &mut Context<ServerMonitorView>,
     ) -> AnyElement {
-        let colors = self.view.theme.colors;
+        let theme = self.view.theme;
+        let colors = theme.colors;
         let Some(items) = &s.diagnostics.listeners else {
             return self.empty_label(
                 cx,
@@ -27,45 +30,58 @@ impl ServerMonitorPanel<'_> {
             return self.empty_label(cx, k::EMPTY_PORTS);
         }
         let label = self.view.text(cx, k::FORWARD);
-        let mut table = div().text_size(px(12.)).pt(px(8.)).child(
-            div()
-                .text_size(px(11.))
-                .text_color(hsla(colors.muted_foreground, 1.))
-                .child(self.view.text(cx, k::PORT_LIMIT)),
-        );
+        let mut rows = div().flex().flex_col();
         for (i, endpoint) in items.iter().copied().enumerate() {
-            table = table.child(
+            rows = rows.child(
                 div()
+                    .id(("monitor-listener", i))
                     .flex()
                     .items_center()
                     .justify_between()
-                    .py(px(5.))
+                    .gap(px(8.0))
+                    .px(px(6.0))
+                    .py(px(3.0))
                     .border_b_1()
-                    .border_color(hsla(colors.border, 0.5))
-                    .child(div().min_w_0().truncate().child(endpoint.to_string()))
+                    .border_color(hsla(colors.border, 0.45))
+                    .hover(move |row| row.bg(hsla(colors.muted, 0.45)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(12.0))
+                            .child(endpoint.to_string()),
+                    )
                     .when_some(self.view.forward.clone(), |row, open| {
                         row.child(
-                            div()
-                                .id(("monitor-forward", i))
-                                .debug_selector(move || format!("monitor-forward-{i}"))
-                                .cursor_pointer()
-                                .px(px(8.))
-                                .py(px(3.))
-                                .rounded(px(4.))
-                                .hover(move |d| d.bg(hsla(colors.muted, 1.)))
-                                .text_color(hsla(colors.primary, 1.))
-                                .child(label.clone())
-                                .on_click(cx.listener(move |view, _, window, cx| {
+                            controls::action_chip(
+                                ("monitor-forward", i),
+                                format!("monitor-forward-{i}"),
+                                label.clone(),
+                                false,
+                                theme,
+                            )
+                            .on_click(cx.listener(
+                                move |view, _, window, cx| {
                                     let open = open.clone();
                                     let profile = view.target.connection.profile_id.clone();
                                     window.defer(cx, move |window, cx| {
                                         open(endpoint, profile, window, cx)
                                     });
-                                })),
+                                },
+                            )),
                         )
                     }),
             );
         }
-        table.into_any_element()
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(controls::section_header(
+                self.view.text(cx, k::PORT_LIMIT),
+                theme,
+            ))
+            .child(rows)
+            .into_any_element()
     }
 }

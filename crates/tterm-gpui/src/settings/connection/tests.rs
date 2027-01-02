@@ -591,6 +591,45 @@ fn the_last_visible_metric_cannot_be_turned_off(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn monitor_preset_and_metric_drag_save_independent_settings(cx: &mut TestAppContext) {
+    let writes = Arc::new(Mutex::new(Vec::new()));
+    let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));
+    let visual = show(cx, setting.clone());
+    open(visual, &setting);
+    let hit = |visual: &mut VisualTestContext, id: &'static str| {
+        visual.update(|window, cx| window.render_frame(cx));
+        visual
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center()
+    };
+    let left = gpui_kit::MouseButton::Left;
+    for id in ["settings-monitor-presets", "settings-monitor-presets-15"] {
+        let point = hit(visual, id);
+        visual.simulate_mouse_down(point, left, Default::default());
+        visual.simulate_mouse_up(point, left, Default::default());
+        visual.run_until_parked();
+    }
+    wait_for_save(visual, &setting);
+    visual.update(|_, cx| assert_eq!(saved(&setting, cx).monitor_refresh_interval_secs, 15));
+    let source = hit(visual, "metric-grip-cpu");
+    let target = hit(visual, "metric-grip-network");
+    visual.simulate_mouse_down(source, left, Default::default());
+    visual.simulate_mouse_move(target, Some(left), Default::default());
+    visual.simulate_mouse_up(target, left, Default::default());
+    wait_for_save(visual, &setting);
+    visual.update(|_, cx| {
+        let values = saved(&setting, cx);
+        assert_eq!(
+            values.monitor_visible_metrics,
+            stored(&["memory", "network", "cpu", "ip", "latency", "disk"])
+        );
+        assert_eq!(values.monitor_refresh_interval_secs, 15);
+    });
+    assert_eq!(writes.lock().unwrap().len(), 2);
+}
+
+#[gpui_kit::test]
 fn reordering_and_resetting_the_metrics_write_the_new_order(cx: &mut TestAppContext) {
     let writes = Arc::new(Mutex::new(Vec::new()));
     let (_runtime, setting) = editor(cx, english_config(), recording_writer(Arc::clone(&writes)));

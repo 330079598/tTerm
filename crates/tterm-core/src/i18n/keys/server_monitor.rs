@@ -6,6 +6,8 @@
 use super::super::translate::TranslationKey;
 
 translation_keys! {
+    LIVE => "serverMonitor.live",
+    PAUSED => "serverMonitor.paused",
     LIVE_CPU => "serverMonitor.liveCpu",
     LISTENERS => "serverMonitor.listeners",
     FORWARD => "serverMonitor.forward",

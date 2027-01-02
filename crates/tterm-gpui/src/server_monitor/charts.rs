@@ -77,6 +77,27 @@ pub fn cpu_sparkline(
     .into_any_element()
 }
 
+/// The overview has room for a full-width curve without the bottom bar's frame.
+pub(super) fn overview_curve(values: Vec<f64>, tint: Hsl) -> AnyElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let points = sparkline_points(&values, bounds);
+            match points.as_slice() {
+                [] => paint_placeholder(bounds, hsla(tint, 0.35), window),
+                [point] => paint_dot(*point, hsla(tint, 1.0), window),
+                _ => {
+                    paint_sparkline_area(&points, bounds, hsla(tint, 0.12), window);
+                    paint_curve(&points, px(1.5), hsla(tint, 1.0), window);
+                }
+            }
+        },
+    )
+    .w_full()
+    .h(px(28.0))
+    .into_any_element()
+}
+
 /// The shades one sparkline paints for its metric's severity.
 ///
 /// The bar's stylesheet recolours the chart's border, grid, fill and every

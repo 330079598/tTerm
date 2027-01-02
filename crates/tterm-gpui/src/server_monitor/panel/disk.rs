@@ -1,7 +1,7 @@
 //! The panel's filesystem cards.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, App, Context, FontWeight, div, px};
+use gpui_kit::{AnyElement, App, Context, FontWeight, Hsla, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::monitor::compute::{format_bytes, select_most_used_disk, usage_bar_severity};
 use tterm_core::monitor::types::{DiskMetrics, ServerMetricsSnapshot};
@@ -10,52 +10,67 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::{ServerMonitorView, rounded_percent};
+use super::controls;
 use super::{PANEL_DISK_ID, PANEL_DISK_LIST_ID, ServerMonitorPanel, kib_bytes};
 
-/// The widest the centred card grid may grow before the cards stop filling it.
-const DISK_LIST_MAX_WIDTH: f32 = 920.0;
-/// The narrowest a filesystem card may be.
-const DISK_CARD_MIN_WIDTH: f32 = 280.0;
+/// Prefer this width while still allowing one card to fit a narrow pane.
+const DISK_CARD_MIN_WIDTH: f32 = 260.0;
 /// The widest a filesystem card may be.
-const DISK_CARD_MAX_WIDTH: f32 = 300.0;
+const DISK_CARD_MAX_WIDTH: f32 = 360.0;
 
 impl ServerMonitorPanel<'_> {
     pub(super) fn io_summary(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
         let rate = self.view.state.io;
-        let colors = self.view.theme.colors;
+        let theme = self.view.theme;
+        let colors = theme.colors;
+        let muted = hsla(colors.muted_foreground, 1.0);
+        let foreground = hsla(colors.foreground, 1.0);
+        let item = |label: String, value: String, dot: Option<Hsla>| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .when_some(dot, |d, color| d.child(controls::color_dot(color)))
+                .child(div().text_color(muted).child(label))
+                .child(
+                    div()
+                        .font_weight(FontWeight(600.0))
+                        .text_color(foreground)
+                        .child(value),
+                )
+        };
         div()
             .id("monitor-io")
             .flex()
             .flex_wrap()
-            .gap(px(18.))
-            .text_size(px(12.))
-            .cursor_pointer()
-            .on_click(
-                cx.listener(|view, _, _, cx| view.set_active_tab(super::MonitorTab::Disk, cx)),
-            )
-            .child(div().text_color(hsla(colors.primary, 1.)).child(format!(
-                "{}  {}",
+            .items_center()
+            .gap(px(14.0))
+            .text_size(px(12.0))
+            .child(item(
                 self.view.text(cx, keys::server_monitor::READ),
-                super::format_rate(rate.map(|r| r.read))
-            )))
-            .child(div().text_color(hsla(colors.warning, 1.)).child(format!(
-                "{}  {}",
+                super::format_rate(rate.map(|r| r.read)),
+                Some(hsla(colors.primary, 1.0)),
+            ))
+            .child(item(
                 self.view.text(cx, keys::server_monitor::WRITE),
-                super::format_rate(rate.map(|r| r.write))
-            )))
-            .child(format!(
-                "IOPS  {}",
-                rate.map_or_else(|| "--".to_owned(), |r| format!("{:.1}", r.iops))
+                super::format_rate(rate.map(|r| r.write)),
+                Some(hsla(colors.warning, 1.0)),
             ))
-            .child(format!(
-                "Await  {}",
+            .child(item(
+                "IOPS".to_owned(),
+                rate.map_or_else(|| "--".to_owned(), |r| format!("{:.1}", r.iops)),
+                None,
+            ))
+            .child(item(
+                "Await".to_owned(),
                 rate.and_then(|r| r.await_ms)
-                    .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ms"))
+                    .map_or_else(|| "—".to_owned(), |v| format!("{v:.1} ms")),
+                None,
             ))
-            .child(format!(
-                "{}  {}",
+            .child(item(
                 self.view.text(cx, keys::server_monitor::BUSY),
-                rounded_percent(rate.and_then(|r| r.peak_util))
+                rounded_percent(rate.and_then(|r| r.peak_util)),
+                None,
             ))
             .into_any_element()
     }
@@ -65,16 +80,26 @@ impl ServerMonitorPanel<'_> {
         snapshot: &ServerMetricsSnapshot,
         cx: &mut Context<ServerMonitorView>,
     ) -> AnyElement {
+        let theme = self.view.theme;
         div()
             .flex()
             .flex_col()
-            .gap(px(12.))
+            .gap(px(10.0))
             .when(
                 snapshot
                     .kernel
                     .as_deref()
                     .is_some_and(|k| k.starts_with("Linux")),
-                |page| page.child(self.io_summary(cx)).child(self.trend(cx)),
+                |page| {
+                    page.child(
+                        controls::panel_card(theme)
+                            .flex()
+                            .flex_col()
+                            .gap(px(10.0))
+                            .child(self.io_summary(cx))
+                            .child(self.trend(cx)),
+                    )
+                },
             )
             .child(self.disk_body(snapshot, cx))
             .into_any_element()
@@ -105,10 +130,9 @@ impl ServerMonitorPanel<'_> {
             .debug_selector(|| PANEL_DISK_LIST_ID.to_string())
             .flex()
             .flex_wrap()
-            .justify_center()
+            .items_stretch()
             .gap(px(10.0))
-            .w_full()
-            .max_w(px(DISK_LIST_MAX_WIDTH));
+            .w_full();
         for disk in disks {
             let is_primary = primary.is_some_and(|primary| primary.mount == disk.mount);
             list = list.child(self.disk_card(theme, disk, is_primary, cx));
@@ -117,7 +141,8 @@ impl ServerMonitorPanel<'_> {
             .id(PANEL_DISK_ID)
             .debug_selector(|| PANEL_DISK_ID.to_string())
             .flex()
-            .justify_center()
+            .flex_col()
+            .w_full()
             .child(list)
             .into_any_element()
     }
@@ -191,18 +216,14 @@ impl ServerMonitorPanel<'_> {
             }
             value_row = value_row.child(item);
         }
-        div()
+        controls::panel_card(theme)
             .flex()
             .flex_col()
-            .gap(px(10.0))
-            .w(px(DISK_CARD_MIN_WIDTH))
-            .min_w(px(DISK_CARD_MIN_WIDTH))
+            .gap(px(9.0))
+            .flex_grow(1.0)
+            .flex_basis(px(DISK_CARD_MIN_WIDTH))
+            .min_w_0()
             .max_w(px(DISK_CARD_MAX_WIDTH))
-            .p(px(12.0))
-            .rounded(px(6.0))
-            .border(px(1.0))
-            .border_color(hsla(colors.border, 0.68))
-            .bg(hsla(colors.background, 0.48))
             .child(head)
             .child(super::super::charts::usage_bar(
                 Some(disk.used_percent),
@@ -233,19 +254,22 @@ impl ServerMonitorPanel<'_> {
                             let mount = disk.mount.clone();
                             let selector = format!("mount-{mount}");
                             row.child(
-                                div()
-                                    .debug_selector(move || selector.clone())
-                                    .id(gpui_kit::SharedString::from(format!("mount-{mount}")))
-                                    .cursor_pointer()
-                                    .text_color(hsla(colors.primary, 1.))
-                                    .child(self.view.text(cx, keys::server_monitor::SFTP_OPEN))
-                                    .on_click(cx.listener(move |view, _, window, cx| {
+                                controls::action_chip(
+                                    gpui_kit::SharedString::from(selector.clone()),
+                                    selector,
+                                    self.view.text(cx, keys::server_monitor::SFTP_OPEN),
+                                    true,
+                                    theme,
+                                )
+                                .on_click(cx.listener(
+                                    move |view, _, window, cx| {
                                         let open = open.clone();
                                         let path = mount.clone();
                                         view.restore_panel(window, cx);
                                         view.set_panel_expanded(false, cx);
                                         window.defer(cx, move |window, cx| open(path, window, cx));
-                                    })),
+                                    },
+                                )),
                             )
                         },
                     ),
@@ -259,8 +283,12 @@ impl ServerMonitorPanel<'_> {
         div()
             .flex_none()
             .px(px(5.0))
-            .py(px(2.0))
-            .text_size(px(9.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .h(px(20.0))
+            .text_size(px(11.0))
+            .line_height(px(14.0))
             .rounded(px(4.0))
             .border(px(1.0))
             .border_color(hsla(colors.primary, 0.32))

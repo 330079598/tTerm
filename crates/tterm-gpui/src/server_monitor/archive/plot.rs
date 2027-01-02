@@ -1,6 +1,7 @@
 //! Group narrow intervals by pixel, draw the full spread behind the mean,
 //! and never connect across an empty interval. Cache paths across mouse moves.
 use super::{Page, ServerMonitorView, k};
+use crate::server_monitor::panel::controls::{panel_card, segment_button, segment_track};
 use gpui_kit::prelude::*;
 use gpui_kit::{
     Bounds, Context, Div, MouseMoveEvent, Path, PathBuilder, Pixels, canvas, div, point, px,
@@ -41,15 +42,19 @@ fn position(page: &Page, stamp: i64) -> f32 {
     ((stamp - page.start) as f64 / (page.end - page.start) as f64).clamp(0., 1.) as f32
 }
 
+fn axis_maximum(page: &Page, metric: usize) -> f64 {
+    if matches!(metric, 0 | 1 | 7) {
+        100.
+    } else {
+        page.totals[metric].high.max(1.)
+    }
+}
+
 fn geometry(page: &Page, b: Bounds<Pixels>, metric: usize) -> Geometry {
     let mut spread = PathBuilder::stroke(px(1.4));
     let mut average = PathBuilder::stroke(px(2.));
     let width = f32::from(b.size.width).max(1.);
-    let maximum = if matches!(metric, 0 | 1 | 7) {
-        100.
-    } else {
-        page.totals[metric].high.max(1.)
-    };
+    let maximum = axis_maximum(page, metric);
     let y = |value: f64| {
         b.origin.y
             + px(2.)
@@ -97,8 +102,8 @@ fn geometry(page: &Page, b: Bounds<Pixels>, metric: usize) -> Geometry {
 
 impl ServerMonitorView {
     pub(super) fn archive_plot(&self, page: &Arc<Page>, cx: &mut Context<Self>) -> Div {
-        let mut metrics = div().flex().items_center().flex_wrap().gap(px(5.));
         let metric = self.archive.metric;
+        let mut metrics = segment_track(self.theme).self_start().max_w_full();
         for (i, key) in [
             k::TAB_CPU,
             k::TAB_MEMORY,
@@ -113,24 +118,26 @@ impl ServerMonitorView {
         .enumerate()
         {
             metrics = metrics.child(
-                div()
-                    .id(("archive-metric", i))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .cursor_pointer()
-                    .when(metric == i, |d| {
-                        d.text_color(hsla(self.theme.colors.primary, 1.))
-                    })
-                    .child(self.text(cx, key))
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        v.archive.metric = i;
-                        v.archive.screen.hovered = None;
-                        cx.notify();
-                    })),
+                segment_button(
+                    ("archive-metric", i),
+                    format!("archive-metric-{i}"),
+                    self.text(cx, key),
+                    metric == i,
+                    self.theme,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    v.archive.metric = i;
+                    v.archive.screen.hovered = None;
+                    cx.notify();
+                })),
             );
         }
         let colors = self.theme.colors;
-        let mut content = div().flex().flex_col().gap(px(6.)).child(metrics);
+        let mut content = panel_card(self.theme)
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(metrics);
         if page.totals[metric].count == 0 {
             return content.child(
                 div()
@@ -158,15 +165,42 @@ impl ServerMonitorView {
                 )
             },
         );
+        let maximum = axis_maximum(page, metric);
+        let axis = div()
+            .w(px(54.0))
+            .flex_none()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .pr(px(4.0))
+            .text_size(px(10.0))
+            .line_height(px(12.0))
+            .text_color(hsla(colors.muted_foreground, 1.0))
+            .children([maximum, maximum / 2.0, 0.0].map(|v| format(metric, v)));
         content = content
-            .child(summary)
-            .child(self.archive_canvas(page, metric, cx));
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(summary),
+            )
+            .child(
+                div().flex().gap(px(6.0)).child(axis).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(self.archive_canvas(page, metric, cx)),
+                ),
+            );
         content.child(
             div()
                 .flex()
                 .justify_between()
-                .text_size(px(11.))
-                .text_color(hsla(colors.muted_foreground, 1.))
+                .pl(px(60.0))
+                .text_size(px(11.0))
+                .text_color(hsla(colors.muted_foreground, 1.0))
                 .child(time(page.start, "%Y-%m-%d %H:%M"))
                 .child(time(page.end, "%Y-%m-%d %H:%M")),
         )
@@ -200,13 +234,17 @@ impl ServerMonitorView {
                     grid.move_to(point(b.origin.x, y));
                     grid.line_to(point(b.origin.x + b.size.width, y));
                 }
+                if let Ok(path) = grid.build() {
+                    window.paint_path(path, hsla(colors.border, 0.28));
+                }
                 if let Some(row) = hover.and_then(|i| data.rows.get(i)) {
                     let x = b.origin.x + b.size.width * position(&data, row.stamp + row.step / 2);
-                    grid.move_to(point(x, b.origin.y));
-                    grid.line_to(point(x, b.origin.y + b.size.height));
-                }
-                if let Ok(path) = grid.build() {
-                    window.paint_path(path, hsla(colors.border, 0.8));
+                    let mut crosshair = PathBuilder::stroke(px(1.));
+                    crosshair.move_to(point(x, b.origin.y));
+                    crosshair.line_to(point(x, b.origin.y + b.size.height));
+                    if let Ok(path) = crosshair.build() {
+                        window.paint_path(path, hsla(colors.foreground, 0.35));
+                    }
                 }
                 if let Some(g) = cached.as_ref() {
                     if let Some(path) = &g.spread {

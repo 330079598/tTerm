@@ -2,7 +2,9 @@
 
 use gpui_kit::base::Button;
 use gpui_kit::prelude::*;
-use gpui_kit::{App, ClickEvent, FontWeight, IntoElement, RenderOnce, Role, Window, div, px};
+use gpui_kit::{
+    App, ClickEvent, FontWeight, IntoElement, MouseButton, RenderOnce, Role, Window, div, px,
+};
 
 use crate::components::icons::icon;
 use crate::components::surface::{css_color, shadow_sm};
@@ -52,6 +54,7 @@ impl Segment {
 enum Size {
     Standard,
     Compact,
+    Toolbar,
 }
 
 /// A themed group of native buttons. Long groups wrap between buttons.
@@ -84,6 +87,14 @@ impl SegmentedControl {
         }
     }
 
+    /// Single-line page tabs for a scrollable toolbar that keeps focus on the workspace.
+    pub fn toolbar(id: &'static str, theme: Theme) -> Self {
+        Self {
+            size: Size::Toolbar,
+            ..Self::standard(id, theme, UiTypography::default())
+        }
+    }
+
     /// Lets ancestor dialogs defer their Enter shortcut to a focused option.
     pub fn has_focus(window: &Window) -> bool {
         window
@@ -107,6 +118,7 @@ impl SegmentedControl {
 impl RenderOnce for SegmentedControl {
     fn render(self, window: &mut Window, _: &mut App) -> impl IntoElement {
         let colors = self.theme.colors;
+        let toolbar = matches!(self.size, Size::Toolbar);
         let (metrics, height, padding, inset, radius, group_role, role) = match self.size {
             Size::Standard => {
                 // Leave room for longer labels beside the settings sidebar.
@@ -125,6 +137,15 @@ impl RenderOnce for SegmentedControl {
                     Role::Tab,
                 )
             }
+            Size::Toolbar => (
+                (px(12.0), px(16.0)),
+                28.0,
+                8.0,
+                2.0,
+                6.0,
+                Role::TabList,
+                Role::Tab,
+            ),
             Size::Compact => (
                 self.typography.xs(),
                 26.0,
@@ -144,9 +165,7 @@ impl RenderOnce for SegmentedControl {
             .key_context(KEY_CONTEXT)
             .flex()
             .flex_none()
-            .flex_wrap()
-            .self_start()
-            .max_w_full()
+            .when(!toolbar, |row| row.flex_wrap().self_start().max_w_full())
             .p(px(inset))
             .gap(px(2.0))
             .rounded(px(radius))
@@ -167,7 +186,11 @@ impl RenderOnce for SegmentedControl {
                 .accessibility_label(item.label.clone())
                 .disabled(item.disabled)
                 .flex_none()
-                .max_w_full()
+                .when(!toolbar, |b| b.max_w_full())
+                .when(toolbar, |b| {
+                    b.whitespace_nowrap()
+                        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+                })
                 .min_h(px(height))
                 .px(px(padding - 1.0))
                 .gap(px(4.0))

@@ -11,6 +11,7 @@ use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::{ServerMonitorView, rounded_percent};
+use super::controls;
 use super::{PANEL_MEMORY_ID, ServerMonitorPanel, kib_bytes};
 
 /// One memory or swap card's figures.
@@ -23,7 +24,6 @@ struct MemorySection {
     total_kib: u64,
     percent: Option<f64>,
     configured: bool,
-    leading_separator: bool,
 }
 
 impl ServerMonitorPanel<'_> {
@@ -44,7 +44,6 @@ impl ServerMonitorPanel<'_> {
             total_kib: memory.map_or(0, |memory| memory.total_kib),
             percent: memory.map(|memory| memory.used_percent),
             configured: memory.is_some(),
-            leading_separator: false,
         };
         let swap_configured = memory.is_some_and(|memory| memory.swap_total_kib > 0);
         let swap = MemorySection {
@@ -56,17 +55,16 @@ impl ServerMonitorPanel<'_> {
             total_kib: memory.map_or(0, |memory| memory.swap_total_kib),
             percent: swap_configured.then(|| memory.map_or(0.0, |memory| memory.swap_used_percent)),
             configured: swap_configured,
-            leading_separator: true,
         };
         let cards = div()
             .id(PANEL_MEMORY_ID)
             .debug_selector(|| PANEL_MEMORY_ID.to_string())
-            .grid()
-            .grid_cols(2)
-            .gap(px(0.0))
+            .flex()
+            .flex_wrap()
+            .gap(px(10.0))
             .child(self.memory_section(theme, &physical, cx))
             .child(self.memory_section(theme, &swap, cx));
-        let mut page = div().flex().flex_col().gap(px(12.)).child(cards);
+        let mut page = div().flex().flex_col().gap(px(10.)).child(cards);
         if let (Some(m), Some(parts)) = (memory, &snapshot.diagnostics.memory) {
             let cached = parts.cached.saturating_add(parts.reclaimable);
             let other = m
@@ -76,7 +74,7 @@ impl ServerMonitorPanel<'_> {
                 .saturating_sub(cached);
             let colors = theme.colors;
             let mut bar = div().flex().h(px(7.)).rounded(px(4.)).overflow_hidden();
-            let mut legend = div().flex().flex_wrap().gap(px(14.)).text_size(px(11.));
+            let mut legend = div().flex().flex_wrap().gap(px(14.)).text_size(px(12.));
             for (label, value, color) in [
                 (
                     self.view.text(cx, keys::server_monitor::OTHER),
@@ -105,14 +103,36 @@ impl ServerMonitorPanel<'_> {
                         .w(gpui_kit::relative(value as f32 / m.total_kib.max(1) as f32))
                         .bg(hsla(color, 1.)),
                 );
-                legend = legend.child(div().text_color(hsla(color, 1.)).child(format!(
-                    "{label}  {}",
-                    format_bytes(kib_bytes(value), false)
-                )));
+                legend = legend.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(controls::color_dot(hsla(color, 1.0)))
+                        .child(
+                            div()
+                                .text_color(hsla(colors.muted_foreground, 1.0))
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .font_weight(FontWeight(600.0))
+                                .text_color(hsla(colors.foreground, 1.0))
+                                .child(format_bytes(kib_bytes(value), false)),
+                        ),
+                );
             }
-            page = page.child(bar).child(legend);
+            page = page.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(bar)
+                    .child(legend),
+            );
         }
-        page.child(self.trend(cx)).into_any_element()
+        page.child(controls::panel_card(theme).child(self.trend(cx)))
+            .into_any_element()
     }
 
     /// One memory card's head, usage bar and three values.
@@ -147,24 +167,23 @@ impl ServerMonitorPanel<'_> {
         let mut value_row = div()
             .flex()
             .flex_wrap()
-            .gap(px(24.0))
+            .items_center()
+            .gap(px(12.0))
             .text_size(px(11.0))
             .text_color(hsla(colors.muted_foreground, 1.0));
         for (key, value) in values {
             value_row = value_row.child(self.value_label(cx, key, value));
         }
-        div()
+        controls::panel_card(theme)
             .debug_selector(move || debug_id.to_string())
+            .flex_basis(px(300.0))
+            .flex_grow(1.0)
+            .min_w_0()
             .flex()
             .flex_col()
             .justify_center()
-            .gap(px(14.0))
-            .px(px(24.0))
+            .gap(px(9.0))
             .min_h(px(88.))
-            .when(section.leading_separator, |card| {
-                card.border_l(px(1.0))
-                    .border_color(hsla(colors.border, 0.68))
-            })
             .child(
                 div()
                     .flex()
@@ -185,20 +204,23 @@ impl ServerMonitorPanel<'_> {
                     )
                     .child(
                         div()
-                            .text_size(px(20.0))
-                            .font_weight(FontWeight(700.0))
+                            .text_size(px(if section.configured { 20.0 } else { 12.0 }))
+                            .line_height(px(24.0))
+                            .font_weight(FontWeight(600.0))
                             // Only the usage bar carries the severity's shade;
                             // the figure stays in the foreground colour.
                             .text_color(hsla(colors.foreground, 1.0))
                             .child(percent_text),
                     ),
             )
-            .child(super::super::charts::usage_bar(
-                section.percent,
-                severity,
-                theme,
-            ))
-            .child(value_row)
+            .when(section.configured, |card| {
+                card.child(super::super::charts::usage_bar(
+                    section.percent,
+                    severity,
+                    theme,
+                ))
+                .child(value_row)
+            })
             .into_any_element()
     }
 }

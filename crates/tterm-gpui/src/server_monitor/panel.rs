@@ -13,12 +13,8 @@ use gpui_kit::{
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_core::monitor::compute::format_bytes;
-use tterm_ui::components::animated_icon::AnimatedIconExt as _;
-use tterm_ui::components::icons::{CHEVRON_DOWN, MAXIMIZE_2, MINIMIZE_2, icon};
 use tterm_ui::components::scrollbar::ScrollContainer;
-use tterm_ui::components::tabs::{self, TriggerState};
 use tterm_ui::tokens::gpui::hsla;
-use tterm_ui::tokens::theme::Theme;
 
 use super::ServerMonitorView;
 use crate::app_window::chrome::shell;
@@ -57,7 +53,7 @@ pub const PANEL_EMPTY_ID: &str = "server-monitor-panel-empty";
 /// One of the detail panel's tabs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum MonitorTab {
-    /// The six headline figures.
+    /// Host details and headline figures.
     #[default]
     Overview,
     /// Processor use over time.
@@ -114,9 +110,10 @@ impl MonitorTab {
 }
 
 /// The detail panel above the bar.
-mod controls;
+pub(super) mod controls;
 mod cpu;
 mod disk;
+mod header;
 mod listeners;
 mod memory;
 mod network;
@@ -178,130 +175,6 @@ impl ServerMonitorPanel<'_> {
             .is_some_and(|s| s.kernel.as_deref().is_some_and(|k| k.starts_with("Linux")))
     }
 
-    /// The tab list and the collapse button.
-    fn header(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
-        let theme = self.view.theme;
-        let colors = theme.colors;
-        let geometry = tabs::style(true);
-        let linux = self.is_linux();
-        let mut row = div().flex().items_center();
-        for tab in MonitorTab::ALL {
-            if tab == MonitorTab::Processes && !linux {
-                continue;
-            }
-            let active = self.view.active_tab == tab;
-            let label = self.view.text(cx, tab.label_key());
-            let owner = cx.weak_entity();
-            let trigger = tabs::trigger(
-                tab.debug_id(),
-                label,
-                TriggerState {
-                    active,
-                    ..TriggerState::default()
-                },
-                theme,
-                move |_, _, app| {
-                    let _ = owner.update(app, |view, cx| view.set_active_tab(tab, cx));
-                },
-            )
-            .geometry(geometry);
-            row = row.child(
-                div()
-                    .flex_none()
-                    .debug_selector(move || tab.debug_id().to_string())
-                    .child(trigger),
-            );
-        }
-        let list = tabs::list(theme, geometry, row);
-        div()
-            .id(PANEL_HEADER_ID)
-            .debug_selector(|| PANEL_HEADER_ID.to_string())
-            .flex_none()
-            .h(px(38.0))
-            .flex()
-            .items_center()
-            .justify_between()
-            .px(px(8.0))
-            .pt(px(5.0))
-            .border_b(px(1.0))
-            .border_color(hsla(colors.border, 0.72))
-            .bg(hsla(
-                colors.titlebar,
-                if self.view.window_blur { 0.45 } else { 1.0 },
-            ))
-            .child(
-                div()
-                    .flex_1()
-                    .id("monitor-tabs-scroll")
-                    .min_w_0()
-                    .overflow_x_scroll()
-                    .child(list),
-            )
-            .child(self.controls(cx))
-            .child(self.maximize_button(cx))
-            .child(self.collapse_button(cx))
-            .into_any_element()
-    }
-
-    fn maximize_button(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
-        let colors = self.view.theme.colors;
-        let (key, glyph) = if self.view.maximized {
-            (keys::server_monitor::RESTORE, MINIMIZE_2)
-        } else {
-            (keys::server_monitor::MAXIMIZE, MAXIMIZE_2)
-        };
-        div()
-            .id("monitor-maximize")
-            .debug_selector(|| "monitor-maximize".to_owned())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(28.))
-            .rounded(px(4.))
-            .cursor_pointer()
-            .role(Role::Button)
-            .aria_label(self.view.text(cx, key))
-            .hover(move |s| s.bg(hsla(colors.muted, 1.)))
-            .on_click(cx.listener(|view, _, window, cx| {
-                if view.maximized {
-                    view.restore_panel(window, cx);
-                } else {
-                    view.previous_focus = window.focused(cx).map(|h| h.downgrade());
-                    view.maximized = true;
-                    window.focus(&view.panel_focus, cx);
-                    cx.notify();
-                }
-            }))
-            .action_icon(glyph, hsla(colors.muted_foreground, 1.), 15.)
-            .into_any_element()
-    }
-
-    /// The small button that closes the panel.
-    fn collapse_button(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
-        let colors = self.view.theme.colors;
-        let label = self.view.text(cx, keys::server_monitor::COLLAPSE);
-        div()
-            .id(PANEL_COLLAPSE_ID)
-            .debug_selector(|| PANEL_COLLAPSE_ID.to_string())
-            .flex_none()
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(28.0))
-            .rounded(px(4.0))
-            .cursor_pointer()
-            .role(Role::Button)
-            .aria_label(label)
-            .hover(move |style| style.bg(hsla(colors.muted, 1.0)))
-            .on_click(cx.listener(|this, _, window, cx| {
-                this.restore_panel(window, cx);
-                this.set_panel_expanded(false, cx);
-            }))
-            .action_icon(CHEVRON_DOWN, hsla(colors.muted_foreground, 1.0), 15.0)
-            .into_any_element()
-    }
-
     /// The selected tab's body, which scrolls rather than clipping when the
     /// panel is dragged down to its shortest height.
     fn body(&self, cx: &mut Context<ServerMonitorView>) -> AnyElement {
@@ -314,7 +187,9 @@ impl ServerMonitorPanel<'_> {
             .flex_1()
             .min_h(px(0.0))
             .px(px(16.0))
-            .py(px(14.0));
+            .py(px(10.0))
+            .text_size(px(12.0))
+            .line_height(px(16.0));
         section = match self.view.active_tab {
             MonitorTab::Archive => section.child(self.view.archive_page(cx)),
             MonitorTab::Overview => section.child(self.overview(snapshot, cx)),
@@ -336,8 +211,10 @@ impl ServerMonitorPanel<'_> {
         let colors = self.view.theme.colors;
         div()
             .flex()
-            .gap(px(4.0))
-            .child(format!("{}:", self.view.text(cx, key)))
+            .min_w_0()
+            .items_center()
+            .gap(px(5.0))
+            .child(self.view.text(cx, key))
             .child(
                 div()
                     .min_w(px(0.0))
@@ -376,14 +253,15 @@ impl ServerMonitorPanel<'_> {
             .top(px(0.0))
             .left(px(0.0))
             .right(px(0.0))
-            .h(px(6.0))
+            .h(px(5.0))
             .flex()
+            .items_start()
             .justify_center()
             .cursor(CursorStyle::ResizeUpDown)
             .track_focus(&self.view.resize_focus)
             .role(Role::Button)
             .aria_label(label)
-            .hover(move |style| style.bg(hsla(colors.muted, 0.8)))
+            .hover(move |style| style.bg(hsla(colors.muted, 0.55)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, event: &gpui_kit::MouseDownEvent, window, cx| {
@@ -408,7 +286,7 @@ impl ServerMonitorPanel<'_> {
                     .w(px(36.0))
                     .h(px(2.0))
                     .rounded(px(2.0))
-                    .bg(hsla(colors.border, 1.0)),
+                    .bg(hsla(colors.border, 0.75)),
             )
             .into_any_element()
     }
@@ -477,54 +355,6 @@ impl ServerMonitorView {
             cx.notify();
         }
     }
-}
-
-/// One overview or network statistic.
-///
-/// `divider` draws the vertical rule the stylesheet puts between the cells of
-/// a row; the last cell of each row leaves it off.
-pub(super) fn stat_card(
-    theme: Theme,
-    debug_id: &'static str,
-    icon_data: &'static [u8],
-    label: String,
-    value: String,
-    divider: bool,
-) -> Div {
-    let colors = theme.colors;
-    div()
-        .debug_selector(move || debug_id.to_string())
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .px(px(16.0))
-        .py(px(10.0))
-        .when(divider, |card| {
-            card.border_r(px(1.0))
-                .border_color(hsla(colors.border, 0.5))
-        })
-        .child(icon(icon_data, hsla(colors.muted_foreground, 1.0), 15.0))
-        .child(
-            div()
-                .flex()
-                .min_w(px(0.0))
-                .flex_col()
-                .gap(px(3.0))
-                .child(
-                    div()
-                        .text_size(px(10.0))
-                        .text_color(hsla(colors.muted_foreground, 1.0))
-                        .truncate()
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight(600.0))
-                        .truncate()
-                        .child(value),
-                ),
-        )
 }
 
 /// A rate in the panel's `2.00 MB/s` style, or a dash.

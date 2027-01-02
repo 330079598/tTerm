@@ -457,7 +457,7 @@ impl ConnectionSetting {
 
     /// One numeric field: its unit label above the input, with the accepted
     /// range beside it the way the reference page prints it.
-    fn numeric_control(
+    pub(super) fn numeric_control(
         &self,
         field: NumericFieldId,
         values: &ConnectionValues,

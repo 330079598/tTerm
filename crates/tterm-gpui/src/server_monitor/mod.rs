@@ -43,6 +43,7 @@ enum NetworkMode {
 pub(crate) mod archive;
 pub mod bar;
 pub mod charts;
+pub(crate) mod interval;
 pub mod panel;
 pub mod state;
 #[cfg(test)]

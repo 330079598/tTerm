@@ -7,28 +7,34 @@
 //! the last selected metric cannot be turned off because the bar would show
 //! nothing, and Restore defaults writes the list the page starts from.
 
+use crate::server_monitor::interval::interval_menu;
+use gpui_kit::component::Disableable as _;
+use gpui_kit::component::button::{Button as MenuButton, ButtonVariants};
 use gpui_kit::prelude::*;
-use gpui_kit::{Context, Div, Role, Stateful, TestSupportExt as _, div, px};
+use gpui_kit::{
+    Context, Div, EntityId, Render, Role, Stateful, TestSupportExt as _, Window, div, px,
+};
 use tterm_core::config::connection_file::ConnectionSettingsEdit;
 use tterm_core::config::monitor_metrics::{
-    DEFAULT_MONITOR_VISIBLE_METRICS, MonitorMetricId, move_monitor_metric, toggle_monitor_metric,
+    DEFAULT_MONITOR_VISIBLE_METRICS, MonitorMetricId, move_monitor_metric, reorder_monitor_metrics,
+    toggle_monitor_metric,
 };
 use tterm_core::i18n::keys;
 use tterm_core::i18n::translate::TranslationKey;
 use tterm_ui::components::animated_icon::AnimatedIconExt as _;
 use tterm_ui::components::button::{ButtonSize, ButtonState, Variant, button};
 use tterm_ui::components::icons::{
-    ACTIVITY, ARROW_DOWN, ARROW_UP, CHECK, CLOCK_3, CPU, GAUGE, HARD_DRIVE, MEMORY_STICK, NETWORK,
-    ROTATE_CCW, icon,
+    ACTIVITY, ARROW_DOWN, ARROW_UP, CHECK, CHEVRON_DOWN, CLOCK_3, CPU, GAUGE, GRIP_VERTICAL,
+    HARD_DRIVE, MEMORY_STICK, NETWORK, ROTATE_CCW, SERVER, icon,
 };
 use tterm_ui::components::settings_layout::{
     SettingsRowSpec, SettingsSectionSpec, settings_row, settings_section,
 };
 use tterm_ui::tokens::gpui::hsla;
+use tterm_ui::tokens::theme::Theme;
 use tterm_ui::tokens::ui_scale::UiTypography;
 
 use super::numeric::NumericFieldId;
-use super::view::NumericRow;
 use super::{
     ConnectionSection, ConnectionSetting, ConnectionValues, MONITOR_INTERVAL_ROW_ID,
     MONITOR_METRICS_ROW_ID, MONITOR_SECTION_ID,
@@ -98,19 +104,52 @@ impl ConnectionSetting {
     ) -> impl IntoElement + use<> {
         let typography = self.typography(cx);
         let focus = self.focus_for(ConnectionSection::Monitor);
-        let interval = self.numeric_row(
-            NumericRow {
-                row_id: MONITOR_INTERVAL_ROW_ID,
-                field: NumericFieldId::MonitorRefreshInterval,
-                title: self.text(cx, keys::CONNECTION_MONITOR_INTERVAL),
-                description: self.text(cx, keys::CONNECTION_MONITOR_INTERVAL_DESC),
-                unit: self.text(cx, keys::CONNECTION_MONITOR_SECONDS),
-                range: self.text(cx, keys::connection::MONITOR_REFRESH_INTERVAL_RANGE),
-                focus: &focus,
+        let id = "settings-monitor-presets";
+        let trigger = MenuButton::new(id)
+            .ghost()
+            .disabled(self.saving)
+            .size(px(28.0))
+            .px(px(0.0))
+            .accessibility_label(self.text(cx, keys::server_monitor::INTERVAL))
+            .child(icon(
+                CHEVRON_DOWN,
+                hsla(self.theme.colors.muted_foreground, 1.0),
+                16.0,
+            ));
+        let presets = interval_menu(
+            id,
+            trigger,
+            u64::from(values.monitor_refresh_interval_secs),
+            cx,
+            |this, seconds, cx| {
+                if u64::from(this.values(cx).monitor_refresh_interval_secs) != seconds {
+                    this.save_edit(
+                        NumericFieldId::MonitorRefreshInterval.edit(seconds as u32),
+                        cx,
+                    );
+                }
             },
-            values,
-            typography,
         );
+        let control = self
+            .numeric_control(
+                NumericFieldId::MonitorRefreshInterval,
+                values,
+                &self.text(cx, keys::CONNECTION_MONITOR_SECONDS),
+                &self.text(cx, keys::connection::MONITOR_REFRESH_INTERVAL_RANGE),
+                typography,
+                &focus,
+            )
+            .child(div().pb(px(2.0)).child(presets));
+        let interval = settings_row(SettingsRowSpec {
+            id: MONITOR_INTERVAL_ROW_ID,
+            title: self.text(cx, keys::CONNECTION_MONITOR_INTERVAL),
+            description: Some(self.text(cx, keys::CONNECTION_MONITOR_INTERVAL_DESC)),
+            icon: None,
+            action: Some(control.into_any_element()),
+            body: None,
+            theme: self.theme,
+            typography,
+        });
         let metrics = self.metrics_row(values, typography, cx);
         settings_section(
             SettingsSectionSpec {
@@ -133,35 +172,73 @@ impl ConnectionSetting {
         typography: UiTypography,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let preview = self.metrics_preview(values, typography, cx);
         let list = self.metrics_list(values, typography, cx);
         let reset = self.reset_button(values, cx);
         let body = div()
-            .w(px(LIST_WIDTH))
+            .w_full()
+            .max_w(px(LIST_WIDTH))
             .flex()
             .flex_col()
-            .gap(px(12.0))
-            .child(list)
-            .child(reset);
+            .gap(px(8.0))
+            .child(preview)
+            .child(list);
         settings_row(SettingsRowSpec {
             id: MONITOR_METRICS_ROW_ID,
             title: self.text(cx, keys::CONNECTION_MONITOR_METRICS),
-            // The shared description still tells the reader to drag, and this
-            // list reorders with the arrow buttons, so the row names those
-            // buttons instead of promising a gesture it does not offer.
-            description: Some(self.reorder_hint(cx)),
+            description: Some(self.text(cx, keys::CONNECTION_MONITOR_METRICS_DESC)),
             icon: None,
-            action: None,
+            action: Some(reset.into_any_element()),
             body: Some(body.into_any_element()),
             theme: self.theme,
             typography,
         })
     }
 
-    /// The translated names of the two arrow buttons, used as the row's hint.
-    fn reorder_hint(&self, cx: &Context<Self>) -> String {
-        let up = self.text(cx, keys::highlight::MOVE_UP);
-        let down = self.text(cx, keys::highlight::MOVE_DOWN);
-        format!("{up} / {down}")
+    /// A miniature of the status-bar strip showing the current metric order.
+    fn metrics_preview(
+        &self,
+        values: &ConnectionValues,
+        typography: UiTypography,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let colors = self.theme.colors;
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(6.0))
+            .border_1()
+            .border_color(hsla(colors.border, 0.65))
+            .bg(hsla(colors.titlebar, 1.0))
+            .text_size(typography.px(11.0))
+            .line_height(px(14.0))
+            .text_color(hsla(colors.muted_foreground, 1.0))
+            .child(icon(SERVER, hsla(colors.muted_foreground, 1.0), 13.0));
+        for metric in &values.monitor_visible_metrics {
+            let metric = *metric;
+            bar = bar.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .px(px(5.0))
+                    .h(px(20.0))
+                    .rounded(px(4.0))
+                    .bg(hsla(colors.muted, 0.35))
+                    .child(icon(
+                        metric_glyph(metric),
+                        hsla(colors.muted_foreground, 1.0),
+                        12.0,
+                    ))
+                    .child(self.metric_text(cx, metric)),
+            );
+        }
+        bar
     }
 
     /// Every metric, the selected ones first in their saved order.
@@ -182,7 +259,7 @@ impl ConnectionSetting {
             .debug_selector(|| LIST_ID.to_string())
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(2.0))
             .role(Role::List);
         for metric in ordered {
             let checked = selected.contains(&metric);
@@ -209,18 +286,53 @@ impl ConnectionSetting {
         let label = self.text(cx, metric_label_key(metric));
         let last_selected = checked && selected_count <= 1;
         let checkbox = self.metric_checkbox(metric, checked, last_selected, &label, cx);
+        let draggable = checked && selected_count > 1 && !self.saving;
+        let grip = div()
+            .id(format!("metric-grip-{}", metric.as_str()))
+            .debug_selector(move || format!("metric-grip-{}", metric.as_str()))
+            .size(px(24.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .when(draggable, |grip| {
+                let theme = self.theme;
+                let title = label.clone();
+                grip.cursor_grab()
+                    .child(icon(
+                        GRIP_VERTICAL,
+                        hsla(colors.muted_foreground, 1.0),
+                        14.0,
+                    ))
+                    .on_drag(
+                        MetricDrag {
+                            owner: cx.entity_id(),
+                            metric,
+                        },
+                        move |_, _, _, cx| {
+                            cx.new(|_| MetricPreview {
+                                title: title.clone(),
+                                theme,
+                            })
+                        },
+                    )
+            });
         let mut row = div()
             .id(format!("{LIST_ID}-{}-row", metric.as_str()))
+            .debug_selector(move || format!("{LIST_ID}-{}-row", metric.as_str()))
             .flex()
             .items_center()
             .gap(px(8.0))
             .rounded(px(6.0))
             .border(px(1.0))
-            .border_color(hsla(colors.border, 1.0))
-            .bg(hsla(colors.background, 1.0))
-            .px(px(8.0))
-            .py(px(6.0))
+            .border_color(hsla(colors.border, 0.0))
+            .px(px(6.0))
+            .py(px(3.0))
+            .min_h(px(36.0))
             .role(Role::ListItem)
+            .when(!checked, |row| row.opacity(0.62))
+            .when(checked, |row| row.bg(hsla(colors.muted, 0.22)))
+            .child(grip)
             .child(checkbox)
             .action_icon_if(
                 !self.saving,
@@ -243,6 +355,29 @@ impl ConnectionSetting {
                     }))
                     .child(label),
             );
+        if draggable {
+            let owner = cx.entity_id();
+            row = row
+                .drag_over::<MetricDrag>(move |s, drag, _, _| {
+                    if drag.owner == owner && drag.metric != metric {
+                        s.border_color(hsla(colors.primary, 0.65))
+                            .bg(hsla(colors.primary, 0.1))
+                    } else {
+                        s
+                    }
+                })
+                .on_drop(cx.listener(move |this, drag: &MetricDrag, _, cx| {
+                    if drag.owner != cx.entity_id() || this.saving {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    let current = this.values(cx).monitor_visible_metrics;
+                    let next = reorder_monitor_metrics(&current, drag.metric, metric);
+                    if current != next {
+                        this.save_metrics(next, cx);
+                    }
+                }));
+        }
         if let Some(index) = index {
             row = row
                 .child(self.move_button(metric, -1, index == 0, typography, MetricMove::Up, cx))
@@ -322,8 +457,6 @@ impl ConnectionSetting {
             MetricMove::Down => (down_id(metric), ARROW_DOWN),
         };
         let label = self.metric_text(cx, metric);
-        // The reference page drags, but this list moves with arrow buttons, so
-        // each button names its own direction instead of both saying "drag".
         let direction_label = match direction {
             MetricMove::Up => self.text(cx, keys::highlight::MOVE_UP),
             MetricMove::Down => self.text(cx, keys::highlight::MOVE_DOWN),
@@ -342,6 +475,7 @@ impl ConnectionSetting {
             self.theme,
         )
         .debug_selector(move || selector.clone())
+        .size(px(28.0))
         .role(Role::Button)
         .aria_label(aria)
         .when(!disabled, |view| {
@@ -389,6 +523,9 @@ impl ConnectionSetting {
             self.theme,
         )
         .debug_selector(|| RESET_ID.to_string())
+        .h(px(28.0))
+        .line_height(px(16.0))
+        .gap(px(6.0))
         .role(Role::Button)
         .aria_label(label.clone())
         .action_icon_if(
@@ -489,4 +626,33 @@ impl ConnectionSetting {
 enum MetricMove {
     Up,
     Down,
+}
+
+/// A drop is valid only in the same settings editor that started the drag.
+#[derive(Clone, Debug)]
+struct MetricDrag {
+    owner: EntityId,
+    metric: MonitorMetricId,
+}
+
+struct MetricPreview {
+    title: String,
+    theme: Theme,
+}
+
+impl Render for MetricPreview {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let colors = self.theme.colors;
+        div()
+            .px(px(10.0))
+            .py(px(6.0))
+            .rounded(px(5.0))
+            .border_1()
+            .border_color(hsla(colors.border, 1.0))
+            .bg(hsla(colors.card, 1.0))
+            .text_color(hsla(colors.card_foreground, 1.0))
+            .text_size(px(12.0))
+            .line_height(px(16.0))
+            .child(self.title.clone())
+    }
 }

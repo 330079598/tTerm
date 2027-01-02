@@ -2446,6 +2446,8 @@
     "archiveRoot": "Root disk",
     "archiveFrom": "From",
     "archiveTo": "Until (exclusive)",
+    "live": "Live",
+    "paused": "Paused",
     "liveCpu": "CPU · live",
     "listeners": "TCP listeners",
     "forward": "Forward port",

@@ -1,15 +1,15 @@
 //! The panel's throughput chart and interface counters.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, div, px};
+use gpui_kit::{AnyElement, Context, Div, FontWeight, div, px};
 use tterm_core::i18n::keys;
 use tterm_core::monitor::types::ServerMetricsSnapshot;
-use tterm_ui::components::icons::{DOWNLOAD, NETWORK, UPLOAD};
-use tterm_ui::tokens::color::Hsl;
+use tterm_ui::components::icons::{DOWNLOAD, NETWORK, UPLOAD, icon};
 use tterm_ui::tokens::gpui::hsla;
 
 use super::super::{NetworkMode, ServerMonitorView};
-use super::{PANEL_NETWORK_ID, ServerMonitorPanel, format_rate, format_total, stat_card};
+use super::controls;
+use super::{PANEL_NETWORK_ID, ServerMonitorPanel, format_rate, format_total};
 
 impl ServerMonitorPanel<'_> {
     fn interfaces(
@@ -17,10 +17,11 @@ impl ServerMonitorPanel<'_> {
         snapshot: &ServerMetricsSnapshot,
         cx: &mut Context<ServerMonitorView>,
     ) -> AnyElement {
-        let colors = self.view.theme.colors;
+        let theme = self.view.theme;
         let mut row = div()
             .id("monitor-nics")
             .flex()
+            .items_center()
             .overflow_x_scroll()
             .min_w_0()
             .gap(px(5.));
@@ -39,15 +40,7 @@ impl ServerMonitorPanel<'_> {
                 .clone()
                 .unwrap_or_else(|| self.view.text(cx, keys::server_monitor::AUTO));
             row = row.child(
-                div()
-                    .id(("nic", i))
-                    .flex_none()
-                    .px(px(6.))
-                    .py(px(3.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .when(active, |s| s.bg(hsla(colors.muted, 1.)))
-                    .child(label)
+                controls::action_chip(("nic", i), format!("nic-{i}"), label, active, theme)
                     .on_click(cx.listener(move |v, _, _, cx| {
                         if v.state.interface == name {
                             return;
@@ -94,14 +87,9 @@ impl ServerMonitorPanel<'_> {
         snapshot: &ServerMetricsSnapshot,
         cx: &mut Context<ServerMonitorView>,
     ) -> AnyElement {
-        let colors = self.view.theme.colors;
+        let theme = self.view.theme;
         let mode = self.view.network_mode;
-        let mut switch = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.))
-            .text_size(px(11.));
+        let mut track = controls::segment_track(theme);
         for (choice, key) in [
             (NetworkMode::Traffic, keys::server_monitor::TAB_NETWORK),
             (NetworkMode::Latency, keys::server_monitor::CHANNEL),
@@ -122,36 +110,38 @@ impl ServerMonitorPanel<'_> {
                     tterm_core::monitor::compute::format_latency(snapshot.network_latency_ms)
                 ));
             }
-            switch = switch.child(
-                div()
-                    .id(("monitor-net-mode", choice as usize))
-                    .debug_selector(move || format!("monitor-net-{}", choice as usize))
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .when(choice == mode, |s| {
-                        s.bg(hsla(colors.primary, 0.14))
-                            .text_color(hsla(colors.primary, 1.))
-                    })
-                    .child(label)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if v.network_mode == choice {
-                            return;
-                        }
-                        v.network_mode = choice;
-                        if choice != NetworkMode::Latency {
-                            v.request_details(cx);
-                        }
-                        v.hover_sample = None;
-                        cx.notify();
-                    })),
+            track = track.child(
+                controls::segment_button(
+                    ("monitor-net-mode", choice as usize),
+                    format!("monitor-net-{}", choice as usize),
+                    label,
+                    choice == mode,
+                    theme,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if v.network_mode == choice {
+                        return;
+                    }
+                    v.network_mode = choice;
+                    if choice != NetworkMode::Latency {
+                        v.request_details(cx);
+                    }
+                    v.hover_sample = None;
+                    cx.notify();
+                })),
             );
         }
+        let mut bar = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(track);
         if mode == NetworkMode::Traffic && !snapshot.diagnostics.interfaces.is_empty() {
-            switch = switch.child(self.interfaces(snapshot, cx));
+            bar = bar.child(self.interfaces(snapshot, cx));
         }
-        switch.into_any_element()
+        bar.into_any_element()
     }
 
     /// Throughput, its chart and the interface's counters.
@@ -162,77 +152,28 @@ impl ServerMonitorPanel<'_> {
     ) -> AnyElement {
         let theme = self.view.theme;
         let colors = theme.colors;
-        let rate = self.view.state.network_rate;
         let network = snapshot.network.as_ref();
         let switch = self.network_controls(snapshot, cx);
         if self.view.network_mode == NetworkMode::Listeners {
             return div()
                 .id(PANEL_NETWORK_ID)
                 .debug_selector(|| PANEL_NETWORK_ID.to_string())
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .w_full()
                 .child(switch)
                 .child(self.listeners(snapshot, cx))
                 .into_any_element();
         }
         let chart = self.trend(cx);
         let latency = self.view.network_mode == NetworkMode::Latency;
-        let summary = div()
-            .grid()
-            .grid_cols(2)
-            .gap(px(8.0))
-            .w(px(260.0))
-            .child(stat_card(
-                theme,
-                "server-monitor-network-download",
-                DOWNLOAD,
-                self.view.text(cx, keys::server_monitor::DOWNLOAD),
-                format_rate(rate.map(|rate| rate.received_bytes_per_second)),
-                false,
-            ))
-            .child(stat_card(
-                theme,
-                "server-monitor-network-upload",
-                UPLOAD,
-                self.view.text(cx, keys::server_monitor::UPLOAD),
-                format_rate(rate.map(|rate| rate.transmitted_bytes_per_second)),
-                false,
-            ))
-            .child(
-                // The interface name is long more often than not, so it takes
-                // the whole row under the two rates.
-                stat_card(
-                    theme,
-                    "server-monitor-network-interface",
-                    NETWORK,
-                    self.view.text(cx, keys::server_monitor::INTERFACE),
-                    network
-                        .map(|network| network.interface.clone())
-                        .unwrap_or_else(|| "--".to_owned()),
-                    false,
-                )
-                .col_span(2),
-            );
-        let legend = div()
-            .flex()
-            .justify_end()
-            .gap(px(16.0))
-            .text_size(px(10.0))
-            .text_color(hsla(colors.muted_foreground, 1.0))
-            .child(legend_item(
-                colors.primary,
-                self.view.text(cx, keys::server_monitor::DOWNLOAD),
-            ))
-            .child(legend_item(
-                colors.warning,
-                self.view.text(cx, keys::server_monitor::UPLOAD),
-            ));
         let totals = div()
             .flex()
             .flex_wrap()
-            .gap(px(24.0))
-            .pt(px(8.0))
-            .border_t(px(1.0))
-            .border_color(hsla(colors.border, 0.64))
-            .text_size(px(11.0))
+            .items_center()
+            .gap(px(18.0))
+            .text_size(px(12.0))
             .text_color(hsla(colors.muted_foreground, 1.0))
             .child(self.value_label(
                 cx,
@@ -276,39 +217,71 @@ impl ServerMonitorPanel<'_> {
             .gap(px(8.0))
             .w_full()
             .child(switch)
-            .child(
-                div()
-                    .flex()
-                    .min_h(px(0.0))
-                    .items_center()
-                    .gap(px(24.0))
-                    .when(!latency, |d| d.child(summary))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .child(chart)
-                            .when(!latency, |d| d.child(legend)),
-                    ),
-            )
+            .when(!latency, |d| d.child(self.traffic_summary(snapshot, cx)))
+            .child(controls::panel_card(theme).child(chart))
             .when(!latency, |d| d.child(totals))
             .into_any_element()
     }
-}
 
-/// One chart legend entry: a short line in the series' colour and its label.
-fn legend_item(color: Hsl, label: String) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(5.0))
-        .child(
-            div()
-                .w(px(14.0))
-                .h(px(2.0))
-                .rounded(px(1.0))
-                .bg(hsla(color, 1.0)),
-        )
-        .child(label)
-        .into_any_element()
+    /// The rate icons double as the legend, leaving the full width for the plot.
+    fn traffic_summary(
+        &self,
+        snapshot: &ServerMetricsSnapshot,
+        cx: &mut Context<ServerMonitorView>,
+    ) -> Div {
+        let colors = self.view.theme.colors;
+        let rate = self.view.state.network_rate;
+        let mut row = div().flex().flex_wrap().items_center().gap(px(18.0));
+        for (id, glyph, key, tint, value) in [
+            (
+                "server-monitor-network-download",
+                DOWNLOAD,
+                keys::server_monitor::DOWNLOAD,
+                colors.primary,
+                format_rate(rate.map(|r| r.received_bytes_per_second)),
+            ),
+            (
+                "server-monitor-network-upload",
+                UPLOAD,
+                keys::server_monitor::UPLOAD,
+                colors.warning,
+                format_rate(rate.map(|r| r.transmitted_bytes_per_second)),
+            ),
+            (
+                "server-monitor-network-interface",
+                NETWORK,
+                keys::server_monitor::INTERFACE,
+                colors.muted_foreground,
+                snapshot
+                    .network
+                    .as_ref()
+                    .map_or_else(|| "--".to_owned(), |n| n.interface.clone()),
+            ),
+        ] {
+            row = row.child(
+                div()
+                    .debug_selector(move || id.to_owned())
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(icon(glyph, hsla(tint, 1.0), 16.0))
+                    .child(
+                        div()
+                            .text_color(hsla(colors.muted_foreground, 1.0))
+                            .child(self.view.text(cx, key)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(14.0))
+                            .line_height(px(20.0))
+                            .font_weight(FontWeight(600.0))
+                            .child(value),
+                    ),
+            );
+        }
+        row
+    }
 }

@@ -1,34 +1,13 @@
 use super::{Change, Range, ServerMonitorView, k};
+use crate::server_monitor::panel::controls::{
+    action_chip, destructive_chip, panel_card, segment_button, segment_track,
+};
 use gpui_kit::component::input::Input;
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Context, Div, Role, Stateful, div, px};
+use gpui_kit::{AnyElement, Context, Div, div, px};
 use tterm_ui::tokens::gpui::hsla;
 
-fn row() -> Div {
-    div().flex().items_center().flex_wrap().gap(px(5.))
-}
-
 impl ServerMonitorView {
-    fn chip(&self, id: &'static str, label: impl Into<String>, active: bool) -> Stateful<Div> {
-        let colors = self.theme.colors;
-        let label = label.into();
-        div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .role(Role::Button)
-            .aria_label(label.clone())
-            .cursor_pointer()
-            .px(px(7.))
-            .py(px(3.))
-            .rounded(px(4.))
-            .hover(move |d| d.bg(hsla(colors.muted, 1.)))
-            .when(active, |d| {
-                d.bg(hsla(colors.primary, 0.14))
-                    .text_color(hsla(colors.primary, 1.))
-            })
-            .child(label)
-    }
-
     pub(in crate::server_monitor) fn archive_page(&self, cx: &mut Context<Self>) -> AnyElement {
         let colors = self.theme.colors;
         let screen = &self.archive.screen;
@@ -37,79 +16,86 @@ impl ServerMonitorView {
             .debug_selector(|| "monitor-history".into())
             .flex()
             .flex_col()
-            .gap(px(9.))
+            .gap(px(10.))
             .text_size(px(12.));
-        let mut ranges = row();
-        for (id, hours, label) in [
-            ("archive-1h", 1, "1h"),
-            ("archive-6h", 6, "6h"),
-            ("archive-24h", 24, "24h"),
-            ("archive-7d", 168, "7d"),
-            ("archive-30d", 720, "30d"),
-        ] {
-            let range = Range::Hours(hours);
-            ranges = ranges.child(
-                self.chip(id, label, self.archive.range == range)
-                    .on_click(cx.listener(move |v, _, _, cx| v.set_archive_range(range, cx))),
-            );
-        }
-        ranges = ranges
-            .child(
-                self.chip(
-                    "archive-custom",
-                    self.text(cx, k::CUSTOM),
-                    screen.inputs.is_some() || matches!(self.archive.range, Range::Custom(..)),
-                )
-                .on_click(cx.listener(|v, _, window, cx| v.edit_range(window, cx))),
-            )
-            .child(
-                self.chip("archive-refresh", self.text(cx, k::REFRESH), false)
-                    .on_click(cx.listener(|v, _, _, cx| v.load_archive(Change::Read, cx))),
-            );
-        if screen.page.as_ref().is_some_and(|p| !p.rows.is_empty()) {
-            ranges = ranges.child(
-                self.chip("archive-export", self.text(cx, k::EXPORT_CSV), false)
-                    .on_click(cx.listener(|v, _, _, cx| v.export_archive(cx))),
-            );
-        }
-        body = body.child(ranges);
+        body = body.child(self.archive_toolbar(cx));
         if let Some(fields) = &screen.inputs {
-            let mut editor = row();
+            let mut editor = div().flex().flex_wrap().items_center().gap(px(8.0));
             for (field, key) in fields.iter().zip([k::ARCHIVE_FROM, k::ARCHIVE_TO]) {
-                editor = editor.child(self.text(cx, key)).child(
+                editor = editor.child(
                     div()
-                        .w(px(168.))
-                        .child(Input::new(field).text_size(px(12.))),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_color(hsla(colors.muted_foreground, 1.0))
+                                .child(self.text(cx, key)),
+                        )
+                        .child(
+                            div()
+                                .w(px(168.0))
+                                .child(Input::new(field).text_size(px(12.))),
+                        ),
                 );
             }
-            body = body.child(
-                editor
-                    .child(
-                        self.chip("archive-apply", self.text(cx, k::APPLY_RANGE), true)
-                            .on_click(cx.listener(|v, _, _, cx| v.custom_range(cx))),
+            editor = editor
+                .child(
+                    action_chip(
+                        "archive-apply",
+                        "archive-apply".to_owned(),
+                        self.text(cx, k::APPLY_RANGE),
+                        true,
+                        self.theme,
                     )
-                    .child(self.cancel_history(cx)),
-            );
+                    .on_click(cx.listener(|v, _, _, cx| v.custom_range(cx))),
+                )
+                .child(self.cancel_history(cx));
+            body = body.child(editor);
         }
         if let Some(error) = &screen.error {
             body = body.child(
                 div()
-                    .text_color(hsla(colors.destructive, 1.))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(hsla(colors.destructive, 0.1))
+                    .text_color(hsla(colors.destructive, 1.0))
                     .child(error.clone()),
             );
         }
         if self.archive.dropped {
             body = body.child(
                 div()
-                    .text_color(hsla(colors.warning, 1.))
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(hsla(colors.warning, 0.12))
+                    .text_color(hsla(colors.warning, 1.0))
                     .child(self.text(cx, k::GAPS)),
             );
         }
         if screen.request.is_some() && screen.page.is_none() {
-            body = body.child(self.text(cx, k::LOADING));
+            body = body.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(hsla(colors.muted, 0.35))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(self.text(cx, k::LOADING)),
+            );
         }
         if screen.exported {
-            body = body.child(self.text(cx, k::EXPORTED));
+            body = body.child(
+                div()
+                    .px(px(10.0))
+                    .py(px(6.0))
+                    .rounded(px(6.0))
+                    .bg(hsla(colors.primary, 0.1))
+                    .text_color(hsla(colors.primary, 1.0))
+                    .child(self.text(cx, k::EXPORTED)),
+            );
         }
         if let Some(page) = &screen.page {
             body = body
@@ -125,15 +111,85 @@ impl ServerMonitorView {
         body.into_any_element()
     }
 
+    fn archive_toolbar(&self, cx: &mut Context<Self>) -> Div {
+        let screen = &self.archive.screen;
+        let mut range_track = segment_track(self.theme);
+        for (id, hours, label) in [
+            ("archive-1h", 1, "1h"),
+            ("archive-6h", 6, "6h"),
+            ("archive-24h", 24, "24h"),
+            ("archive-7d", 168, "7d"),
+            ("archive-30d", 720, "30d"),
+        ] {
+            let range = Range::Hours(hours);
+            range_track = range_track.child(
+                segment_button(
+                    id,
+                    id.to_owned(),
+                    label.to_owned(),
+                    self.archive.range == range,
+                    self.theme,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| v.set_archive_range(range, cx))),
+            );
+        }
+        range_track = range_track.child(
+            segment_button(
+                "archive-custom",
+                "archive-custom".to_owned(),
+                self.text(cx, k::CUSTOM),
+                screen.inputs.is_some() || matches!(self.archive.range, Range::Custom(..)),
+                self.theme,
+            )
+            .on_click(cx.listener(|v, _, window, cx| v.edit_range(window, cx))),
+        );
+        let mut actions = div().flex().items_center().gap(px(6.0)).child(
+            action_chip(
+                "archive-refresh",
+                "archive-refresh".to_owned(),
+                self.text(cx, k::REFRESH),
+                false,
+                self.theme,
+            )
+            .on_click(cx.listener(|v, _, _, cx| v.load_archive(Change::Read, cx))),
+        );
+        if screen.page.as_ref().is_some_and(|p| !p.rows.is_empty()) {
+            actions = actions.child(
+                action_chip(
+                    "archive-export",
+                    "archive-export".to_owned(),
+                    self.text(cx, k::EXPORT_CSV),
+                    false,
+                    self.theme,
+                )
+                .on_click(cx.listener(|v, _, _, cx| v.export_archive(cx))),
+            );
+        }
+        div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(range_track)
+            .child(actions)
+    }
+
     fn cancel_history(&self, cx: &mut Context<Self>) -> AnyElement {
-        self.chip("archive-cancel", self.text(cx, k::CANCEL), false)
-            .on_click(cx.listener(|v, _, _, cx| {
-                v.archive.screen.inputs = None;
-                v.archive.screen.confirm = None;
-                v.archive.screen.error = None;
-                cx.notify();
-            }))
-            .into_any_element()
+        action_chip(
+            "archive-cancel",
+            "archive-cancel".to_owned(),
+            self.text(cx, k::CANCEL),
+            false,
+            self.theme,
+        )
+        .on_click(cx.listener(|v, _, _, cx| {
+            v.archive.screen.inputs = None;
+            v.archive.screen.confirm = None;
+            v.archive.screen.error = None;
+            cx.notify();
+        }))
+        .into_any_element()
     }
 
     fn archive_options(
@@ -142,53 +198,115 @@ impl ServerMonitorView {
         cx: &mut Context<Self>,
     ) -> Div {
         let screen = &self.archive.screen;
+        let colors = self.theme.colors;
         if let Some(change) = screen.confirm {
             let key = if matches!(change, Change::Clear) {
                 k::CONFIRM_CLEAR
             } else {
                 k::CONFIRM_KEEP
             };
-            return row()
-                .child(self.text(cx, key))
+            return panel_card(self.theme)
+                .py(px(8.0))
+                .px(px(12.0))
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
                 .child(
-                    self.chip("archive-confirm", self.text(cx, k::CONFIRM), false)
-                        .text_color(hsla(self.theme.colors.destructive, 1.))
-                        .on_click(cx.listener(move |v, _, _, cx| v.load_archive(change, cx))),
+                    div()
+                        .text_color(hsla(colors.warning, 1.0))
+                        .child(self.text(cx, key)),
                 )
-                .child(self.cancel_history(cx));
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            destructive_chip(
+                                "archive-confirm",
+                                "archive-confirm".to_owned(),
+                                self.text(cx, k::CONFIRM),
+                                true,
+                                self.theme,
+                            )
+                            .on_click(cx.listener(move |v, _, _, cx| v.load_archive(change, cx))),
+                        )
+                        .child(self.cancel_history(cx)),
+                );
         }
         let enabled = policy.enabled;
         let key = if enabled { k::RECORD_ON } else { k::RECORD_OFF };
-        let mut controls =
-            row()
-                .child(
-                    self.chip("archive-toggle", self.text(cx, key), enabled)
-                        .on_click(cx.listener(move |v, _, _, cx| {
-                            v.load_archive(Change::Enable(!enabled), cx)
-                        })),
-                )
-                .child(self.text(cx, k::KEEP));
+        let mut retain = segment_track(self.theme);
         for (id, days) in [("retain-1", 1), ("retain-7", 7), ("retain-30", 30)] {
-            controls = controls.child(
-                self.chip(id, format!("{days}d"), policy.days == days)
-                    .on_click(cx.listener(move |v, _, _, cx| {
-                        if days < policy.days {
-                            v.archive.screen.inputs = None;
-                            v.archive.screen.confirm = Some(Change::Retain(days));
-                            cx.notify();
-                        } else if days != policy.days {
-                            v.load_archive(Change::Retain(days), cx);
-                        }
-                    })),
+            retain = retain.child(
+                segment_button(
+                    id,
+                    id.to_owned(),
+                    format!("{days}d"),
+                    policy.days == days,
+                    self.theme,
+                )
+                .on_click(cx.listener(move |v, _, _, cx| {
+                    if days < policy.days {
+                        v.archive.screen.inputs = None;
+                        v.archive.screen.confirm = Some(Change::Retain(days));
+                        cx.notify();
+                    } else if days != policy.days {
+                        v.load_archive(Change::Retain(days), cx);
+                    }
+                })),
             );
         }
-        controls.child(
-            self.chip("archive-clear", self.text(cx, k::CLEAR_ARCHIVE), false)
+        let left = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0))
+            .child(
+                action_chip(
+                    "archive-toggle",
+                    "archive-toggle".to_owned(),
+                    self.text(cx, key),
+                    enabled,
+                    self.theme,
+                )
+                .on_click(
+                    cx.listener(move |v, _, _, cx| v.load_archive(Change::Enable(!enabled), cx)),
+                ),
+            )
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .text_color(hsla(colors.muted_foreground, 1.0))
+                    .child(self.text(cx, k::KEEP)),
+            )
+            .child(retain);
+        div()
+            .border_t_1()
+            .border_color(hsla(colors.border, 0.6))
+            .pt(px(10.0))
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(left)
+            .child(
+                destructive_chip(
+                    "archive-clear",
+                    "archive-clear".to_owned(),
+                    self.text(cx, k::CLEAR_ARCHIVE),
+                    false,
+                    self.theme,
+                )
                 .on_click(cx.listener(|v, _, _, cx| {
                     v.archive.screen.inputs = None;
                     v.archive.screen.confirm = Some(Change::Clear);
                     cx.notify();
                 })),
-        )
+            )
     }
 }

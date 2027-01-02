@@ -1,5 +1,6 @@
 //! Shared time axis for raw resource samples. A pause starts a new path.
 use super::super::state::{MonitorState, Reading};
+use super::controls;
 use super::{MonitorTab, ServerMonitorPanel, ServerMonitorView};
 use gpui_kit::prelude::*;
 use gpui_kit::{
@@ -300,33 +301,22 @@ impl TrendCache {
 impl ServerMonitorPanel<'_> {
     fn range_header(&self, cx: &mut Context<ServerMonitorView>) -> gpui_kit::Div {
         let view = self.view;
-        let colors = view.theme.colors;
-        let mut header = div()
-            .flex()
-            .items_center()
-            .flex_wrap()
-            .gap(px(6.))
-            .text_size(px(11.));
+        let theme = view.theme;
+        let mut header = controls::segment_track(theme);
         for minutes in [1u64, 5, 15, 60] {
             header = header.child(
-                div()
-                    .id(("monitor-range", minutes))
-                    .px(px(6.))
-                    .py(px(2.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .debug_selector(move || format!("monitor-range-{minutes}"))
-                    .when(minutes == view.range_minutes, |d| {
-                        d.bg(hsla(colors.primary, 0.15))
-                            .text_color(hsla(colors.primary, 1.))
-                    })
-                    .hover(move |d| d.bg(hsla(colors.muted, 1.)))
-                    .child(format!("{minutes}m"))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.range_minutes = minutes;
-                        view.hover_sample = None;
-                        cx.notify();
-                    })),
+                controls::segment_button(
+                    ("monitor-range", minutes),
+                    format!("monitor-range-{minutes}"),
+                    format!("{minutes}m"),
+                    minutes == view.range_minutes,
+                    theme,
+                )
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.range_minutes = minutes;
+                    view.hover_sample = None;
+                    cx.notify();
+                })),
             );
         }
         header
@@ -428,11 +418,19 @@ impl ServerMonitorPanel<'_> {
         };
         div()
             .child(
-                header.child(
-                    div()
-                        .text_color(hsla(colors.muted_foreground, 1.))
-                        .child(caption),
-                ),
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(8.0))
+                    .mb(px(8.0))
+                    .child(header)
+                    .child(
+                        div()
+                            .text_color(hsla(colors.muted_foreground, 1.))
+                            .child(caption),
+                    ),
             )
             .child(
                 div()
@@ -443,6 +441,10 @@ impl ServerMonitorPanel<'_> {
                             .flex()
                             .flex_col()
                             .justify_between()
+                            .w(px(52.0))
+                            .flex_none()
+                            .items_end()
+                            .pr(px(4.0))
                             .text_size(px(10.))
                             .text_color(hsla(colors.muted_foreground, 1.))
                             .children([maximum, maximum / 2., 0.].map(|v| {
@@ -459,6 +461,7 @@ impl ServerMonitorPanel<'_> {
                 div()
                     .flex()
                     .justify_between()
+                    .pl(px(58.0))
                     .text_size(px(10.))
                     .text_color(hsla(colors.muted_foreground, 1.))
                     .child(start_label)
@@ -479,8 +482,9 @@ impl ServerMonitorPanel<'_> {
         let mut row = div()
             .flex()
             .flex_wrap()
+            .items_center()
             .justify_end()
-            .gap(px(10.))
+            .gap(px(5.))
             .pt(px(2.))
             .text_size(px(10.))
             .text_color(hsla(colors.muted_foreground, 1.))
@@ -509,8 +513,11 @@ impl ServerMonitorPanel<'_> {
                     .items_center()
                     .gap(px(4.))
                     .px(px(4.))
-                    .py(px(1.))
-                    .rounded(px(3.))
+                    .h(px(controls::BUTTON_HEIGHT))
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .line_height(px(16.0))
+                    .rounded(px(5.))
                     .cursor_pointer()
                     .when(pinned, |d| {
                         d.bg(hsla(colors.warning, 0.14))
@@ -563,12 +570,16 @@ impl ServerMonitorPanel<'_> {
                     grid.move_to(point(x(0.), line));
                     grid.line_to(point(x(1.), line));
                 }
-                if let Some(s) = selected {
-                    grid.move_to(point(x(s.x), y(0.)));
-                    grid.line_to(point(x(s.x), y(1.)));
-                }
                 if let Ok(path) = grid.build() {
-                    window.paint_path(path, hsla(colors.border, 0.85));
+                    window.paint_path(path, hsla(colors.border, 0.30));
+                }
+                if let Some(s) = selected {
+                    let mut cursor = PathBuilder::stroke(px(1.));
+                    cursor.move_to(point(x(s.x), y(0.)));
+                    cursor.line_to(point(x(s.x), y(1.)));
+                    if let Ok(path) = cursor.build() {
+                        window.paint_path(path, hsla(colors.border, 0.75));
+                    }
                 }
                 let mut geometry = series.geometry.borrow_mut();
                 if geometry.as_ref().is_none_or(|cached| cached.bounds != b) {

@@ -2428,6 +2428,8 @@
     "archiveRoot": "根分区",
     "archiveFrom": "起始",
     "archiveTo": "结束（不含）",
+    "live": "实时",
+    "paused": "已暂停",
     "liveCpu": "实时 CPU",
     "listeners": "TCP 监听端口",
     "forward": "创建转发",

@@ -1,13 +1,14 @@
 //! The panel's CPU figure and history chart.
 
 use gpui_kit::prelude::*;
-use gpui_kit::{AnyElement, Bounds, Context, FontWeight, Pixels, Point, div, point, px, size};
+use gpui_kit::{AnyElement, Bounds, Context, Div, FontWeight, Pixels, Point, div, point, px, size};
 use tterm_core::i18n::keys;
 use tterm_core::monitor::types::ServerMetricsSnapshot;
 use tterm_ui::tokens::gpui::hsla;
 use tterm_ui::tokens::theme::Theme;
 
 use super::super::{ServerMonitorView, rounded_percent};
+use super::controls;
 use super::{PANEL_CPU_ID, ServerMonitorPanel};
 
 impl ServerMonitorPanel<'_> {
@@ -19,68 +20,61 @@ impl ServerMonitorPanel<'_> {
         if snapshot.cpu_core_times.is_empty() {
             return None;
         }
-        let colors = self.view.theme.colors;
+        let theme = self.view.theme;
+        let colors = theme.colors;
         let chart = &self.view.state.cpu_chart;
         let multi_active = chart.show_cores || chart.selected_core.is_some();
+        let total_label = self.view.text(cx, keys::server_monitor::CPU_TOTAL);
+        let multi_label = self.view.text(cx, keys::server_monitor::CPU_MULTI_CORE);
+        let track = controls::segment_track(theme)
+            .child(
+                controls::segment_button(
+                    "monitor-cpu-total",
+                    "monitor-cpu-total".to_owned(),
+                    total_label,
+                    !multi_active,
+                    theme,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.state.cpu_chart.show_cores = false;
+                    view.state.cpu_chart.selected_core = None;
+                    cx.notify();
+                })),
+            )
+            .child(
+                controls::segment_button(
+                    "monitor-cpu-multicore",
+                    "monitor-cpu-multicore".to_owned(),
+                    multi_label,
+                    multi_active,
+                    theme,
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.state.cpu_chart.show_cores = true;
+                    cx.notify();
+                })),
+            );
         let mut row = div()
             .flex()
             .flex_wrap()
             .items_center()
             .gap(px(6.))
-            .text_size(px(11.));
-        for (id, key, active, enable_cores) in [
-            (
-                "monitor-cpu-total",
-                keys::server_monitor::CPU_TOTAL,
-                !multi_active,
-                false,
-            ),
-            (
-                "monitor-cpu-multicore",
-                keys::server_monitor::CPU_MULTI_CORE,
-                multi_active,
-                true,
-            ),
-        ] {
-            row = row.child(
-                div()
-                    .id(id)
-                    .debug_selector(move || id.to_owned())
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .when(active, |s| {
-                        s.bg(hsla(colors.primary, 0.14))
-                            .text_color(hsla(colors.primary, 1.))
-                    })
-                    .hover(move |s| s.bg(hsla(colors.muted, 0.8)))
-                    .child(self.view.text(cx, key))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        view.state.cpu_chart.show_cores = enable_cores;
-                        if !enable_cores {
-                            view.state.cpu_chart.selected_core = None;
-                        }
-                        cx.notify();
-                    })),
-            );
-        }
+            .child(track);
         if let Some(pinned) = chart.selected_core.clone() {
             row = row.child(
-                div()
-                    .id("monitor-cpu-clear-core")
-                    .debug_selector(|| "monitor-cpu-clear-core".to_owned())
-                    .px(px(7.))
-                    .py(px(3.))
-                    .rounded(px(4.))
-                    .cursor_pointer()
-                    .bg(hsla(colors.warning, 0.16))
-                    .text_color(hsla(colors.warning, 1.))
-                    .child(format!("{pinned} ×"))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.state.cpu_chart.selected_core = None;
-                        cx.notify();
-                    })),
+                controls::text_button(
+                    "monitor-cpu-clear-core",
+                    "monitor-cpu-clear-core".to_owned(),
+                    format!("{pinned} ×"),
+                    theme,
+                )
+                .bg(hsla(colors.warning, 0.12))
+                .text_color(hsla(colors.foreground, 1.0))
+                .hover(move |style| style.bg(hsla(colors.warning, 0.22)))
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.state.cpu_chart.selected_core = None;
+                    cx.notify();
+                })),
             );
         }
         Some(row.into_any_element())
@@ -93,7 +87,6 @@ impl ServerMonitorPanel<'_> {
         cx: &mut Context<ServerMonitorView>,
     ) -> AnyElement {
         let theme = self.view.theme;
-        let colors = theme.colors;
         let mut page = div()
             .id(PANEL_CPU_ID)
             .debug_selector(|| PANEL_CPU_ID.to_string())
@@ -104,53 +97,81 @@ impl ServerMonitorPanel<'_> {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .items_center()
-                    .gap(px(12.))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .gap(px(8.))
-                            .w(px(150.0))
-                            .pl(px(12.0))
-                            .child(kpi_card(
-                                theme,
-                                self.view.text(cx, keys::server_monitor::TAB_CPU),
-                                rounded_percent(self.view.state.cpu_percent),
-                            ))
-                            .children(self.cpu_mode_controls(snapshot, cx)),
-                    )
-                    .child(div().flex_1().min_w_0().child(self.trend(cx))),
-            );
-        if let Some(load) = snapshot.load_average.as_ref() {
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(kpi_card(
+                        theme,
+                        self.view.text(cx, keys::server_monitor::TAB_CPU),
+                        rounded_percent(self.view.state.cpu_percent),
+                    ))
+                    .children(self.cpu_mode_controls(snapshot, cx)),
+            )
+            .child(controls::panel_card(theme).child(self.trend(cx)));
+        if let Some(strip) = self.cpu_metrics_strip(snapshot, theme, cx) {
+            page = page.child(strip);
+        }
+        if let Some(cores) = self.cpu_cores_section(theme, cx) {
+            page = page.child(cores);
+        }
+        page.into_any_element()
+    }
+
+    fn cpu_metrics_strip(
+        &self,
+        snapshot: &ServerMetricsSnapshot,
+        theme: Theme,
+        cx: &mut Context<ServerMonitorView>,
+    ) -> Option<Div> {
+        let colors = theme.colors;
+        let muted = hsla(colors.muted_foreground, 1.0);
+        let load = snapshot.load_average.as_ref();
+        let linux = snapshot
+            .kernel
+            .as_deref()
+            .is_some_and(|k| k.starts_with("Linux"));
+        let parts = self.view.state.parts.filter(|_| linux);
+        if load.is_none() && parts.is_none() {
+            return None;
+        }
+        let mut strip = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap(px(18.0))
+            .text_size(px(12.0));
+        if let Some(load) = load {
             let cores = snapshot.cpu_core_times.len() as f64;
-            let mut line = div()
-                .flex()
-                .flex_wrap()
-                .gap(px(12.))
-                .child(self.view.text(cx, keys::server_monitor::LOAD_AVERAGE));
+            let mut group = div().flex().flex_wrap().items_center().gap(px(10.0)).child(
+                div()
+                    .text_color(muted)
+                    .child(self.view.text(cx, keys::server_monitor::LOAD_AVERAGE)),
+            );
             for (minutes, value) in [(1, load.one), (5, load.five), (15, load.fifteen)] {
                 let tint = if cores > 0. && value >= cores {
                     colors.warning
                 } else {
                     colors.foreground
                 };
-                line = line.child(
+                group = group.child(
                     div()
-                        .text_color(hsla(tint, 1.))
-                        .child(format!("{minutes}m  {value:.2}")),
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(div().text_color(muted).child(format!("{minutes}m")))
+                        .child(
+                            div()
+                                .font_weight(FontWeight(600.0))
+                                .text_color(hsla(tint, 1.0))
+                                .child(format!("{value:.2}")),
+                        ),
                 );
             }
-            page = page.child(line);
+            strip = strip.child(group);
         }
-        if let Some(parts) = self.view.state.parts
-            && snapshot
-                .kernel
-                .as_deref()
-                .is_some_and(|k| k.starts_with("Linux"))
-        {
-            let mut row = div().flex().flex_wrap().gap(px(16.));
+        if let Some(parts) = parts {
+            let mut group = div().flex().flex_wrap().items_center().gap(px(12.0));
             for (key, value) in [
                 keys::server_monitor::CPU_USER,
                 keys::server_monitor::CPU_SYSTEM,
@@ -161,66 +182,96 @@ impl ServerMonitorPanel<'_> {
             .zip(parts)
             {
                 let name = self.view.text(cx, key);
-                row = row.child(div().child(format!("{name}  {value:.1}%")));
+                group = group.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(div().text_color(muted).child(name))
+                        .child(
+                            div()
+                                .font_weight(FontWeight(600.0))
+                                .text_color(hsla(colors.foreground, 1.0))
+                                .child(format!("{value:.1}%")),
+                        ),
+                );
             }
-            page = page.child(row);
+            strip = strip.child(group);
         }
+        Some(strip)
+    }
+
+    fn cpu_cores_section(
+        &self,
+        theme: Theme,
+        cx: &mut Context<ServerMonitorView>,
+    ) -> Option<AnyElement> {
+        let colors = theme.colors;
         let cores = &self.view.state.current_cores;
-        if !cores.is_empty() {
-            let selected_core = self.view.state.cpu_chart.selected_core.as_deref();
-            if cores.len() > 16 {
-                page = page.child(compact_core_bars(cores, selected_core, theme, cx));
-            } else {
-                let mut grid = div().flex().flex_wrap().gap(px(8.));
-                for (index, (id, value)) in cores.iter().enumerate() {
-                    let is_pinned = selected_core == Some(id.as_str());
-                    let core_id = id.clone();
-                    let selector = format!("monitor-cpu-core-{id}");
-                    grid = grid.child(
-                        div()
-                            .id(("monitor-cpu-core", index))
-                            .debug_selector(move || selector.clone())
-                            .w(px(116.))
-                            .p(px(7.))
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .border(px(1.))
-                            .border_color(if is_pinned {
-                                hsla(colors.warning, 0.9)
-                            } else {
-                                hsla(colors.border, 0.0)
-                            })
-                            .bg(hsla(colors.muted, if is_pinned { 0.68 } else { 0.4 }))
-                            .hover(move |s| s.bg(hsla(colors.muted, 0.72)))
-                            .on_click(cx.listener(move |view, _, _, cx| {
-                                if view.state.cpu_chart.selected_core.as_deref()
-                                    == Some(core_id.as_str())
-                                {
-                                    view.state.cpu_chart.selected_core = None;
-                                } else {
-                                    view.state.cpu_chart.selected_core = Some(core_id.clone());
-                                }
-                                cx.notify();
-                            }))
-                            .child(
-                                div()
-                                    .flex()
-                                    .justify_between()
-                                    .mb(px(5.))
-                                    .child(id.clone())
-                                    .child(format!("{value:.1}%")),
-                            )
-                            .child(super::super::charts::usage_bar(
-                                Some(*value),
-                                tterm_core::monitor::compute::usage_bar_severity(Some(*value)),
-                                theme,
-                            )),
-                    );
-                }
-                page = page.child(grid);
-            }
+        if cores.is_empty() {
+            return None;
         }
-        page.into_any_element()
+        let selected_core = self.view.state.cpu_chart.selected_core.as_deref();
+        let content = if cores.len() > 16 {
+            compact_core_bars(cores, selected_core, theme, cx)
+        } else {
+            let mut grid = div().flex().flex_wrap().gap(px(8.));
+            for (index, (id, value)) in cores.iter().enumerate() {
+                let is_pinned = selected_core == Some(id.as_str());
+                let core_id = id.clone();
+                let selector = format!("monitor-cpu-core-{id}");
+                grid = grid.child(
+                    div()
+                        .id(("monitor-cpu-core", index))
+                        .debug_selector(move || selector.clone())
+                        .w(px(116.))
+                        .p(px(7.))
+                        .rounded(px(6.))
+                        .cursor_pointer()
+                        .border(px(1.))
+                        .border_color(if is_pinned {
+                            hsla(colors.warning, 0.9)
+                        } else {
+                            hsla(colors.border, 0.0)
+                        })
+                        .bg(hsla(colors.muted, if is_pinned { 0.68 } else { 0.4 }))
+                        .hover(move |s| s.bg(hsla(colors.muted, 0.72)))
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            if view.state.cpu_chart.selected_core.as_deref()
+                                == Some(core_id.as_str())
+                            {
+                                view.state.cpu_chart.selected_core = None;
+                            } else {
+                                view.state.cpu_chart.selected_core = Some(core_id.clone());
+                            }
+                            cx.notify();
+                        }))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .mb(px(5.))
+                                .child(id.clone())
+                                .child(format!("{value:.1}%")),
+                        )
+                        .child(super::super::charts::usage_bar(
+                            Some(*value),
+                            tterm_core::monitor::compute::usage_bar_severity(Some(*value)),
+                            theme,
+                        )),
+                );
+            }
+            grid.into_any_element()
+        };
+        Some(
+            controls::panel_card(theme)
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(content)
+                .into_any_element(),
+        )
     }
 }
 
@@ -328,8 +379,8 @@ fn kpi_card(theme: Theme, label: String, value: String) -> AnyElement {
     let colors = theme.colors;
     div()
         .flex()
-        .flex_col()
-        .gap(px(6.0))
+        .items_center()
+        .gap(px(10.0))
         .child(
             div()
                 .text_size(px(11.0))
@@ -338,8 +389,9 @@ fn kpi_card(theme: Theme, label: String, value: String) -> AnyElement {
         )
         .child(
             div()
-                .text_size(px(30.0))
-                .font_weight(FontWeight(700.0))
+                .text_size(px(21.0))
+                .line_height(px(28.0))
+                .font_weight(FontWeight(600.0))
                 .child(value),
         )
         .into_any_element()
